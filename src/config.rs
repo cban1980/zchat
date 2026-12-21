@@ -316,14 +316,15 @@ impl BehaviorOverrides {
 // Networks
 // ---------------------------------------------------------------------------
 
-/// An auto-op list entry: give `mode` to matching users when they join.
+/// An auto-op list entry: give `mode` to matching users when they join
+/// `channel`. Each channel has its own list.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct AutoMode {
+    /// The channel this entry belongs to (compared case-insensitively).
+    pub channel: String,
     /// Nick glob ("alice*") or full mask glob ("*!*@host.example").
     pub mask: String,
-    /// Channel globs this applies to; empty = every channel.
-    pub channels: Vec<String>,
     /// "o" (op), "h" (half-op) or "v" (voice).
     pub mode: String,
 }
@@ -920,6 +921,7 @@ impl Default for Menus {
                 ("Show Topic", "/topic %c"),
                 ("Channel Modes", "/mode %c"),
                 ("Ban List", "/mode %c +b"),
+                ("Auto-op List", "/autoop list %c"),
                 ("-", ""),
                 ("Rejoin", "/cycle %c"),
                 ("Leave", "/part %c"),
@@ -933,7 +935,6 @@ impl Default for Menus {
             ]),
             network: items(&[
                 ("Network Settings…", "/editnet %N"),
-                ("Auto-op List", "/autoop list"),
                 ("-", ""),
                 ("Reconnect", "/reconnect"),
                 ("Disconnect", "/disconnect"),

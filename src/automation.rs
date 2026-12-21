@@ -87,9 +87,7 @@ pub fn is_highlight(bh: &Behavior, me: &str, from: &str, text: &str) -> bool {
 pub fn auto_mode_for(net: &Network, channel: &str, nick: &str, mask: &str) -> Option<char> {
     let mut best: Option<char> = None;
     for e in &net.auto_modes {
-        let chan_ok =
-            e.channels.is_empty() || e.channels.iter().any(|c| glob_match(c.trim(), channel));
-        if !chan_ok || !mask_matches(&e.mask, nick, mask) {
+        if !e.channel.trim().eq_ignore_ascii_case(channel) || !mask_matches(&e.mask, nick, mask) {
             continue;
         }
         let m = e
@@ -190,30 +188,17 @@ mod tests {
 
     #[test]
     fn auto_op_list() {
+        let e = |channel: &str, mask: &str, mode: &str| AutoMode { channel: channel.into(), mask: mask.into(), mode: mode.into() };
         let n = Network {
-            auto_modes: vec![
-                AutoMode {
-                    mask: "*!*@trusted.example".into(),
-                    channels: vec![],
-                    mode: "v".into(),
-                },
-                AutoMode {
-                    mask: "alice".into(),
-                    channels: vec!["#ops*".into()],
-                    mode: "o".into(),
-                },
-            ],
+            auto_modes: vec![e("#ops", "*!*@trusted.example", "v"), e("#ops", "alice", "o"), e("#Other", "bob", "v")],
             ..Network::default()
         };
-        assert_eq!(
-            auto_mode_for(&n, "#opsroom", "alice", "alice!a@trusted.example"),
-            Some('o')
-        );
-        assert_eq!(
-            auto_mode_for(&n, "#other", "alice", "alice!a@trusted.example"),
-            Some('v')
-        );
-        assert_eq!(auto_mode_for(&n, "#other", "bob", "bob!b@else"), None);
+        // Highest mode wins within a channel.
+        assert_eq!(auto_mode_for(&n, "#OPS", "alice", "alice!a@trusted.example"), Some('o'));
+        // Lists are per channel: #ops entries don't apply elsewhere.
+        assert_eq!(auto_mode_for(&n, "#other", "alice", "alice!a@trusted.example"), None);
+        assert_eq!(auto_mode_for(&n, "#other", "bob", "bob!b@else"), Some('v'));
+        assert_eq!(auto_mode_for(&n, "#ops", "bob", "bob!b@else"), None);
         assert!(can_set("@", 'o') && can_set("%", 'v') && !can_set("%", 'o') && !can_set("", 'v'));
     }
 
