@@ -27,7 +27,7 @@ use gtk::{gdk, gio, glib};
 use super::commands::Ctx;
 use super::format::{self, Color};
 use super::theme::{self, nick_color_index, valid_color};
-use crate::config::{Behavior, Colors, Config, TlsVerify};
+use crate::config::{Behavior, Colors, Config, Identity, Network, TlsVerify};
 use crate::event::{AppEvent, ClientCommand, ConnectParams, NetCommand, NetEvent, NetId};
 use crate::irc::is_channel;
 use crate::irc::tls::{normalize_fp, pretty_fp};
@@ -121,6 +121,15 @@ pub(super) struct State {
     /// Context of the open right-click menu.
     pub menu_ctx: Option<super::menus::MenuCtx>,
     pub tray: Option<TrayHandle>,
+    /// Bouncer mode: attached to a zchat-core instead of running IRC here.
+    pub remote: bool,
+    /// While replaying core backlog: the replayed event's unix time.
+    pub replay_ts: Option<i64>,
+    /// Core state to apply once the backlog replay is done.
+    pub pending_welcome: Option<zchat::core::proto::Welcome>,
+    /// Bouncer mode: the local identity/networks (the core's replace them
+    /// in memory; these are what gets saved to the local config).
+    pub local_profile: Option<(Identity, Vec<Network>)>,
 }
 
 pub(super) type Shared = Rc<RefCell<State>>;
@@ -210,6 +219,13 @@ pub fn build(
         last_input: Instant::now(),
         menu_ctx: None,
         tray: None,
+        remote: config.core.enabled,
+        replay_ts: None,
+        pending_welcome: None,
+        local_profile: config
+            .core
+            .enabled
+            .then(|| (config.identity.clone(), config.networks.clone())),
     }));
 
     ensure_buffer(&state, GLOBAL, STATUS, BufKind::Status);
@@ -290,6 +306,18 @@ pub fn build(
         });
     }
 
+    if config.core.enabled {
+        // The core owns the IRC connections; it tells us what's going on.
+        sys(
+            &state,
+            GLOBAL,
+            STATUS,
+            &format!(
+                "Bouncer mode: attaching to zchat-core on {} (Main menu → Bouncer Core to change).",
+                config.core.host
+            ),
+        );
+    }
     // Autoconnect: networks flagged individually, plus the default network.
     let mut auto: Vec<String> = config
         .networks
@@ -303,6 +331,9 @@ pub fn build(
                 auto.insert(0, n.name.clone());
             }
         }
+    }
+    if config.core.enabled {
+        auto.clear();
     }
     for name in auto {
         connect_network(&state, &name, false);
@@ -370,6 +401,7 @@ fn build_widgets(app: &adw::Application) -> Widgets {
     let s1 = gio::Menu::new();
     s1.append(Some("Preferences"), Some("win.preferences"));
     s1.append(Some("Network List…"), Some("win.network-list"));
+    s1.append(Some("Bouncer Core…"), Some("win.core-setup"));
     s1.append(Some("Disconnect Current Network"), Some("win.disconnect"));
     menu.append_section(None, &s1);
     let s2 = gio::Menu::new();
@@ -1175,6 +1207,7 @@ pub(super) fn print(state: &Shared, net: NetId, buffer: &str, parts: &[Part], hi
     {
         let mut st = state.borrow_mut();
         let window_active = st.w.window.is_active() && st.w.window.is_visible();
+        let replay_ts = st.replay_ts;
         let is_current = st.current == k;
         let cfg = st.config.clone();
         let a = &cfg.appearance;
@@ -1187,7 +1220,10 @@ pub(super) fn print(state: &Shared, net: NetId, buffer: &str, parts: &[Part], hi
         let aligned = a.align_nicks;
 
         let text = b.text.clone();
-        let now = glib::DateTime::now_local().ok();
+        let now = match replay_ts {
+            Some(ts) => glib::DateTime::from_unix_local(ts).ok(),
+            None => glib::DateTime::now_local().ok(),
+        };
 
         // Day separator.
         if a.show_day_separators {
@@ -1315,7 +1351,7 @@ pub(super) fn print(state: &Shared, net: NetId, buffer: &str, parts: &[Part], hi
         if is_current && at_bottom {
             view.scroll_to_mark(&b.end_mark, 0.0, true, 0.0, 1.0);
         }
-        if !(is_current && window_active) {
+        if !(is_current && window_active) && replay_ts.is_none() {
             if highlight {
                 b.highlights += 1;
             }
@@ -1335,7 +1371,7 @@ pub(super) fn print(state: &Shared, net: NetId, buffer: &str, parts: &[Part], hi
             .get(&k)
             .map(|b| b.name.clone())
             .unwrap_or_default();
-        if net == GLOBAL || st.config.logging_enabled_for(&network) {
+        if st.replay_ts.is_none() && (net == GLOBAL || st.config.logging_enabled_for(&network)) {
             st.logger.log(&network, &name, &plain);
         }
     }
@@ -1420,81 +1456,13 @@ pub(super) fn sys_err(state: &Shared, net: NetId, buffer: &str, text: &str) {
     );
 }
 
-/// Whole-word, case-insensitive match.
-pub(super) fn mentions(text: &str, word: &str) -> bool {
-    if word.is_empty() {
-        return false;
-    }
-    let t = format::strip(text).to_lowercase();
-    let n = word.to_lowercase();
-    t.match_indices(&n).any(|(i, _)| {
-        let before = t[..i].chars().next_back();
-        let after = t[i + n.len()..].chars().next();
-        let boundary =
-            |c: Option<char>| c.is_none_or(|c| !(c.is_alphanumeric() || c == '_' || c == '-'));
-        boundary(before) && boundary(after)
-    })
-}
-
-/// Case-insensitive glob (`*`, `?`) match.
-pub(super) fn glob_match(pattern: &str, text: &str) -> bool {
-    let p: Vec<char> = pattern.to_lowercase().chars().collect();
-    let t: Vec<char> = text.to_lowercase().chars().collect();
-    let (mut pi, mut ti, mut star, mut mark) = (0usize, 0usize, None::<usize>, 0usize);
-    while ti < t.len() {
-        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
-            pi += 1;
-            ti += 1;
-        } else if pi < p.len() && p[pi] == '*' {
-            star = Some(pi);
-            mark = ti;
-            pi += 1;
-        } else if let Some(s) = star {
-            pi = s + 1;
-            mark += 1;
-            ti = mark;
-        } else {
-            return false;
-        }
-    }
-    while pi < p.len() && p[pi] == '*' {
-        pi += 1;
-    }
-    pi == p.len()
-}
-
-fn is_ignored(bh: &Behavior, nick: &str, mask: &str) -> bool {
-    bh.ignore
-        .iter()
-        .map(|p| p.trim())
-        .filter(|p| !p.is_empty())
-        .any(|p| {
-            if p.contains('!') || p.contains('@') {
-                glob_match(p, mask)
-            } else {
-                glob_match(p, nick)
-            }
-        })
-}
-
-fn is_highlight(bh: &Behavior, me: &str, from: &str, text: &str) -> bool {
-    if bh
-        .highlight_ignore_nicks
-        .iter()
-        .any(|n| n.trim().eq_ignore_ascii_case(from))
-    {
-        return false;
-    }
-    mentions(text, me)
-        || bh
-            .highlight_words
-            .iter()
-            .map(|w| w.trim())
-            .any(|w| mentions(text, w))
-}
+use zchat::automation::{is_highlight, is_ignored};
 
 fn notify(state: &Shared, bh: &Behavior, title: &str, body: &str, private: bool) {
     let st = state.borrow();
+    if st.replay_ts.is_some() {
+        return;
+    }
     if bh.beep_on_highlight {
         if let Some(d) = gdk::Display::default() {
             d.beep();
@@ -1662,7 +1630,9 @@ fn script_view(ev: &AppEvent) -> Option<(&'static str, Vec<(&'static str, String
                 ("text", s(text)),
             ],
         ),
-        AppEvent::Join { who, channel } => ("join", vec![("who", s(who)), ("channel", s(channel))]),
+        AppEvent::Join { who, channel, .. } => {
+            ("join", vec![("who", s(who)), ("channel", s(channel))])
+        }
         AppEvent::Part {
             who,
             channel,
@@ -1758,7 +1728,88 @@ fn ev_line(state: &Shared, net: NetId, buffer: &str, glyph: &str, text: &str) {
 }
 
 pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppEvent) {
-    let eaten = if let Some((name, mut fields)) = script_view(&ev) {
+    // Bouncer-mode control events.
+    let ev = match ev {
+        AppEvent::Replay { ts, ev } => {
+            state.borrow_mut().replay_ts = Some(ts);
+            handle_event(state, engine, net, *ev);
+            state.borrow_mut().replay_ts = None;
+            return;
+        }
+        AppEvent::CoreStatus { connected, message } => {
+            if connected {
+                sys(state, GLOBAL, STATUS, &message);
+            } else {
+                sys_err(state, GLOBAL, STATUS, &message);
+            }
+            let st = state.borrow();
+            if st.cur().map(|b| b.net) == Some(GLOBAL) {
+                st.w.title.set_subtitle(if connected {
+                    "attached to core"
+                } else {
+                    "core: not attached"
+                });
+            }
+            return;
+        }
+        AppEvent::CoreWelcome(w) => return core_welcome(state, *w),
+        AppEvent::ReplayDone => return core_replay_done(state),
+        other => other,
+    };
+    let replaying = state.borrow().replay_ts.is_some();
+    // Own messages echoed by the core (sent from another client, or replayed).
+    if let AppEvent::Privmsg {
+        from, target, text, ..
+    }
+    | AppEvent::Notice {
+        from, target, text, ..
+    } = &ev
+    {
+        if net != GLOBAL && !from.is_empty() && from.eq_ignore_ascii_case(&state.borrow().nick(net))
+        {
+            let notice = matches!(ev, AppEvent::Notice { .. });
+            match text
+                .strip_prefix("\x01ACTION ")
+                .map(|t| t.trim_end_matches('\x01'))
+            {
+                Some(act) => print(
+                    state,
+                    net,
+                    target,
+                    &[
+                        Part::T("✱", "action"),
+                        Part::Tab,
+                        Part::Nick(from),
+                        Part::T(" ", ""),
+                        Part::Body(act, "action"),
+                    ],
+                    false,
+                ),
+                None if notice => print(
+                    state,
+                    net,
+                    target,
+                    &[
+                        Part::T(&format!("→ -{target}-"), "notice"),
+                        Part::Tab,
+                        Part::Body(text, ""),
+                    ],
+                    false,
+                ),
+                None => print(
+                    state,
+                    net,
+                    target,
+                    &[Part::Nick(from), Part::Tab, Part::Body(text, "self")],
+                    false,
+                ),
+            }
+            return;
+        }
+    }
+    let eaten = if replaying {
+        false
+    } else if let Some((name, mut fields)) = script_view(&ev) {
         let buffer = script_buffer_for(&ev).unwrap_or_else(|| STATUS.into());
         fields.push(("network", state.borrow().net_name(net)));
         match engine.borrow().as_ref() {
@@ -2021,6 +2072,7 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                             );
                         }
                     }
+                    _ if replaying => {}
                     _ if !bh.reply_to_ctcp => sys(
                         state,
                         net,
@@ -2141,9 +2193,36 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                 false,
             );
         }
-        AppEvent::Join { who, channel } => {
+        AppEvent::Join { who, channel, mask } => {
             ensure_buffer(state, net, &channel, BufKind::Channel);
             let mine = who.eq_ignore_ascii_case(&me);
+            // Auto-op list (the core does this itself in bouncer mode).
+            if !mine && !replaying && !state.borrow().remote {
+                let (netcfg, my_prefix) = {
+                    let st = state.borrow();
+                    let my = st
+                        .buffer(net, &channel)
+                        .and_then(|b| b.users.get(&me.to_lowercase()).cloned())
+                        .unwrap_or_default();
+                    (
+                        st.config.network(&st.net_name(net)).cloned(),
+                        my.chars()
+                            .take_while(|c| "~&@%+".contains(*c))
+                            .collect::<String>(),
+                    )
+                };
+                if let Some(m) =
+                    netcfg.and_then(|n| zchat::automation::auto_mode_for(&n, &channel, &who, &mask))
+                {
+                    if zchat::automation::can_set(&my_prefix, m) {
+                        send_to(
+                            state,
+                            net,
+                            ClientCommand::Raw(format!("MODE {channel} +{m} {who}")),
+                        );
+                    }
+                }
+            }
             if let Some(b) = state.borrow_mut().buffer_mut(net, &channel) {
                 if mine {
                     b.joined = true;
@@ -2151,7 +2230,7 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                 }
                 b.users.insert(who.to_lowercase(), who.clone());
             }
-            if mine {
+            if mine && !replaying {
                 switch_to(state, net, &channel);
             }
             if !eaten && (mine || bh.show_joins_parts) {
@@ -2455,7 +2534,152 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
             );
         }
         AppEvent::Error(e) => sys_err(state, net, STATUS, &e),
+        AppEvent::Replay { .. }
+        | AppEvent::CoreStatus { .. }
+        | AppEvent::CoreWelcome(_)
+        | AppEvent::ReplayDone => {}
     }
+}
+
+/// Attached (or re-attached) to the core: rebuild networks from its state.
+fn core_welcome(state: &Shared, w: zchat::core::proto::Welcome) {
+    // Drop whatever we showed for the core's networks before.
+    let old: Vec<NetId> = state.borrow().nets.keys().copied().collect();
+    for net in old {
+        let names: Vec<String> = state
+            .borrow()
+            .buffers
+            .values()
+            .filter(|b| b.net == net)
+            .map(|b| b.name.clone())
+            .collect();
+        for n in names.iter().filter(|n| *n != STATUS) {
+            remove_buffer(state, net, n);
+        }
+        remove_buffer(state, net, STATUS);
+        state.borrow_mut().nets.remove(&net);
+    }
+    {
+        let mut st = state.borrow_mut();
+        st.config.identity = w.identity.clone();
+        st.config.networks = w.networks.clone();
+        st.next_net = w.nets.iter().map(|n| n.id + 1).max().unwrap_or(1).max(1);
+        for n in &w.nets {
+            st.nets.insert(
+                n.id,
+                NetState {
+                    name: n.name.clone(),
+                    nick: n.nick.clone(),
+                    connected: false,
+                    auto_away: false,
+                    rejected_fp: None,
+                    params: n.params.clone(),
+                },
+            );
+        }
+    }
+    for n in &w.nets {
+        ensure_buffer(state, n.id, STATUS, BufKind::Status);
+        if let Some(b) = state.borrow().buffer(n.id, STATUS) {
+            b.label.set_text(&n.name);
+        }
+        for c in &n.channels {
+            ensure_buffer(state, n.id, &c.name, BufKind::Channel);
+        }
+    }
+    state.borrow_mut().pending_welcome = Some(w);
+    rebuild_networks_menu(state);
+}
+
+/// Backlog replayed: apply the core's current channel state on top.
+fn core_replay_done(state: &Shared) {
+    let Some(w) = state.borrow_mut().pending_welcome.take() else {
+        return;
+    };
+    for n in &w.nets {
+        {
+            let mut st = state.borrow_mut();
+            if let Some(ns) = st.nets.get_mut(&n.id) {
+                ns.connected = n.connected;
+                ns.nick = n.nick.clone();
+            }
+            for c in &n.channels {
+                if let Some(b) = st.buffer_mut(n.id, &c.name) {
+                    b.topic = format::strip(&c.topic);
+                    b.joined = c.joined;
+                    b.users = c
+                        .users
+                        .iter()
+                        .map(|u| (strip_prefix(u).to_lowercase(), u.clone()))
+                        .collect();
+                }
+            }
+        }
+        update_dot(state, n.id);
+    }
+    let up = w.nets.iter().filter(|n| n.connected).count();
+    sys(
+        state,
+        GLOBAL,
+        STATUS,
+        &format!(
+            "Core state restored: {} network(s), {up} connected.",
+            w.nets.len()
+        ),
+    );
+    if !w.missed.is_empty() {
+        sys(
+            state,
+            GLOBAL,
+            STATUS,
+            &format!(
+                "While you were away ({} mention(s) / private message(s)):",
+                w.missed.len()
+            ),
+        );
+        for m in &w.missed {
+            let when = glib::DateTime::from_unix_local(m.ts)
+                .ok()
+                .and_then(|d| d.format("%a %H:%M").ok())
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            let line = format!(
+                "{when}  [{} {}] <{}> {}",
+                m.network, m.buffer, m.from, m.text
+            );
+            print(
+                state,
+                GLOBAL,
+                STATUS,
+                &[Part::T("★", "action"), Part::Tab, Part::Body(&line, "")],
+                false,
+            );
+            if let Some(b) = state.borrow_mut().buffer_mut(m.net, &m.buffer) {
+                b.highlights += 1;
+                update_badge(b);
+            }
+        }
+    }
+    // Show something useful: the first joined channel.
+    let first = w.nets.iter().find_map(|n| {
+        n.channels
+            .iter()
+            .find(|c| c.joined)
+            .map(|c| (n.id, c.name.clone()))
+    });
+    let cur_net = state.borrow().cur().map(|b| b.net);
+    match first {
+        Some((net, ch)) if cur_net == Some(GLOBAL) || cur_net.is_none() => {
+            switch_to(state, net, &ch)
+        }
+        _ => {
+            let key = state.borrow().current.clone();
+            switch_to_key(state, &key);
+        }
+    }
+    update_nick_button(state);
+    rebuild_networks_menu(state);
+    update_tray(state);
 }
 
 /// Format a WHOIS/WHOWAS numeric (text = params after our nick + trailing).
@@ -2689,7 +2913,31 @@ pub(super) fn open_preferences_page(state: &Shared, engine: &Engine, page: &str)
 /// Persist + live-apply a new configuration.
 pub(super) fn apply_config(state: &Shared, engine: &Engine, new: Config) {
     let old = state.borrow().config.clone();
-    if let Err(e) = new.save() {
+    // Bouncer mode: identity + networks live in the core. Push edits there
+    // and keep the local file's own copy.
+    let mut to_save = new.clone();
+    if let Some((id, nets)) = state.borrow().local_profile.clone() {
+        if old.identity != new.identity
+            || old.networks != new.networks
+            || old.behavior != new.behavior
+        {
+            let tx = state.borrow().cmd_tx.clone();
+            let _ = tx.send_blocking((
+                GLOBAL,
+                ClientCommand::CoreSync {
+                    identity: new.identity.clone(),
+                    networks: new.networks.clone(),
+                    behavior: Some(new.behavior.clone()),
+                },
+            ));
+        }
+        to_save.identity = id;
+        to_save.networks = nets;
+    }
+    if old.core != new.core {
+        toast(state, "Bouncer settings saved — restart zchat to apply");
+    }
+    if let Err(e) = to_save.save() {
         sys_err(
             state,
             GLOBAL,
@@ -2833,6 +3081,14 @@ fn wire_window_actions(state: &Shared, engine: &Engine) {
         add(
             "network-list",
             Box::new(move || open_preferences_page(&state, &engine, "networks")),
+        );
+    }
+    {
+        let state = state.clone();
+        let engine = engine.clone();
+        add(
+            "core-setup",
+            Box::new(move || super::core_setup::present(&state, &engine)),
         );
     }
     app.set_accels_for_action("win.preferences", &["<Control>comma"]);
@@ -3001,6 +3257,7 @@ fn start_auto_away_timer(state: &Shared) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zchat::automation::{glob_match, mentions};
 
     #[test]
     fn mention_detection() {

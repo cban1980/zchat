@@ -1,0 +1,1110 @@
+//! The `zchat-core` daemon: runs the IRC sessions, tracks their state,
+//! keeps (and persists) backlog, and serves clients on a Unix socket.
+//! Clients reach the socket through `zchat-core attach`, usually run over
+//! SSH by the desktop client.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::io::{BufRead, Write as _};
+use std::path::{Path, PathBuf};
+
+use anyhow::{anyhow, bail, Context, Result};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::mpsc;
+
+use super::proto::{line, FromCore, Missed, ToCore, Welcome, PROTOCOL};
+use super::state::NetTrack;
+use crate::automation;
+use crate::config::Config;
+use crate::event::{AppEvent, ClientCommand, ConnectParams, NetCommand, NetEvent, NetId};
+use crate::logging::ChatLogger;
+use crate::util::now;
+
+/// Events kept per network (in memory and on disk).
+const BACKLOG_CAP: usize = 5000;
+
+pub fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+pub fn data_dir() -> PathBuf {
+    dirs::data_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("zchat-core")
+}
+
+pub fn config_path() -> PathBuf {
+    dirs::config_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("zchat-core")
+        .join("config.toml")
+}
+
+pub fn socket_path() -> PathBuf {
+    data_dir().join("core.sock")
+}
+
+fn session_path() -> PathBuf {
+    data_dir().join("session.json")
+}
+
+fn backlog_path(network: &str) -> PathBuf {
+    let safe: String = network
+        .to_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || "-_.".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let safe = if safe.trim_matches('.').is_empty() {
+        "_".to_string()
+    } else {
+        safe
+    };
+    data_dir().join("backlog").join(format!("{safe}.jsonl"))
+}
+
+fn ensure_private_dir(p: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(p)?;
+    std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
+// =========================================================================
+// Backlog storage
+// =========================================================================
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Stored {
+    ts: i64,
+    ev: AppEvent,
+}
+
+struct Backlog {
+    items: VecDeque<(i64, AppEvent)>,
+    path: PathBuf,
+    /// Lines in the file; compacted when it grows past 2× the cap.
+    file_lines: usize,
+}
+
+impl Backlog {
+    fn load(network: &str) -> Backlog {
+        let path = backlog_path(network);
+        let mut items = VecDeque::new();
+        let mut file_lines = 0;
+        if let Ok(f) = std::fs::File::open(&path) {
+            for l in std::io::BufReader::new(f).lines().map_while(|l| l.ok()) {
+                file_lines += 1;
+                if let Ok(s) = serde_json::from_str::<Stored>(&l) {
+                    items.push_back((s.ts, s.ev));
+                    if items.len() > BACKLOG_CAP {
+                        items.pop_front();
+                    }
+                }
+            }
+        }
+        Backlog {
+            items,
+            path,
+            file_lines,
+        }
+    }
+
+    fn push(&mut self, ts: i64, ev: AppEvent) {
+        let rec = serde_json::to_string(&Stored { ts, ev: ev.clone() }).unwrap_or_default();
+        self.items.push_back((ts, ev));
+        if self.items.len() > BACKLOG_CAP {
+            self.items.pop_front();
+        }
+        if self.file_lines >= BACKLOG_CAP * 2 {
+            self.rewrite();
+            return;
+        }
+        if let Some(dir) = self.path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+        {
+            if writeln!(f, "{rec}").is_ok() {
+                self.file_lines += 1;
+            }
+        }
+    }
+
+    fn rewrite(&mut self) {
+        let tmp = self.path.with_extension("jsonl.tmp");
+        let body: String = self
+            .items
+            .iter()
+            .filter_map(|(ts, ev)| {
+                serde_json::to_string(&Stored {
+                    ts: *ts,
+                    ev: ev.clone(),
+                })
+                .ok()
+            })
+            .map(|l| l + "\n")
+            .collect();
+        if std::fs::write(&tmp, body).is_ok() && std::fs::rename(&tmp, &self.path).is_ok() {
+            self.file_lines = self.items.len();
+        }
+    }
+}
+
+/// Events worth replaying to a client that attaches later.
+fn storable(ev: &AppEvent) -> bool {
+    matches!(
+        ev,
+        AppEvent::Privmsg { .. }
+            | AppEvent::Notice { .. }
+            | AppEvent::Join { .. }
+            | AppEvent::Part { .. }
+            | AppEvent::Kick { .. }
+            | AppEvent::Quit { .. }
+            | AppEvent::NickChange { .. }
+            | AppEvent::Topic { .. }
+            | AppEvent::Mode { .. }
+            | AppEvent::Invite { .. }
+            | AppEvent::Registered { .. }
+            | AppEvent::Disconnected { .. }
+            | AppEvent::Error(_)
+    )
+}
+
+// =========================================================================
+// The core actor
+// =========================================================================
+
+#[allow(clippy::large_enum_variant)]
+enum Msg {
+    Attach {
+        id: u64,
+        tx: mpsc::UnboundedSender<String>,
+        backlog: u32,
+        client: String,
+    },
+    Detach {
+        id: u64,
+    },
+    Client {
+        id: u64,
+        msg: ToCore,
+    },
+    Irc(NetEvent),
+    Shutdown,
+}
+
+struct Core {
+    config: Config,
+    irc: async_channel::Sender<NetCommand>,
+    nets: HashMap<NetId, NetTrack>,
+    backlogs: HashMap<NetId, Backlog>,
+    clients: HashMap<u64, mpsc::UnboundedSender<String>>,
+    next_net: NetId,
+    /// Networks we marked away because no client is attached.
+    auto_away: HashSet<NetId>,
+    /// Mentions / private messages while detached (shown on attach).
+    missed: Vec<Missed>,
+    logger: ChatLogger,
+    /// Networks with an ISON (keep-nick probe) in flight.
+    ison_pending: HashSet<NetId>,
+    /// Status probes (connected but not counted as attached clients).
+    observers: HashSet<u64>,
+}
+
+const MISSED_CAP: usize = 200;
+
+impl Core {
+    fn send_irc(&self, net: NetId, cmd: ClientCommand) {
+        let _ = self.irc.send_blocking((net, cmd));
+    }
+
+    fn broadcast(&mut self, except: Option<u64>, msg: &FromCore) {
+        let l = line(msg);
+        self.clients
+            .retain(|id, tx| Some(*id) == except || tx.send(l.clone()).is_ok());
+    }
+
+    fn save_session(&self) {
+        let active: Vec<&ConnectParams> = self
+            .nets
+            .values()
+            .filter_map(|n| n.params.as_ref())
+            .collect();
+        if let Ok(body) = serde_json::to_string_pretty(&active) {
+            let p = session_path();
+            let tmp = p.with_extension("json.tmp");
+            if std::fs::write(&tmp, body).is_ok() {
+                let _ = std::fs::rename(tmp, p);
+            }
+        }
+    }
+
+    fn connect(&mut self, id: NetId, params: ConnectParams) {
+        self.next_net = self.next_net.max(id + 1);
+        let name = params.network.name.clone();
+        let renamed = self
+            .nets
+            .get(&id)
+            .is_some_and(|t| !t.name.eq_ignore_ascii_case(&name));
+        let t = self.nets.entry(id).or_insert_with(|| NetTrack {
+            id,
+            ..NetTrack::default()
+        });
+        t.name = name.clone();
+        if t.nick.is_empty() || renamed {
+            t.nick = params.nick.clone();
+        }
+        t.params = Some(params.clone());
+        if renamed || !self.backlogs.contains_key(&id) {
+            self.backlogs.insert(id, Backlog::load(&name));
+        }
+        self.send_irc(id, ClientCommand::Connect(params));
+        self.save_session();
+    }
+
+    fn record(&mut self, net: NetId, ts: i64, ev: &AppEvent) {
+        if storable(ev) {
+            if let Some(b) = self.backlogs.get_mut(&net) {
+                b.push(ts, ev.clone());
+            }
+        }
+    }
+
+    fn welcome(&self) -> Welcome {
+        let mut nets: Vec<_> = self.nets.values().map(|n| n.snapshot()).collect();
+        nets.sort_by_key(|n| n.id);
+        Welcome {
+            protocol: PROTOCOL,
+            core_version: version().to_string(),
+            identity: self.config.identity.clone(),
+            networks: self.config.networks.clone(),
+            nets,
+            missed: self.missed.clone(),
+        }
+    }
+
+    fn away_message(&self, net: NetId) -> String {
+        let name = self
+            .nets
+            .get(&net)
+            .map(|t| t.name.clone())
+            .unwrap_or_default();
+        let msg = match self.config.network(&name) {
+            Some(n) => self.config.identity_for(n).away_message,
+            None => self.config.identity.away_message.clone(),
+        };
+        if msg.trim().is_empty() {
+            "Detached".into()
+        } else {
+            msg
+        }
+    }
+
+    /// No client attached any more: mark connected networks away.
+    fn set_detached_away(&mut self) {
+        if !self.config.behavior.away_on_detach {
+            return;
+        }
+        let ids: Vec<NetId> = self
+            .nets
+            .iter()
+            .filter(|(id, t)| t.connected && !self.auto_away.contains(id))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            let m = self.away_message(id);
+            self.send_irc(id, ClientCommand::Raw(format!("AWAY :{m}")));
+            self.auto_away.insert(id);
+        }
+    }
+
+    fn clear_detached_away(&mut self) {
+        for id in std::mem::take(&mut self.auto_away) {
+            if self.nets.get(&id).is_some_and(|t| t.connected) {
+                self.send_irc(id, ClientCommand::Raw("AWAY".into()));
+            }
+        }
+    }
+
+    /// Periodic: try to regain the configured nick (ISON first, so no
+    /// "nick in use" noise).
+    fn keep_nick_tick(&mut self) {
+        if !self.config.behavior.keep_nick {
+            return;
+        }
+        let want: Vec<(NetId, String)> = self
+            .nets
+            .iter()
+            .filter(|(_, t)| t.connected)
+            .filter_map(|(id, t)| {
+                t.params
+                    .as_ref()
+                    .map(|p| (*id, p.nick.clone(), t.nick.clone()))
+            })
+            .filter(|(_, want, have)| !want.is_empty() && !want.eq_ignore_ascii_case(have))
+            .map(|(id, want, _)| (id, want))
+            .collect();
+        for (id, nick) in want {
+            self.ison_pending.insert(id);
+            self.send_irc(id, ClientCommand::Raw(format!("ISON {nick}")));
+        }
+    }
+
+    fn on_attach(
+        &mut self,
+        id: u64,
+        tx: mpsc::UnboundedSender<String>,
+        backlog: u32,
+        client: String,
+    ) {
+        let backlog = if client == "status" { 0 } else { backlog };
+        log::info!("client {id} attached ({client})");
+        let _ = tx.send(line(&FromCore::Welcome(self.welcome())));
+        let mut ids: Vec<NetId> = self.nets.keys().copied().collect();
+        ids.sort();
+        for net in ids {
+            if let Some(b) = self.backlogs.get(&net) {
+                let skip = b.items.len().saturating_sub(backlog as usize);
+                for (ts, ev) in b.items.iter().skip(skip) {
+                    let _ = tx.send(line(&FromCore::Backlog {
+                        net,
+                        ts: *ts,
+                        ev: ev.clone(),
+                    }));
+                }
+            }
+        }
+        let _ = tx.send(line(&FromCore::BacklogDone));
+        if client == "status" {
+            // A status probe, not a user: don't touch away state or missed.
+            self.observers.insert(id);
+            return;
+        }
+        self.clients.insert(id, tx);
+        self.missed.clear();
+        self.clear_detached_away();
+    }
+
+    fn on_client(&mut self, from: u64, msg: ToCore) {
+        let ToCore::Cmd { net, cmd } = msg else {
+            return;
+        };
+        match cmd {
+            ClientCommand::CoreSync {
+                identity,
+                networks,
+                behavior,
+            } => {
+                self.config.identity = identity;
+                self.config.networks = networks;
+                if let Some(b) = behavior {
+                    self.config.behavior = b;
+                }
+                if let Err(e) = self.config.save_to(&config_path()) {
+                    log::error!("saving config: {e}");
+                }
+            }
+            ClientCommand::Connect(params) => self.connect(net, params),
+            ClientCommand::Disconnect | ClientCommand::Quit(_) => {
+                if let Some(t) = self.nets.get_mut(&net) {
+                    t.params = None;
+                }
+                self.save_session();
+                self.send_irc(net, cmd);
+            }
+            ClientCommand::Privmsg {
+                ref target,
+                ref text,
+            }
+            | ClientCommand::Notice {
+                ref target,
+                ref text,
+            } => {
+                // Other clients (and the backlog) should see what we said.
+                let ctcp_reply = text.starts_with('\x01') && !text.starts_with("\x01ACTION ");
+                if !ctcp_reply {
+                    let me = self
+                        .nets
+                        .get(&net)
+                        .map(|t| t.nick.clone())
+                        .unwrap_or_default();
+                    let ev = if matches!(cmd, ClientCommand::Notice { .. }) {
+                        AppEvent::Notice {
+                            from: me,
+                            mask: String::new(),
+                            target: target.clone(),
+                            text: text.clone(),
+                        }
+                    } else {
+                        AppEvent::Privmsg {
+                            from: me,
+                            mask: String::new(),
+                            target: target.clone(),
+                            text: text.clone(),
+                        }
+                    };
+                    let ts = now();
+                    self.record(net, ts, &ev);
+                    self.broadcast(Some(from), &FromCore::Event { net, ts, ev });
+                }
+                self.send_irc(net, cmd);
+            }
+            other => self.send_irc(net, other),
+        }
+    }
+
+    fn on_irc(&mut self, net: NetId, ev: AppEvent) {
+        // Connect commands like "/msg NickServ identify …" run in the core,
+        // since no client may be attached.
+        if let AppEvent::RunCommand(l) = &ev {
+            if let Some(cmd) = parse_command(l) {
+                self.send_irc(net, cmd);
+            }
+            return;
+        }
+        // Answer to our keep-nick ISON probe: take the nick if it's free.
+        if let AppEvent::Numeric { code: 303, text } = &ev {
+            if self.ison_pending.remove(&net) {
+                let want = self
+                    .nets
+                    .get(&net)
+                    .and_then(|t| t.params.as_ref())
+                    .map(|p| p.nick.clone())
+                    .unwrap_or_default();
+                let online = text
+                    .split_whitespace()
+                    .skip(1)
+                    .any(|n| n.trim_start_matches(':').eq_ignore_ascii_case(&want));
+                if !online && !want.is_empty() {
+                    self.send_irc(net, ClientCommand::Nick(want));
+                }
+                return;
+            }
+        }
+        if self.clients.is_empty() {
+            self.auto_ctcp(net, &ev);
+        }
+        if let Some(t) = self.nets.get_mut(&net) {
+            t.apply(&ev);
+        }
+        self.automate(net, &ev);
+        let ts = now();
+        self.record(net, ts, &ev);
+        self.log(net, &ev);
+        if self.clients.is_empty() {
+            self.track_missed(net, ts, &ev);
+        }
+        if !matches!(ev, AppEvent::Script { .. } | AppEvent::ScriptCommand { .. }) {
+            self.broadcast(None, &FromCore::Event { net, ts, ev });
+        }
+    }
+
+    /// Server-side automation: auto-op list, away after (re)connect while detached.
+    fn automate(&mut self, net: NetId, ev: &AppEvent) {
+        let Some(t) = self.nets.get(&net) else { return };
+        match ev {
+            AppEvent::Join { who, channel, mask } if !who.eq_ignore_ascii_case(&t.nick) => {
+                let Some(netcfg) = self.config.network(&t.name) else {
+                    return;
+                };
+                if let Some(m) = automation::auto_mode_for(netcfg, channel, who, mask) {
+                    if automation::can_set(&t.my_prefix(channel), m) {
+                        self.send_irc(
+                            net,
+                            ClientCommand::Raw(format!("MODE {channel} +{m} {who}")),
+                        );
+                    }
+                }
+            }
+            AppEvent::Registered { .. } if self.clients.is_empty() => {
+                self.auto_away.remove(&net);
+                self.set_detached_away();
+            }
+            AppEvent::Disconnected { .. } => {
+                self.auto_away.remove(&net);
+            }
+            _ => {}
+        }
+    }
+
+    fn log(&mut self, net: NetId, ev: &AppEvent) {
+        let Some(t) = self.nets.get(&net) else { return };
+        if !self.config.logging_enabled_for(&t.name) {
+            return;
+        }
+        if let Some((buffer, text)) = automation::log_line(ev, &t.nick) {
+            let name = t.name.clone();
+            self.logger.log(&name, &buffer, &text);
+        }
+    }
+
+    fn track_missed(&mut self, net: NetId, ts: i64, ev: &AppEvent) {
+        let Some(t) = self.nets.get(&net) else { return };
+        let AppEvent::Privmsg {
+            from,
+            mask,
+            target,
+            text,
+        } = ev
+        else {
+            return;
+        };
+        if text.starts_with('\x01') && !text.starts_with("\x01ACTION") {
+            return;
+        }
+        let bh = self.config.behavior_for(&t.name);
+        if from.eq_ignore_ascii_case(&t.nick) || automation::is_ignored(&bh, from, mask) {
+            return;
+        }
+        let private = !crate::irc::is_channel(target);
+        if private || automation::is_highlight(&bh, &t.nick, from, text) {
+            let text = text
+                .trim_start_matches("\x01ACTION ")
+                .trim_end_matches('\x01')
+                .to_string();
+            self.missed.push(Missed {
+                net,
+                network: t.name.clone(),
+                buffer: if private {
+                    from.clone()
+                } else {
+                    target.clone()
+                },
+                from: from.clone(),
+                text,
+                ts,
+            });
+            if self.missed.len() > MISSED_CAP {
+                self.missed.remove(0);
+            }
+        }
+    }
+
+    /// Answer basic CTCP queries while no client is attached.
+    fn auto_ctcp(&self, net: NetId, ev: &AppEvent) {
+        let AppEvent::Privmsg { from, text, .. } = ev else {
+            return;
+        };
+        let Some(body) = text
+            .strip_prefix('\x01')
+            .map(|t| t.trim_end_matches('\x01'))
+        else {
+            return;
+        };
+        let (cmd, rest) = body.split_once(' ').unwrap_or((body, ""));
+        let reply = match cmd.to_ascii_uppercase().as_str() {
+            "VERSION" => {
+                let custom = &self.config.behavior.ctcp_version_reply;
+                if custom.trim().is_empty() {
+                    format!("VERSION zchat-core {}", version())
+                } else {
+                    format!("VERSION {custom}")
+                }
+            }
+            "PING" => format!("PING {rest}"),
+            "TIME" => format!(
+                "TIME {}",
+                crate::util::format_local(now(), "%a %b %d %H:%M:%S %Y")
+            ),
+            _ => return,
+        };
+        if self.config.behavior.reply_to_ctcp {
+            self.send_irc(
+                net,
+                ClientCommand::Notice {
+                    target: from.clone(),
+                    text: format!("\x01{reply}\x01"),
+                },
+            );
+        }
+    }
+}
+
+/// Minimal `/command` parser for connect commands run by the core.
+pub fn parse_command(line: &str) -> Option<ClientCommand> {
+    let line = line.trim().trim_start_matches('/');
+    let (cmd, args) = line.split_once(' ').unwrap_or((line, ""));
+    let args = args.trim();
+    let two = || {
+        args.split_once(' ')
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+    };
+    Some(match cmd.to_ascii_lowercase().as_str() {
+        "" => return None,
+        "msg" | "privmsg" | "query" => {
+            let (target, text) = two()?;
+            ClientCommand::Privmsg { target, text }
+        }
+        "notice" => {
+            let (target, text) = two()?;
+            ClientCommand::Notice { target, text }
+        }
+        "join" | "j" => ClientCommand::Join(args.to_string()),
+        "nick" => ClientCommand::Nick(args.to_string()),
+        "raw" | "quote" => ClientCommand::Raw(args.to_string()),
+        "away" => ClientCommand::Raw(if args.is_empty() {
+            "AWAY".into()
+        } else {
+            format!("AWAY :{args}")
+        }),
+        "ns" => ClientCommand::Privmsg {
+            target: "NickServ".into(),
+            text: args.to_string(),
+        },
+        "cs" => ClientCommand::Privmsg {
+            target: "ChanServ".into(),
+            text: args.to_string(),
+        },
+        other => ClientCommand::Raw(
+            format!("{} {args}", other.to_ascii_uppercase())
+                .trim()
+                .to_string(),
+        ),
+    })
+}
+
+// =========================================================================
+// serve / attach / status / install
+// =========================================================================
+
+/// Run the daemon until SIGTERM/SIGINT.
+pub async fn serve() -> Result<()> {
+    ensure_private_dir(&data_dir())?;
+    let sock = socket_path();
+    if UnixStream::connect(&sock).await.is_ok() {
+        bail!("zchat-core is already running ({})", sock.display());
+    }
+    let _ = std::fs::remove_file(&sock);
+    let listener =
+        UnixListener::bind(&sock).with_context(|| format!("binding {}", sock.display()))?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600))?;
+    }
+
+    let mut config = Config::load_from(&config_path());
+    // The core never runs scripts or a GUI; keep only what it uses honest.
+    config.core.enabled = false;
+
+    let (irc_tx, irc_rx) = async_channel::unbounded::<NetCommand>();
+    let (ev_tx, ev_rx) = async_channel::unbounded::<NetEvent>();
+    tokio::spawn(crate::irc::client::run(irc_rx, ev_tx));
+
+    let (actor_tx, mut actor_rx) = mpsc::unbounded_channel::<Msg>();
+    {
+        let actor_tx = actor_tx.clone();
+        tokio::spawn(async move {
+            while let Ok(e) = ev_rx.recv().await {
+                if actor_tx.send(Msg::Irc(e)).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    {
+        let actor_tx = actor_tx.clone();
+        tokio::spawn(async move {
+            use tokio::signal::unix::{signal, SignalKind};
+            let (Ok(mut term), Ok(mut int)) = (
+                signal(SignalKind::terminate()),
+                signal(SignalKind::interrupt()),
+            ) else {
+                return;
+            };
+            tokio::select! {
+                _ = term.recv() => {}
+                _ = int.recv() => {}
+            }
+            let _ = actor_tx.send(Msg::Shutdown);
+        });
+    }
+
+    let mut log_cfg = config.logging.clone();
+    log_cfg.enabled = true; // gated per network in Core::log
+    let mut core = Core {
+        logger: ChatLogger::new(&log_cfg),
+        config,
+        irc: irc_tx,
+        nets: HashMap::new(),
+        backlogs: HashMap::new(),
+        clients: HashMap::new(),
+        next_net: 1,
+        auto_away: HashSet::new(),
+        missed: Vec::new(),
+        ison_pending: HashSet::new(),
+        observers: HashSet::new(),
+    };
+
+    // Restore the networks that were connected when the core last stopped,
+    // plus networks marked "connect on startup".
+    let mut restore: Vec<ConnectParams> = std::fs::read_to_string(session_path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    for n in core.config.networks.iter().filter(|n| n.autoconnect) {
+        if !restore
+            .iter()
+            .any(|p| p.network.name.eq_ignore_ascii_case(&n.name))
+        {
+            restore.push(ConnectParams::new(&core.config, n));
+        }
+    }
+    for mut p in restore {
+        // Pick up edits made to the network since it was saved.
+        if let Some(n) = core.config.network(&p.network.name) {
+            let idx = p.server_index;
+            p = ConnectParams::new(&core.config, n);
+            p.server_index = idx.min(n.servers.len().saturating_sub(1));
+        }
+        let id = core.next_net;
+        log::info!("restoring {} as net {id}", p.network.name);
+        core.connect(id, p);
+    }
+    log::info!("zchat-core {} listening on {}", version(), sock.display());
+
+    let mut next_client: u64 = 1;
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(90));
+    loop {
+        tokio::select! {
+            _ = tick.tick() => core.keep_nick_tick(),
+            accepted = listener.accept() => {
+                let Ok((stream, _)) = accepted else { continue };
+                let id = next_client;
+                next_client += 1;
+                tokio::spawn(client_task(id, stream, actor_tx.clone()));
+            }
+            msg = actor_rx.recv() => match msg {
+                Some(Msg::Attach { id, tx, backlog, client }) => core.on_attach(id, tx, backlog, client),
+                Some(Msg::Detach { id }) => {
+                    if core.observers.remove(&id) {
+                        continue;
+                    }
+                    core.clients.remove(&id);
+                    log::info!("client {id} detached");
+                    if core.clients.is_empty() {
+                        core.set_detached_away();
+                    }
+                }
+                Some(Msg::Client { id, msg }) => core.on_client(id, msg),
+                Some(Msg::Irc((net, ev))) => core.on_irc(net, ev),
+                Some(Msg::Shutdown) | None => break,
+            }
+        }
+    }
+
+    log::info!("shutting down");
+    for (id, t) in &core.nets {
+        if t.connected {
+            core.send_irc(
+                *id,
+                ClientCommand::Quit(Some(core.config.identity.quit_message.clone())),
+            );
+        }
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    let _ = std::fs::remove_file(&sock);
+    Ok(())
+}
+
+async fn client_task(id: u64, stream: UnixStream, actor: mpsc::UnboundedSender<Msg>) {
+    let (read, mut write) = stream.into_split();
+    let mut lines = BufReader::new(read).lines();
+    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    let writer = tokio::spawn(async move {
+        while let Some(l) = rx.recv().await {
+            if write.write_all(l.as_bytes()).await.is_err() {
+                break;
+            }
+        }
+    });
+    let mut attached = false;
+    while let Ok(Some(l)) = lines.next_line().await {
+        let msg: ToCore = match serde_json::from_str(&l) {
+            Ok(m) => m,
+            Err(e) => {
+                let _ = tx.send(line(&FromCore::Error {
+                    message: format!("bad message: {e}"),
+                }));
+                continue;
+            }
+        };
+        match msg {
+            ToCore::Hello {
+                protocol,
+                client,
+                backlog,
+            } if !attached => {
+                if protocol != PROTOCOL {
+                    let _ = tx.send(line(&FromCore::Error {
+                        message: format!("protocol mismatch: client {protocol}, core {PROTOCOL} — update zchat-core (Set up core again)"),
+                    }));
+                    break;
+                }
+                attached = true;
+                let _ = actor.send(Msg::Attach {
+                    id,
+                    tx: tx.clone(),
+                    backlog,
+                    client,
+                });
+            }
+            _ if !attached => {
+                let _ = tx.send(line(&FromCore::Error {
+                    message: "say Hello first".into(),
+                }));
+            }
+            msg => {
+                let _ = actor.send(Msg::Client { id, msg });
+            }
+        }
+    }
+    let _ = actor.send(Msg::Detach { id });
+    drop(tx);
+    let _ = writer.await;
+}
+
+/// Bridge stdin/stdout to the daemon's socket (what clients run over SSH).
+/// Starts the systemd service if the core isn't running yet.
+pub async fn attach() -> Result<()> {
+    let sock = socket_path();
+    let stream = match UnixStream::connect(&sock).await {
+        Ok(s) => s,
+        Err(_) => {
+            let _ = tokio::process::Command::new("systemctl")
+                .args(["--user", "start", "zchat-core.service"])
+                .status()
+                .await;
+            let mut found = None;
+            for _ in 0..30 {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                if let Ok(s) = UnixStream::connect(&sock).await {
+                    found = Some(s);
+                    break;
+                }
+            }
+            match found {
+                Some(s) => s,
+                None => {
+                    let msg = FromCore::Error {
+                        message: "zchat-core is not running on the server — use “Set up core on server…” in zchat, or run `zchat-core install` there".into(),
+                    };
+                    print!("{}", line(&msg));
+                    std::process::exit(2);
+                }
+            }
+        }
+    };
+    let (mut r, mut w) = stream.into_split();
+    let mut stdin = tokio::io::stdin();
+    let mut stdout = tokio::io::stdout();
+    // Client -> core until the client hangs up, then half-close so the
+    // core finishes sending and closes its side.
+    let up = async move {
+        let _ = tokio::io::copy(&mut stdin, &mut w).await;
+        let _ = w.shutdown().await;
+        std::future::pending::<()>().await;
+    };
+    let down = async move {
+        let _ = tokio::io::copy(&mut r, &mut stdout).await;
+        let _ = stdout.flush().await;
+    };
+    tokio::select! {
+        _ = up => {}
+        _ = down => {}
+    }
+    Ok(())
+}
+
+/// Print a one-line summary of the running core.
+pub async fn status() -> Result<()> {
+    let stream = UnixStream::connect(socket_path())
+        .await
+        .map_err(|_| anyhow!("not running"))?;
+    let (r, mut w) = stream.into_split();
+    w.write_all(
+        line(&ToCore::Hello {
+            protocol: PROTOCOL,
+            client: "status".into(),
+            backlog: 0,
+        })
+        .as_bytes(),
+    )
+    .await?;
+    let mut lines = BufReader::new(r).lines();
+    while let Some(l) = lines.next_line().await? {
+        match serde_json::from_str::<FromCore>(&l)? {
+            FromCore::Welcome(w) => {
+                let up = w.nets.iter().filter(|n| n.connected).count();
+                println!(
+                    "zchat-core {} running — {} network(s) connected, {} configured",
+                    w.core_version,
+                    up,
+                    w.networks.len()
+                );
+                for n in &w.nets {
+                    println!(
+                        "  {} {} as {} ({} channels)",
+                        if n.connected { "●" } else { "○" },
+                        n.name,
+                        n.nick,
+                        n.channels.len()
+                    );
+                }
+                return Ok(());
+            }
+            FromCore::Error { message } => bail!(message),
+            _ => {}
+        }
+    }
+    bail!("no answer from core")
+}
+
+/// Replace the core's identity + network list with the ones in the zchat
+/// config read from stdin (used by the client's setup).
+pub fn import_config() -> Result<()> {
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)?;
+    let incoming: Config = toml::from_str(&text).context("parsing config from stdin")?;
+    let path = config_path();
+    let mut cfg = Config::load_from(&path);
+    cfg.identity = incoming.identity;
+    cfg.networks = incoming.networks;
+    cfg.behavior = incoming.behavior;
+    cfg.save_to(&path)?;
+    // The core reads its config at startup; scripts dir is not used here.
+    let _ = std::fs::remove_dir(
+        path.parent()
+            .unwrap_or(Path::new("/nonexistent"))
+            .join("scripts"),
+    );
+    println!(
+        "imported {} network(s) into {}",
+        cfg.networks.len(),
+        path.display()
+    );
+    Ok(())
+}
+
+const UNIT: &str = "[Unit]
+Description=zchat IRC core (bouncer)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart={exe} serve
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+";
+
+/// Install + (re)start the systemd user service and enable lingering so the
+/// core keeps running without a login session.
+pub fn install() -> Result<()> {
+    let exe = std::env::current_exe()?.canonicalize()?;
+    let unit_dir = dirs::config_dir()
+        .ok_or_else(|| anyhow!("no config dir"))?
+        .join("systemd/user");
+    std::fs::create_dir_all(&unit_dir)?;
+    let unit = unit_dir.join("zchat-core.service");
+    std::fs::write(&unit, UNIT.replace("{exe}", &exe.to_string_lossy()))?;
+    println!("wrote {}", unit.display());
+
+    let run = |args: &[&str]| -> bool {
+        match std::process::Command::new(args[0])
+            .args(&args[1..])
+            .output()
+        {
+            Ok(o) => {
+                let err = String::from_utf8_lossy(&o.stderr);
+                if !err.trim().is_empty() {
+                    println!("  {}", err.trim());
+                }
+                o.status.success()
+            }
+            Err(e) => {
+                println!("  {}: {e}", args[0]);
+                false
+            }
+        }
+    };
+
+    let have_systemd = run(&["systemctl", "--user", "daemon-reload"]);
+    if have_systemd {
+        run(&["systemctl", "--user", "enable", "zchat-core.service"]);
+        if run(&["systemctl", "--user", "restart", "zchat-core.service"]) {
+            println!("service started (systemctl --user status zchat-core)");
+        } else {
+            println!("could not start the service: journalctl --user -u zchat-core");
+        }
+        let user = std::env::var("USER").unwrap_or_default();
+        let linger = std::process::Command::new("loginctl")
+            .args(["show-user", &user, "-p", "Linger", "--value"])
+            .output();
+        if linger
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "yes")
+            .unwrap_or(false)
+        {
+            println!("lingering already enabled — the core keeps running after logout");
+        } else if run(&["loginctl", "enable-linger", &user]) {
+            println!("enabled lingering — the core keeps running after logout and starts at boot");
+        } else {
+            println!("WARNING: could not enable lingering; ask an admin to run: sudo loginctl enable-linger {user}");
+        }
+    } else {
+        // No systemd user session: start it detached instead.
+        use std::os::unix::process::CommandExt;
+        std::process::Command::new(&exe)
+            .arg("serve")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .process_group(0)
+            .spawn()?;
+        println!("no systemd user instance; started the core in the background (it will not survive a reboot)");
+    }
+    // Wait for the socket so the caller can attach right away.
+    for _ in 0..25 {
+        if std::os::unix::net::UnixStream::connect(socket_path()).is_ok() {
+            println!("core is up");
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    bail!("the core did not come up — check: journalctl --user -u zchat-core")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_connect_commands() {
+        assert!(
+            matches!(parse_command("/msg NickServ identify pw"), Some(ClientCommand::Privmsg { target, text }) if target == "NickServ" && text == "identify pw")
+        );
+        assert!(
+            matches!(parse_command("join #a,#b"), Some(ClientCommand::Join(c)) if c == "#a,#b")
+        );
+        assert!(
+            matches!(parse_command("/mode me +x"), Some(ClientCommand::Raw(l)) if l == "MODE me +x")
+        );
+        assert!(parse_command("/msg nobody").is_none());
+    }
+
+    #[test]
+    fn backlog_names_are_safe() {
+        let p = backlog_path("../../etc/Libera.Chat");
+        assert_eq!(p.parent().unwrap(), data_dir().join("backlog"));
+    }
+}

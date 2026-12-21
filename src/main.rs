@@ -7,15 +7,18 @@
 //!
 //! They talk over two `async_channel` queues (see [`event`]).
 
-mod config;
-mod event;
-mod irc;
-mod logging;
+// Shared with the headless core (see lib.rs); re-exported so `crate::config`
+// etc. keep working inside the GUI modules.
+pub(crate) use zchat::{config, event, irc, logging};
+
 mod scripting;
 mod tray;
 mod ui;
 
 use adw::prelude::*;
+
+/// Set to re-exec zchat after the GTK app quits (e.g. switching bouncer mode).
+pub static RESTART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 const APP_ID: &str = "io.github.cban1980.zchat";
 
@@ -30,11 +33,42 @@ fn main() -> gtk::glib::ExitCode {
 
     let config = config::Config::load();
 
+    // Headless helpers (no window): set up / test the bouncer core.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args
+        .iter()
+        .any(|a| a == "--setup-core" || a == "--test-core")
+    {
+        if config.core.host.trim().is_empty() {
+            eprintln!(
+                "Set the core host first (Main menu → Bouncer Core, or [core] in {}).",
+                config::Config::path().display()
+            );
+            return gtk::glib::ExitCode::FAILURE;
+        }
+        let test_only = args.iter().any(|a| a == "--test-core");
+        let ok = ui::core_setup::cli(
+            &config,
+            test_only,
+            args.iter().any(|a| a == "--copy-networks"),
+        );
+        return if ok {
+            gtk::glib::ExitCode::SUCCESS
+        } else {
+            gtk::glib::ExitCode::FAILURE
+        };
+    }
+    if let Some(a) = args.iter().find(|a| a.starts_with('-')) {
+        eprintln!("zchat: unknown option {a}\nusage: zchat [--setup-core [--copy-networks] | --test-core]");
+        return gtk::glib::ExitCode::FAILURE;
+    }
+
     let (cmd_tx, cmd_rx) = async_channel::unbounded::<event::NetCommand>();
     let (ui_tx, ui_rx) = async_channel::unbounded::<event::NetEvent>();
     event::install_globals(cmd_tx.clone(), ui_tx.clone());
 
     // The IRC core gets its own Tokio runtime on a background thread.
+    let core_link = config.core.clone();
     std::thread::Builder::new()
         .name("zchat-irc".into())
         .spawn(move || {
@@ -43,7 +77,12 @@ fn main() -> gtk::glib::ExitCode {
                 .enable_all()
                 .build()
                 .expect("failed to build tokio runtime");
-            rt.block_on(irc::client::run(cmd_rx, ui_tx));
+            if core_link.enabled {
+                // Bouncer mode: IRC runs in zchat-core on another machine.
+                rt.block_on(zchat::core::link::run(cmd_rx, ui_tx, core_link));
+            } else {
+                rt.block_on(irc::client::run(cmd_rx, ui_tx));
+            }
         })
         .expect("failed to spawn IRC thread");
 
@@ -77,5 +116,13 @@ fn main() -> gtk::glib::ExitCode {
     });
 
     // Don't let GTK try to parse our (nonexistent) CLI flags.
-    app.run_with_args::<&str>(&[])
+    let code = app.run_with_args::<&str>(&[]);
+    if RESTART.load(std::sync::atomic::Ordering::SeqCst) {
+        if let Ok(exe) = std::env::current_exe() {
+            use std::os::unix::process::CommandExt;
+            let err = std::process::Command::new(exe).exec();
+            log::error!("restart failed: {err}");
+        }
+    }
+    code
 }

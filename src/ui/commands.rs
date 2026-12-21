@@ -98,6 +98,15 @@ pub(super) const BUILTIN_HELP: &[(&str, &str)] = &[
     ),
     ("/clear", "clear the current buffer"),
     ("/prefs", "open Preferences"),
+    ("/core", "bouncer core settings and server setup"),
+    (
+        "/autoop [add|del|list]",
+        "auto-op/voice list for this network",
+    ),
+    (
+        "/detach",
+        "close zchat, leaving the core connected (bouncer mode)",
+    ),
     (
         "/editnet [network]",
         "edit a network's servers and overrides",
@@ -1011,6 +1020,119 @@ pub(super) fn run_command(state: &Shared, engine: &Engine, ctx: &Ctx, cmd: &str,
             };
             send(state, ClientCommand::Quit(Some(reason)));
         }
+        "autoop" | "aop" => {
+            let name = state.borrow().net_name(net);
+            let mut cfg = state.borrow().config.clone();
+            let Some(n) = cfg.network_mut(&name) else {
+                return sys_err(
+                    state,
+                    net,
+                    &cur,
+                    "/autoop works in a configured network's buffers.",
+                );
+            };
+            let mut w = args.split_whitespace();
+            match w.next().unwrap_or("list") {
+                "list" => {
+                    if n.auto_modes.is_empty() {
+                        sys(state, net, &cur, &format!("Auto-op list for {name} is empty — /autoop add <mask> [o|h|v] [#chan,…]"));
+                    }
+                    for (i, e) in n.auto_modes.iter().enumerate() {
+                        let chans = if e.channels.is_empty() {
+                            "all channels".to_string()
+                        } else {
+                            e.channels.join(", ")
+                        };
+                        sys(
+                            state,
+                            net,
+                            &cur,
+                            &format!("{}. +{} {}  ({chans})", i + 1, e.mode, e.mask),
+                        );
+                    }
+                }
+                "add" => {
+                    let Some(mask) = w.next() else {
+                        return usage(
+                            state,
+                            &Ctx {
+                                net,
+                                buffer: cur.clone(),
+                            },
+                            "/autoop add <nick-or-mask> [o|h|v] [#chan,…]",
+                        );
+                    };
+                    let mut mode = "o".to_string();
+                    let mut channels = Vec::new();
+                    for a in w {
+                        if matches!(a.trim_start_matches('+'), "o" | "h" | "v") {
+                            mode = a.trim_start_matches('+').to_string();
+                        } else {
+                            channels
+                                .extend(a.split(',').filter(|c| !c.is_empty()).map(String::from));
+                        }
+                    }
+                    n.auto_modes.push(crate::config::AutoMode {
+                        mask: mask.to_string(),
+                        channels,
+                        mode: mode.clone(),
+                    });
+                    super::window::apply_config(state, engine, cfg);
+                    sys(
+                        state,
+                        net,
+                        &cur,
+                        &format!("Added +{mode} {mask} to the auto-op list for {name}."),
+                    );
+                }
+                "del" | "remove" | "rm" => {
+                    let Some(what) = w.next() else {
+                        return usage(
+                            state,
+                            &Ctx {
+                                net,
+                                buffer: cur.clone(),
+                            },
+                            "/autoop del <number|mask>",
+                        );
+                    };
+                    let before = n.auto_modes.len();
+                    match what.parse::<usize>() {
+                        Ok(i) if i >= 1 && i <= before => {
+                            n.auto_modes.remove(i - 1);
+                        }
+                        _ => n.auto_modes.retain(|e| !e.mask.eq_ignore_ascii_case(what)),
+                    }
+                    if n.auto_modes.len() == before {
+                        return sys_err(state, net, &cur, "No such entry — /autoop list");
+                    }
+                    super::window::apply_config(state, engine, cfg);
+                    sys(state, net, &cur, "Removed from the auto-op list.");
+                }
+                _ => usage(
+                    state,
+                    &Ctx {
+                        net,
+                        buffer: cur.clone(),
+                    },
+                    "/autoop [list | add <mask> [o|h|v] [#chan,…] | del <n|mask>]",
+                ),
+            }
+        }
+        "detach" => {
+            if state.borrow().remote {
+                let app = state.borrow().app.clone();
+                app.quit();
+            } else {
+                sys_err(
+                    state,
+                    net,
+                    &cur,
+                    "/detach only applies when attached to a zchat core (bouncer mode).",
+                );
+            }
+        }
+        "core" | "bouncer" => super::core_setup::present(state, engine),
         "raw" | "quote" => raw(args.into()),
         "close" => {
             let kind = state.borrow().buffer(net, &cur).map(|b| (b.kind, b.joined));

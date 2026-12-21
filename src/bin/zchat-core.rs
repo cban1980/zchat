@@ -1,0 +1,54 @@
+//! `zchat-core` — headless zchat bouncer. See `zchat::core`.
+//!
+//! ```text
+//! zchat-core serve          run the daemon (what the systemd service runs)
+//! zchat-core attach         bridge stdin/stdout to the running daemon (used over SSH)
+//! zchat-core status         show whether the core runs and what it's connected to
+//! zchat-core install        install + start the systemd user service, enable lingering
+//! zchat-core import-config  read a zchat config.toml on stdin; adopt its identity + networks
+//! zchat-core version
+//! ```
+
+use zchat::core::server;
+
+fn main() {
+    let cmd = std::env::args().nth(1).unwrap_or_else(|| "help".into());
+    // `attach` speaks the protocol on stdout: keep logs on stderr and quiet.
+    let default_log = if cmd == "serve" { "info" } else { "warn" };
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(default_log)).init();
+
+    let rt = || {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("tokio runtime")
+    };
+    let result = match cmd.as_str() {
+        "serve" => rt().block_on(server::serve()),
+        "attach" => rt().block_on(server::attach()),
+        "status" => rt().block_on(server::status()),
+        "install" => server::install(),
+        "import-config" => server::import_config(),
+        "version" | "--version" | "-V" => {
+            println!(
+                "zchat-core {} ({})",
+                server::version(),
+                std::env::consts::ARCH
+            );
+            Ok(())
+        }
+        _ => {
+            eprintln!("usage: zchat-core serve|attach|status|install|import-config|version");
+            std::process::exit(if cmd == "help" || cmd == "--help" {
+                0
+            } else {
+                64
+            });
+        }
+    };
+    if let Err(e) = result {
+        eprintln!("zchat-core: {e:#}");
+        std::process::exit(1);
+    }
+}
