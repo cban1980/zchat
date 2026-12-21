@@ -494,6 +494,16 @@ pub struct Colors {
     /// Sidebar: buffer with unread messages / with a highlight.
     pub unread: String,
     pub unread_highlight: String,
+    /// Hotlist (activity) levels, WeeChat style: joins/parts, messages,
+    /// private messages, highlights.
+    pub hotlist_low: String,
+    pub hotlist_message: String,
+    pub hotlist_private: String,
+    pub hotlist_highlight: String,
+    /// Status/title bar colors.
+    pub bar_background: String,
+    pub bar_foreground: String,
+
     /// Palette for nick coloring (hashed per nick).
     pub nicks: Vec<String>,
     /// The 16 mIRC colors (0–15) used when rendering \x03 color codes.
@@ -518,6 +528,13 @@ impl Default for Colors {
             link: "#61afef".into(),
             unread: String::new(),
             unread_highlight: String::new(),
+            hotlist_low: "#8b949e".into(),
+            hotlist_message: "#e6edf3".into(),
+            hotlist_private: "#7ee787".into(),
+            hotlist_highlight: "#ff7bd8".into(),
+            bar_background: "#1b2538".into(),
+            bar_foreground: "#c9d1d9".into(),
+
             nicks: [
                 "#e06c75", "#e5a050", "#d7ba7d", "#98c379", "#56b6c2", "#61afef", "#c678dd",
                 "#ff79c6", "#8fbcbb", "#b5bd68", "#de935f", "#81a2be",
@@ -569,6 +586,98 @@ pub struct Appearance {
     /// Max chars of a nick before it gets truncated in the chat view (0 = never).
     pub nick_max_width: u32,
     pub colors: Colors,
+    pub layout: Layout,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum UiStyle {
+    /// Compact text buffer list and member list (WeeChat-like layout).
+    #[default]
+    Weechat,
+    /// Roomier libadwaita look with avatars and pill badges.
+    Modern,
+}
+
+impl UiStyle {
+    pub const ALL: [UiStyle; 2] = [UiStyle::Weechat, UiStyle::Modern];
+    pub fn label(self) -> &'static str {
+        match self {
+            UiStyle::Weechat => "WeeChat (compact)",
+            UiStyle::Modern => "Modern",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum BufGrouping {
+    /// Channels and queries listed under their network.
+    #[default]
+    Tree,
+    /// One flat list (network shown per row via ${network}).
+    Flat,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum BufSort {
+    /// Opening order (change with /buffer move).
+    #[default]
+    Number,
+    /// Alphabetical (ignoring #).
+    Name,
+    /// Most active first (highlights, private, messages).
+    Activity,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    #[default]
+    Left,
+    Right,
+}
+
+/// Window layout, WeeChat style: buffer list tree with a configurable row
+/// format, pane positions, status bar. Format strings take `${var}`
+/// placeholders; see the README for the list.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Layout {
+    pub style: UiStyle,
+    pub show_buflist: bool,
+    pub buflist_position: Side,
+    pub buflist_grouping: BufGrouping,
+    pub buflist_sort: BufSort,
+    /// Row format. Vars: ${number} ${indent} ${name} ${short_name}
+    /// ${network} ${nick_prefix} ${hotlist} ${type}
+    pub buflist_format: String,
+    /// Indentation inserted by ${indent} for channels/queries (tree grouping).
+    pub buflist_indent: String,
+    pub nicklist_position: Side,
+    pub show_status_bar: bool,
+    /// Vars: ${time} ${number} ${buffer} ${network} ${nick} ${usermodes}
+    /// ${modes} ${users} ${hotlist} ${lag} ${away}
+    pub status_format: String,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self {
+            style: UiStyle::Weechat,
+            show_buflist: true,
+            buflist_position: Side::Left,
+            buflist_grouping: BufGrouping::Tree,
+            buflist_sort: BufSort::Number,
+            buflist_format: "${number}${indent}${nick_prefix}${name} ${hotlist}".into(),
+            buflist_indent: "  ".into(),
+            nicklist_position: Side::Right,
+            show_status_bar: true,
+            status_format: "[${time}] [${network}/${nick}${usermodes}] ${number}:${buffer}${modes}${users}${away} ${hotlist}".into(),
+
+        }
+    }
 }
 
 impl Default for Appearance {
@@ -593,6 +702,7 @@ impl Default for Appearance {
             show_nick_prefix_in_messages: false,
             nick_max_width: 0,
             colors: Colors::default(),
+            layout: Layout::default(),
         }
     }
 }

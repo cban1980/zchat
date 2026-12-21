@@ -180,6 +180,7 @@ pub(super) fn show(
             );
         }
     }
+    log::debug!("menu {}: {:?}", ctx.kind, entries);
     if entries.iter().all(|(_, t)| t.is_none()) {
         return;
     }
@@ -196,7 +197,9 @@ pub(super) fn show(
         let p = p.clone();
         glib::idle_add_local_once(move || p.unparent());
     });
-    popover.popup();
+    // Pop up once the click has fully finished: opening inside the gesture
+    // either gets dismissed again or activates an item on release.
+    glib::idle_add_local_once(move || popover.popup());
 }
 
 /// Run a chosen menu item.
@@ -267,10 +270,16 @@ fn word_at(iter: &gtk::TextIter) -> String {
         .to_string()
 }
 
+/// Right-click gesture. Menus open on *release*: opening on press puts the
+/// popover under the pointer and the release then activates its first item.
 fn secondary_click() -> gtk::GestureClick {
     let g = gtk::GestureClick::new();
     g.set_button(gdk::BUTTON_SECONDARY);
     g.set_propagation_phase(gtk::PropagationPhase::Capture);
+    // Claim on press so widgets' own context menus (TextView) stay out.
+    g.connect_pressed(|g, _, _, _| {
+        g.set_state(gtk::EventSequenceState::Claimed);
+    });
     g
 }
 
@@ -304,15 +313,17 @@ pub(super) fn wire(state: &Shared, engine: &Engine) {
         let engine = engine.clone();
         let list = user_list.clone();
         let g = secondary_click();
-        g.connect_pressed(move |g, _, x, y| {
+        g.connect_released(move |g, _, x, y| {
             let Some(row) = list.row_at_y(y as i32) else {
                 return;
             };
-            let Some(label) = row.child().and_downcast::<gtk::Label>() else {
+            // Member rows carry the bare nick as their widget name
+            // (section headers have none).
+            let nick = row.widget_name().to_string();
+            if nick.is_empty() || nick.starts_with("Gtk") {
                 return;
-            };
+            }
             g.set_state(gtk::EventSequenceState::Claimed);
-            let nick = strip_prefix(&label.text()).to_string();
             let c = state.borrow().current_ctx();
             let ctx = MenuCtx {
                 kind: "nick",
@@ -339,10 +350,10 @@ pub(super) fn wire(state: &Shared, engine: &Engine) {
             let Some(row) = list.row_at_y(y as i32) else {
                 return;
             };
-            let Some(label) = row.child().and_downcast::<gtk::Label>() else {
+            let nick = row.widget_name().to_string();
+            if nick.is_empty() || nick.starts_with("Gtk") {
                 return;
-            };
-            let nick = strip_prefix(&label.text()).to_string();
+            }
             let c = state.borrow().current_ctx();
             handle_input(&state, &engine, &c, &format!("/query {nick}"));
         });
@@ -355,7 +366,7 @@ pub(super) fn wire(state: &Shared, engine: &Engine) {
         let engine = engine.clone();
         let list = buffer_list.clone();
         let g = secondary_click();
-        g.connect_pressed(move |g, _, x, y| {
+        g.connect_released(move |g, _, x, y| {
             let Some(row) = list.row_at_y(y as i32) else {
                 return;
             };
@@ -404,7 +415,7 @@ pub(super) fn wire(state: &Shared, engine: &Engine) {
         let engine = engine.clone();
         let v = view.clone();
         let g = secondary_click();
-        g.connect_pressed(move |g, _, x, y| {
+        g.connect_released(move |g, _, x, y| {
             let c = state.borrow().current_ctx();
             let base = MenuCtx {
                 net: c.net,
@@ -468,6 +479,16 @@ pub(super) fn wire(state: &Shared, engine: &Engine) {
             } else {
                 None
             };
+            // Anywhere else: the menu of the buffer itself.
+            let ctx = ctx.or_else(|| {
+                let kind = state.borrow().buffer(c.net, &c.buffer).map(|b| b.kind)?;
+                Some(match kind {
+                    BufKind::Channel => MenuCtx { kind: "channel", net: c.net, channel: c.buffer.clone(), buffer: c.buffer.clone(), ..Default::default() },
+                    BufKind::Query => MenuCtx { kind: "query", net: c.net, nick: c.buffer.clone(), buffer: c.buffer.clone(), ..Default::default() },
+                    BufKind::Status if c.net != super::window::GLOBAL => MenuCtx { kind: "network", net: c.net, buffer: STATUS.into(), ..Default::default() },
+                    BufKind::Status => return None,
+                })
+            });
             if let Some(ctx) = ctx {
                 g.set_state(gtk::EventSequenceState::Claimed);
                 show(&state, &engine, &v, x, y, ctx);
