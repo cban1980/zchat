@@ -103,7 +103,11 @@ pub(super) const BUILTIN_HELP: &[(&str, &str)] = &[
     ("/core", "bouncer core settings and server setup"),
     (
         "/autoop [list|add|del] [#chan]",
-        "auto-op/voice list for this network",
+        "per-channel auto-op/voice list (current channel by default)",
+    ),
+    (
+        "/chanset [#chan] [members|autoop|bans]",
+        "channel settings window: modes, topic, members with hosts, auto-op list, bans",
     ),
     (
         "/detach",
@@ -1023,6 +1027,22 @@ pub(super) fn run_command(state: &Shared, engine: &Engine, ctx: &Ctx, cmd: &str,
             send(state, ClientCommand::Quit(Some(reason)));
         }
         "autoop" | "aop" => autoop_command(state, engine, net, &cur, args),
+        "chanset" | "channelsettings" | "cs" => {
+            // /chanset [#channel] [channel|members|autoop|bans]
+            let mut chan = cur.clone();
+            let mut page = None;
+            for w in args.split_whitespace() {
+                if is_channel(w) {
+                    chan = w.to_string();
+                } else {
+                    page = Some(w);
+                }
+            }
+            if !is_channel(&chan) {
+                return usage(state, &Ctx { net, buffer: cur.clone() }, "/chanset [#channel] [members|autoop|bans] — run it in a channel or name one");
+            }
+            super::chan_settings::open(state, engine, net, &chan, page);
+        }
         "detach" => {
             if state.borrow().remote {
                 let app = state.borrow().app.clone();

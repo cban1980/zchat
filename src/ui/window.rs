@@ -67,6 +67,8 @@ pub(super) struct Buffer {
     pub order: u64,
     /// Channel modes, e.g. "+nt".
     pub modes: String,
+    /// Full mode line from RPL_CHANNELMODEIS, e.g. "+ntkl secret 50".
+    pub mode_line: String,
     /// Connection dot (network rows only).
     pub dot: Option<gtk::Box>,
     pub unread: u32,
@@ -88,6 +90,8 @@ pub(super) struct NetState {
     pub params: Option<ConnectParams>,
     /// Our user modes on this network, e.g. "+iw".
     pub usermodes: String,
+    /// lowercase nick -> "user@host", from JOIN and WHO replies.
+    pub hosts: HashMap<String, String>,
     pub away: bool,
 }
 
@@ -137,6 +141,8 @@ pub(super) struct State {
     pub last_input: Instant,
     /// Context of the open right-click menu.
     pub menu_ctx: Option<super::menus::MenuCtx>,
+    /// The open Channel Settings window, if any.
+    pub chan_dialog: Option<super::chan_settings::Handle>,
     pub tray: Option<TrayHandle>,
     /// Bouncer mode: attached to a zchat-core instead of running IRC here.
     pub remote: bool,
@@ -238,6 +244,7 @@ pub fn build(
         completion: None,
         last_input: Instant::now(),
         menu_ctx: None,
+        chan_dialog: None,
         tray: None,
         remote: config.core.enabled,
         replay_ts: None,
@@ -907,6 +914,7 @@ pub(super) fn ensure_buffer(state: &Shared, net: NetId, name: &str, kind: BufKin
             low: 0,
             order,
             modes: String::new(),
+            mode_line: String::new(),
             unread: 0,
             highlights: 0,
             last_day: String::new(),
@@ -2224,6 +2232,11 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
         }
         AppEvent::Join { who, channel, mask } => {
             ensure_buffer(state, net, &channel, BufKind::Channel);
+            if let Some((_, uh)) = mask.split_once('!') {
+                if let Some(ns) = state.borrow_mut().nets.get_mut(&net) {
+                    ns.hosts.insert(who.to_lowercase(), uh.to_string());
+                }
+            }
             let mine = who.eq_ignore_ascii_case(&me);
             if mine && !replaying {
                 // Ask for channel modes (RPL_CHANNELMODEIS 324) for the status bar.
@@ -2399,6 +2412,11 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                 .filter(|b| b.net == net && b.users.contains_key(&ko))
                 .map(|b| b.name.clone())
                 .collect();
+            if let Some(ns) = state.borrow_mut().nets.get_mut(&net) {
+                if let Some(h) = ns.hosts.remove(&ko) {
+                    ns.hosts.insert(new.to_lowercase(), h);
+                }
+            }
             for ch in &chans {
                 if let Some(b) = state.borrow_mut().buffer_mut(net, ch) {
                     if let Some(prev) = b.users.remove(&ko) {
@@ -2508,6 +2526,26 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
             }
         }
         AppEvent::Numeric { code, text } => {
+            if code == 352 {
+                // "<chan> <user> <host> <server> <nick> <flags> :<hops> <real>"
+                let f: Vec<&str> = text.split_whitespace().collect();
+                if f.len() >= 5 {
+                    if let Some(ns) = state.borrow_mut().nets.get_mut(&net) {
+                        ns.hosts.insert(f[4].to_lowercase(), format!("{}@{}", f[1], f[2]));
+                    }
+                }
+            }
+            if code == 324 {
+                let mut it = text.splitn(2, ' ');
+                if let (Some(chan), Some(rest)) = (it.next(), it.next()) {
+                    if let Some(b) = state.borrow_mut().buffer_mut(net, chan) {
+                        b.mode_line = rest.trim().to_string();
+                    }
+                }
+            }
+            if super::chan_settings::on_numeric(state, net, code, &text) {
+                return;
+            }
             if eaten || matches!(code, 333 | 366) {
                 return;
             }
@@ -2633,6 +2671,7 @@ fn core_welcome(state: &Shared, w: zchat::core::proto::Welcome) {
                     rejected_fp: None,
                     params: n.params.clone(),
                     usermodes: String::new(),
+                    hosts: HashMap::new(),
                     away: false,
                 },
             );
@@ -2906,6 +2945,7 @@ pub(super) fn start_connect(state: &Shared, net: Option<NetId>, params: ConnectP
             rejected_fp: None,
             params: None,
             usermodes: String::new(),
+            hosts: HashMap::new(),
             away: false,
         });
         ns.name = params.network.name.clone();
