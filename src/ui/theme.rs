@@ -94,6 +94,49 @@ const BASE_CSS: &str = r#"
     padding: 10px 4px 2px 4px;
 }
 .member-mode { font-weight: 800; opacity: 0.5; }
+
+/* ---- resizable panes ---- */
+.buflist-pane { background-color: @sidebar_bg_color; }
+.members-pane { border-left: none; }
+paned.zpane > separator {
+    min-width: 1px;
+    background-color: alpha(@borders, 0.6);
+    /* invisible grab area wider than the drawn line */
+    margin: 0 -3px;
+    padding: 0 3px;
+    background-clip: content-box;
+}
+paned.zpane > separator:hover { background-color: alpha(@accent_color, 0.6); }
+
+/* ---- status bar ---- */
+.status-bar {
+    padding: 3px 12px;
+    font-size: 0.9em;
+    background-color: alpha(@window_fg_color, 0.06);
+    border-top: 1px solid alpha(@borders, 0.5);
+}
+
+/* ---- WeeChat style: compact, text-first lists ---- */
+.style-weechat .buffer-list { padding: 4px 2px; }
+.style-weechat .buffer-list row { padding: 1px 8px; border-radius: 0; margin: 0; min-height: 0; }
+.style-weechat .buffer-list row.net-row,
+.style-weechat .buffer-list row.chan-row,
+.style-weechat .buffer-list row.query-row { margin: 0; }
+.style-weechat .buffer-list label.buf-name,
+.style-weechat .buffer-list label.network-name {
+    opacity: 1; font-weight: 400; font-size: 1em; letter-spacing: 0; text-transform: none;
+}
+.style-weechat .buffer-list row:selected { background-color: alpha(@accent_bg_color, 0.35); }
+.style-weechat .members-title { padding: 6px 10px 2px 10px; font-size: 0.85em; }
+.style-weechat .user-list { padding: 0 2px; }
+.style-weechat .user-list row { padding: 0 8px; border-radius: 0; min-height: 0; }
+.style-weechat .member-section { padding: 6px 4px 0 4px; }
+.style-weechat .input-bar {
+    margin: 0; border-radius: 0; border: none; box-shadow: none;
+    border-top: 1px solid alpha(@borders, 0.5);
+    background-color: @view_bg_color;
+}
+.style-weechat .status-bar { border-top: none; }
 "#;
 
 thread_local! {
@@ -150,8 +193,14 @@ fn build_css(app: &Appearance) -> String {
         ".input-bar entry {{ {} }}\n",
         font_to_css(input_font)
     ));
-    if !app.list_font.trim().is_empty() {
-        let f = font_to_css(&app.list_font);
+    let list_font = if app.list_font.trim().is_empty() && app.layout.style == crate::config::UiStyle::Weechat {
+        &app.chat_font
+    } else {
+        &app.list_font
+    };
+    if !list_font.trim().is_empty() {
+        let f = font_to_css(list_font);
+        css.push_str(&format!(".status-bar {{ {f} }}\n"));
         css.push_str(&format!(
             ".buffer-list row label.buf-name, .user-list row label {{ {f} }}\n"
         ));
@@ -172,6 +221,12 @@ fn build_css(app: &Appearance) -> String {
                 c.background
             ));
         }
+    }
+    if valid_color(&c.bar_background) {
+        css.push_str(&format!(".status-bar {{ background-color: {}; }}\n", c.bar_background));
+    }
+    if valid_color(&c.bar_foreground) {
+        css.push_str(&format!(".status-bar {{ color: {}; }}\n", c.bar_foreground));
     }
     if valid_color(&c.unread) {
         css.push_str(&format!(
