@@ -259,6 +259,16 @@ pub fn build(
 
     super::layout::build_panes(&state);
     super::layout::wire_controls(&state);
+    {
+        // Keep the tray menu's Show/Hide label in step with the window.
+        let weak = Rc::downgrade(&state);
+        let window = state.borrow().w.window.clone();
+        window.connect_visible_notify(move |_| {
+            if let Some(s) = weak.upgrade() {
+                update_tray(&s);
+            }
+        });
+    }
     ensure_buffer(&state, GLOBAL, STATUS, BufKind::Status);
     switch_to(&state, GLOBAL, STATUS);
     apply_view_settings(&state);
@@ -893,7 +903,12 @@ pub(super) fn ensure_buffer(state: &Shared, net: NetId, name: &str, kind: BufKin
     let order = {
         let mut st = state.borrow_mut();
         st.next_order += 1;
-        st.next_order
+        // Saved manual order (/buffer move) first, then opening order.
+        let id = super::layout::order_id(&st.net_name(net), name);
+        match st.config.appearance.layout.buffer_order.iter().position(|k| *k == id) {
+            Some(i) => i as u64 + 1,
+            None => 1_000_000 + st.next_order,
+        }
     };
 
     state.borrow_mut().buffers.insert(
@@ -1533,6 +1548,7 @@ fn start_tray(state: &Shared, engine: &Engine) {
                     }
                 }
                 TrayAction::Show => window.present(),
+                TrayAction::Hide => window.set_visible(false),
                 TrayAction::Quit => app.quit(),
                 TrayAction::Preferences => {
                     window.present();
@@ -3069,8 +3085,11 @@ pub(super) fn apply_config(state: &Shared, engine: &Engine, new: Config) {
         st.config = new.clone();
     }
     theme::apply(&new.appearance);
-    if old.appearance.layout.buflist_position != new.appearance.layout.buflist_position
-        || old.appearance.layout.nicklist_position != new.appearance.layout.nicklist_position
+    let (ol, nl) = (&old.appearance.layout, &new.appearance.layout);
+    if ol.buflist_position != nl.buflist_position
+        || ol.nicklist_position != nl.nicklist_position
+        || ol.buflist_width != nl.buflist_width
+        || ol.nicklist_width != nl.nicklist_width
     {
         super::layout::build_panes(state);
     }

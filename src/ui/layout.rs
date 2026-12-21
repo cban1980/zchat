@@ -231,6 +231,11 @@ pub(super) fn wire_controls(state: &Shared) {
 // Buffer list
 // =========================================================================
 
+/// Stable name for a buffer across sessions (network names persist, ids don't).
+pub(super) fn order_id(network: &str, buffer: &str) -> String {
+    format!("{}/{}", network.to_lowercase(), buffer.to_lowercase())
+}
+
 fn sort_name(b: &Buffer) -> String {
     b.name.trim_start_matches(['#', '&', '!', '+']).to_lowercase()
 }

@@ -1093,7 +1093,10 @@ pub(super) fn run_command(state: &Shared, engine: &Engine, ctx: &Ctx, cmd: &str,
             }
             open_url(state, args);
         }
-        "prefs" | "preferences" | "settings" => open_preferences(state, engine),
+        "prefs" | "preferences" | "settings" => match args.split_whitespace().next() {
+            Some(page) => super::window::open_preferences_page(state, engine, page),
+            None => open_preferences(state, engine),
+        },
         "editnet" | "netsettings" => {
             let name = if args.is_empty() {
                 state.borrow().net_name(net)
@@ -1249,11 +1252,23 @@ fn buffer_command(state: &Shared, ctx: &Ctx, args: &str) {
             keys.insert(at, cur);
             {
                 let mut st = state.borrow_mut();
+                let mut saved = Vec::new();
                 for (i, k) in keys.iter().enumerate() {
                     if let Some(b) = st.buffers.get_mut(k) {
                         b.order = i as u64 + 1;
                     }
                 }
+                for k in &keys {
+                    if let Some(b) = st.buffers.get(k) {
+                        saved.push(super::layout::order_id(&st.net_name(b.net), &b.name));
+                    }
+                }
+                // Keep saved positions of buffers that aren't open right now.
+                let old = std::mem::take(&mut st.config.appearance.layout.buffer_order);
+                let rest: Vec<String> = old.into_iter().filter(|k| !saved.contains(k)).collect();
+                saved.extend(rest);
+                st.config.appearance.layout.buffer_order = saved;
+                st.layout_dirty = true;
                 if st.config.appearance.layout.buflist_sort != crate::config::BufSort::Number {
                     drop(st);
                     super::window::toast(state, "Buffer order applies when sorting by number");

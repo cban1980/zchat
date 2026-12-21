@@ -79,6 +79,7 @@ fn page_name(page: &str) -> &'static str {
     match page {
         "networks" => "networks",
         "appearance" => "appearance",
+        "layout" => "layout",
         "behavior" | "behaviour" => "behavior",
         "logging" | "scripts" => "logging",
         "menus" => "menus",
@@ -104,6 +105,7 @@ fn build(config: &Config, on_apply: impl Fn(Config) + 'static) -> Built {
         ("general", general_page(&cfg)),
         ("networks", networks_page),
         ("appearance", appearance_page(&dialog, &cfg)),
+        ("layout", layout_page(&cfg)),
         ("behavior", behavior_page(&cfg)),
         ("logging", logging_scripts_page(&cfg)),
         ("menus", menus_page(&dialog, &cfg)),
@@ -155,10 +157,15 @@ fn page(title: &str, icon: &str) -> adw::PreferencesPage {
         .build()
 }
 
+fn esc(s: &str) -> String {
+    glib::markup_escape_text(s).to_string()
+}
+
 fn group(title: &str, description: Option<&str>) -> adw::PreferencesGroup {
-    let g = adw::PreferencesGroup::builder().title(title).build();
+    // Titles and descriptions are parsed as markup: escape "&", "<host>"…
+    let g = adw::PreferencesGroup::builder().title(esc(title)).build();
     if let Some(d) = description {
-        g.set_description(Some(d));
+        g.set_description(Some(&esc(d)));
     }
     g
 }
@@ -400,7 +407,7 @@ where
         .active(read(cfg, &f).unwrap_or_default())
         .build();
     if let Some(h) = hint {
-        row.set_subtitle(h);
+        row.set_subtitle(&esc(h));
     }
     let cfg = cfg.clone();
     row.connect_active_notify(move |r| write(&cfg, &f, r.is_active()));
@@ -438,7 +445,7 @@ where
     row.set_title(title);
     row.set_digits(0);
     if let Some(h) = hint {
-        row.set_subtitle(h);
+        row.set_subtitle(&esc(h));
     }
     row.set_value(read(cfg, &f).unwrap_or_default().to_f64());
     let cfg = cfg.clone();
@@ -469,7 +476,7 @@ where
         .selected(selected)
         .build();
     if let Some(h) = hint {
-        row.set_subtitle(h);
+        row.set_subtitle(&esc(h));
     }
     let cfg = cfg.clone();
     row.connect_selected_notify(move |r| {
@@ -1892,7 +1899,7 @@ where
         .enable_search(true)
         .build();
     if let Some(h) = hint {
-        combo.set_subtitle(h);
+        combo.set_subtitle(&esc(h));
     }
     let entry = adw::EntryRow::builder()
         .title(format!("{title}: other encoding label"))
@@ -2542,7 +2549,7 @@ fn appearance_page(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> adw::Preferenc
         Option<&str>,
         bool,
         fn(&mut Config) -> Option<&mut String>,
-    ); 15] = [
+    ); 21] = [
         ("Background", None, true, |c| {
             Some(&mut c.appearance.colors.background)
         }),
@@ -2597,6 +2604,14 @@ fn appearance_page(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> adw::Preferenc
             true,
             |c| Some(&mut c.appearance.colors.unread_highlight),
         ),
+        ("Activity: low", Some("Joins, parts and other events (WeeChat style lists)"), false, |c| {
+            Some(&mut c.appearance.colors.hotlist_low)
+        }),
+        ("Activity: messages", None, false, |c| Some(&mut c.appearance.colors.hotlist_message)),
+        ("Activity: private", None, false, |c| Some(&mut c.appearance.colors.hotlist_private)),
+        ("Activity: highlight", None, false, |c| Some(&mut c.appearance.colors.hotlist_highlight)),
+        ("Status bar background", None, true, |c| Some(&mut c.appearance.colors.bar_background)),
+        ("Status bar text", None, true, |c| Some(&mut c.appearance.colors.bar_foreground)),
     ];
     for (title, hint, allow_empty, f) in rows {
         colors.add(&color_row(cfg, title, hint, allow_empty, &refreshers, f));
@@ -2704,6 +2719,89 @@ fn appearance_page(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> adw::Preferenc
         });
     }
 
+    page
+}
+
+// ---------------------------------------------------------------------------
+// Layout
+// ---------------------------------------------------------------------------
+
+fn layout_page(cfg: &Cfg) -> adw::PreferencesPage {
+    use crate::config::{BufGrouping, BufSort, Side, UiStyle};
+    let page = page("Layout", "view-dual-symbolic");
+
+    let style = group("Style", Some("Pane sizes are changed by dragging the dividers in the main window"));
+    style.add(&combo_row(
+        cfg,
+        "List style",
+        Some("WeeChat: compact, numbered text lists · Modern: icons and badges"),
+        &[UiStyle::Weechat, UiStyle::Modern],
+        |s| match s {
+            UiStyle::Weechat => "WeeChat",
+            UiStyle::Modern => "Modern",
+        },
+        g!(appearance.layout.style),
+    ));
+    page.add(&style);
+
+    const SIDES: &[Side] = &[Side::Left, Side::Right];
+    fn side_label(s: Side) -> &'static str {
+        match s {
+            Side::Left => "Left",
+            Side::Right => "Right",
+        }
+    }
+    let bufs = group("Buffer list", None);
+    bufs.add(&switch_row(cfg, "Show buffer list", None, g!(appearance.layout.show_buflist)));
+    bufs.add(&combo_row(cfg, "Position", None, SIDES, side_label, g!(appearance.layout.buflist_position)));
+    bufs.add(&combo_row(
+        cfg,
+        "Grouping",
+        Some("Tree puts channels and queries under their network"),
+        &[BufGrouping::Tree, BufGrouping::Flat],
+        |g| match g {
+            BufGrouping::Tree => "Tree",
+            BufGrouping::Flat => "Flat",
+        },
+        g!(appearance.layout.buflist_grouping),
+    ));
+    bufs.add(&combo_row(
+        cfg,
+        "Sort by",
+        Some("Number keeps the opening order; /buffer move <n> reorders"),
+        &[BufSort::Number, BufSort::Name, BufSort::Activity],
+        |s| match s {
+            BufSort::Number => "Number",
+            BufSort::Name => "Name",
+            BufSort::Activity => "Activity",
+        },
+        g!(appearance.layout.buflist_sort),
+    ));
+    bufs.add(&text_row(
+        cfg,
+        "Row format",
+        Some("${number} ${indent} ${nick_prefix} ${name} ${short_name} ${network} ${type} ${hotlist} (WeeChat style)"),
+        g!(appearance.layout.buflist_format),
+    ));
+    bufs.add(&text_row(cfg, "Indent", Some("Inserted by ${indent} for channels under a network"), g!(appearance.layout.buflist_indent)));
+    bufs.add(&spin_row(cfg, "Width", Some("Pixels"), (80.0, 800.0, 10.0), g!(appearance.layout.buflist_width)));
+    page.add(&bufs);
+
+    let nicks = group("Nick list", None);
+    nicks.add(&switch_row(cfg, "Show nick list", Some("In channel buffers"), g!(appearance.show_user_list)));
+    nicks.add(&combo_row(cfg, "Position", None, SIDES, side_label, g!(appearance.layout.nicklist_position)));
+    nicks.add(&spin_row(cfg, "Width", Some("Pixels"), (80.0, 800.0, 10.0), g!(appearance.layout.nicklist_width)));
+    page.add(&nicks);
+
+    let bar = group("Status bar", None);
+    bar.add(&switch_row(cfg, "Show status bar", None, g!(appearance.layout.show_status_bar)));
+    bar.add(&text_row(
+        cfg,
+        "Format",
+        Some("${time} ${network} ${nick} ${usermodes} ${number} ${buffer} ${modes} ${users} ${away} ${hotlist}"),
+        g!(appearance.layout.status_format),
+    ));
+    page.add(&bar);
     page
 }
 
