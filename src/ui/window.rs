@@ -155,6 +155,9 @@ pub(super) struct State {
     pub local_profile: Option<(Identity, Vec<Network>)>,
     /// Pane widths changed by dragging; saved by a timer.
     pub layout_dirty: bool,
+    /// A coalesced buffer-list/status redraw is queued.
+    pub layout_pending: bool,
+    pub last_tray: Option<TrayState>,
     pub next_order: u64,
 }
 
@@ -254,6 +257,8 @@ pub fn build(
             .enabled
             .then(|| (config.identity.clone(), config.networks.clone())),
         layout_dirty: false,
+        layout_pending: false,
+        last_tray: None,
         next_order: 1,
     }));
 
@@ -1078,8 +1083,7 @@ pub(super) fn switch_to_key(state: &Shared, k: &str) {
         list.select_row(Some(&row));
     }
     super::layout::apply_visibility(state);
-    super::layout::render_rows(state);
-    super::layout::update_status(state);
+    super::layout::schedule(state);
     update_tray(state);
 }
 
@@ -1390,8 +1394,7 @@ pub(super) fn print(state: &Shared, net: NetId, buffer: &str, parts: &[Part], hi
             st.logger.log(&network, &name, &plain);
         }
     }
-    super::layout::render_rows(state);
-    super::layout::update_status(state);
+    super::layout::schedule(state);
     update_tray(state);
 }
 
@@ -1572,7 +1575,7 @@ fn start_tray(state: &Shared, engine: &Engine) {
 }
 
 pub(super) fn update_tray(state: &Shared) {
-    let Ok(st) = state.try_borrow() else { return };
+    let Ok(mut st) = state.try_borrow_mut() else { return };
     let Some(tray) = &st.tray else { return };
     let unread = st
         .buffers
@@ -1602,8 +1605,13 @@ pub(super) fn update_tray(state: &Shared) {
         networks,
         window_visible: st.w.window.is_visible(),
     };
+    // Called for every chat line: only touch the tray/status file on change.
+    if st.last_tray.as_ref() == Some(&ts) {
+        return;
+    }
     crate::tray::write_status_file(&ts);
-    tray.update(ts);
+    tray.update(ts.clone());
+    st.last_tray = Some(ts);
 }
 
 // =========================================================================
@@ -2021,6 +2029,10 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                 if let Some(n) = st.nets.get_mut(&net) {
                     n.connected = false;
                     n.auto_away = false;
+                    // Hosts and modes are refreshed on the next connection.
+                    n.hosts.clear();
+                    n.usermodes.clear();
+                    n.away = false;
                 }
                 for b in st.buffers.values_mut().filter(|b| b.net == net) {
                     b.users.clear();
@@ -2080,6 +2092,11 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
             target,
             text,
         } => {
+            if let Some((_, uh)) = mask.split_once('!') {
+                if let Some(ns) = state.borrow_mut().nets.get_mut(&net) {
+                    ns.hosts.insert(from.to_lowercase(), uh.to_string());
+                }
+            }
             if is_ignored(&bh, &from, &mask) {
                 return;
             }
@@ -2581,7 +2598,7 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                     if let Some(ns) = state.borrow_mut().nets.get_mut(&net) {
                         ns.away = code == 306;
                     }
-                    super::layout::update_status(state);
+                    super::layout::schedule(state);
                     let msg = if code == 306 { "You have been marked as away" } else { "You are no longer marked as away" };
                     sys(state, net, STATUS, msg);
                 }
@@ -2589,7 +2606,7 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                     if let Some(ns) = state.borrow_mut().nets.get_mut(&net) {
                         ns.usermodes = merge_modes("", text.trim());
                     }
-                    super::layout::update_status(state);
+                    super::layout::schedule(state);
                 }
                 324 => {
                     // "<channel> <modes> [params…]"
@@ -2598,7 +2615,7 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                         if let Some(b) = state.borrow_mut().buffer_mut(net, chan) {
                             b.modes = merge_modes("", modes);
                         }
-                        super::layout::update_status(state);
+                        super::layout::schedule(state);
                     }
                 }
                 _ => {

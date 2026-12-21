@@ -155,6 +155,53 @@ fn parse_mode_line(line: &str) -> (String, String, u32) {
     (flags, key, limit)
 }
 
+/// The MODE change (e.g. "-k+il old 20") turning `current` (a 324 mode line)
+/// into the wanted switches, key and limit; None if nothing changes.
+fn mode_diff(current: &str, wanted: &[(char, bool)], new_key: &str, new_limit: u32) -> Option<String> {
+    let (flags, key, limit) = parse_mode_line(current);
+    let (mut plus, mut minus, mut pargs, mut margs) = (String::new(), String::new(), Vec::new(), Vec::new());
+    for (c, on) in wanted {
+        match (flags.contains(*c), *on) {
+            (false, true) => plus.push(*c),
+            (true, false) => minus.push(*c),
+            _ => {}
+        }
+    }
+    if new_key != key {
+        if flags.contains('k') {
+            minus.push('k');
+            // Servers want the key to remove it; "*" works when it's hidden.
+            margs.push(if key.is_empty() { "*".to_string() } else { key.clone() });
+        }
+        if !new_key.is_empty() {
+            plus.push('k');
+            pargs.push(new_key.to_string());
+        }
+    }
+    if new_limit != limit {
+        if new_limit == 0 {
+            minus.push('l');
+        } else {
+            plus.push('l');
+            pargs.push(new_limit.to_string());
+        }
+    }
+    if plus.is_empty() && minus.is_empty() {
+        return None;
+    }
+    let mut m = String::new();
+    if !minus.is_empty() {
+        m.push('-');
+        m.push_str(&minus);
+    }
+    if !plus.is_empty() {
+        m.push('+');
+        m.push_str(&plus);
+    }
+    let args: Vec<String> = margs.into_iter().chain(pargs).collect();
+    Some(format!("{m} {}", args.join(" ")).trim_end().to_string())
+}
+
 /// Edit this channel's auto-op entries in the config and apply it.
 fn edit_auto(state: &Shared, engine: &Engine, h: &Handle, f: impl FnOnce(&mut Vec<AutoMode>)) {
     let mut cfg = state.borrow().config.clone();
@@ -269,50 +316,12 @@ pub(super) fn open(state: &Shared, engine: &Engine, net: NetId, channel: &str, p
         let (key_row, limit_row) = (key_row.clone(), limit_row.clone());
         apply_btn.connect_clicked(move |_| {
             let Some(snap) = snapshot(&state, &h) else { return };
-            let (flags, key, limit) = parse_mode_line(&snap.mode_line);
-            let (mut plus, mut minus, mut pargs, mut margs) = (String::new(), String::new(), Vec::new(), Vec::new());
-            for (c, r) in &switches {
-                match (flags.contains(*c), r.is_active()) {
-                    (false, true) => plus.push(*c),
-                    (true, false) => minus.push(*c),
-                    _ => {}
-                }
-            }
-            let new_key = key_row.text().trim().to_string();
-            if new_key != key {
-                if !key.is_empty() || flags.contains('k') {
-                    minus.push('k');
-                    margs.push(if key.is_empty() { "*".to_string() } else { key.clone() });
-                }
-                if !new_key.is_empty() {
-                    plus.push('k');
-                    pargs.push(new_key);
-                }
-            }
-            let new_limit = limit_row.value() as u32;
-            if new_limit != limit {
-                if new_limit == 0 {
-                    minus.push('l');
-                } else {
-                    plus.push('l');
-                    pargs.push(new_limit.to_string());
-                }
-            }
-            if plus.is_empty() && minus.is_empty() {
+            let wanted: Vec<(char, bool)> = switches.iter().map(|(c, r)| (*c, r.is_active())).collect();
+            let Some(change) = mode_diff(&snap.mode_line, &wanted, key_row.text().trim(), limit_row.value() as u32) else {
                 super::window::toast(&state, "No mode changes");
                 return;
-            }
-            let mut m = String::new();
-            if !minus.is_empty() {
-                m.push('-');
-                m.push_str(&minus);
-            }
-            if !plus.is_empty() {
-                m.push('+');
-                m.push_str(&plus);
-            }
-            let args: Vec<String> = margs.into_iter().chain(pargs).collect();
-            raw(&state, h.net, format!("MODE {} {} {}", h.channel, m, args.join(" ")).trim_end().to_string());
+            };
+            raw(&state, h.net, format!("MODE {} {change}", h.channel));
             request(&state, &h, false, false, true);
         });
     }
@@ -408,6 +417,11 @@ pub(super) fn open(state: &Shared, engine: &Engine, net: NetId, channel: &str, p
                     r.set_active(flags.contains(*c));
                 }
                 key_row.set_text(&key);
+                key_row.set_title(if flags.contains('k') && key.is_empty() {
+                    "Channel key (+k) — set, but hidden by the server"
+                } else {
+                    "Channel key (+k) — empty for none"
+                });
                 limit_row.set_value(limit as f64);
             }
             op_note.set_visible(!snap.i_am_op);
@@ -604,5 +618,24 @@ mod tests {
         assert_eq!(parse_mode_line("+lnt 5"), ("lnt".into(), String::new(), 5));
         assert_eq!(parse_mode_line(""), (String::new(), String::new(), 0));
         assert_eq!(host_mask("~al@host.example").as_deref(), Some("*!*@host.example"));
+    }
+
+    #[test]
+    fn diffs() {
+        let off = |c| (c, false);
+        let on = |c| (c, true);
+        // Nothing changed.
+        assert_eq!(mode_diff("+nt", &[on('n'), on('t'), off('i')], "", 0), None);
+        // Toggle flags.
+        assert_eq!(mode_diff("+nt", &[on('n'), off('t'), on('i')], "", 0).as_deref(), Some("-t+i"));
+        // Set a key and a limit.
+        assert_eq!(mode_diff("+n", &[on('n')], "pw", 20).as_deref(), Some("+kl pw 20"));
+        // Change the key: remove old, add new; drop the limit.
+        assert_eq!(mode_diff("+nkl old 5", &[on('n')], "new", 0).as_deref(), Some("-kl+k old new"));
+        // A key the server hides shows as an empty field: empty = unchanged.
+        assert_eq!(mode_diff("+k", &[], "", 0), None);
+        assert_eq!(mode_diff("+k", &[], "pw", 0).as_deref(), Some("-k+k * pw"));
+        // Unchanged limit/key are left alone.
+        assert_eq!(mode_diff("+ntl 50", &[on('n'), on('t'), on('m')], "", 50).as_deref(), Some("+m"));
     }
 }
