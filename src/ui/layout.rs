@@ -414,6 +414,33 @@ pub(super) fn render_rows(state: &Shared) {
     }
 }
 
+/// Coalesce buffer-list/status-bar redraws: many lines arriving in one main
+/// loop iteration cause one redraw. With activity sorting, rows may move.
+pub(super) fn schedule(state: &Shared) {
+    {
+        let Ok(mut st) = state.try_borrow_mut() else { return };
+        if st.layout_pending {
+            return;
+        }
+        st.layout_pending = true;
+    }
+    let weak = std::rc::Rc::downgrade(state);
+    glib::idle_add_local_once(move || {
+        let Some(s) = weak.upgrade() else { return };
+        let by_activity = {
+            let Ok(mut st) = s.try_borrow_mut() else { return };
+            st.layout_pending = false;
+            st.config.appearance.layout.buflist_sort == BufSort::Activity
+        };
+        if by_activity {
+            relayout_buflist(&s);
+        } else {
+            render_rows(&s);
+        }
+        update_status(&s);
+    });
+}
+
 // =========================================================================
 // Status bar
 // =========================================================================
