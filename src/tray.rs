@@ -14,8 +14,10 @@ pub const ICON_NAME: &str = "io.github.cban1980.zchat";
 pub enum TrayAction {
     /// Left click: show/hide the main window.
     Toggle,
-    #[allow(dead_code)]
+    /// Menu items: explicit, since opening the menu takes focus away from
+    /// the window (a toggle would then always show it).
     Show,
+    Hide,
     Quit,
     Preferences,
     /// Connect to the named network.
@@ -103,10 +105,10 @@ impl ksni::Tray for ZTray {
         self.send(TrayAction::Toggle);
     }
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        let toggle = if self.state.window_visible {
-            "Hide zchat"
+        let (toggle, toggle_action) = if self.state.window_visible {
+            ("Hide zchat", TrayAction::Hide)
         } else {
-            "Show zchat"
+            ("Show zchat", TrayAction::Show)
         };
         let networks: Vec<MenuItem<Self>> = if self.state.networks.is_empty() {
             vec![StandardItem {
@@ -135,7 +137,7 @@ impl ksni::Tray for ZTray {
         vec![
             StandardItem {
                 label: toggle.into(),
-                activate: Box::new(|t: &mut Self| t.send(TrayAction::Toggle)),
+                activate: Box::new(move |t: &mut Self| t.send(toggle_action.clone())),
                 ..Default::default()
             }
             .into(),

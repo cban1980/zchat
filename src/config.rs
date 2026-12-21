@@ -660,6 +660,8 @@ pub struct Layout {
     /// Pane widths in pixels (drag the dividers to change them).
     pub buflist_width: i32,
     pub nicklist_width: i32,
+    /// Manual buffer order from /buffer move, as "network/buffer" names.
+    pub buffer_order: Vec<String>,
     pub show_status_bar: bool,
     /// Vars: ${time} ${number} ${buffer} ${network} ${nick} ${usermodes}
     /// ${modes} ${users} ${hotlist} ${lag} ${away}
@@ -679,6 +681,7 @@ impl Default for Layout {
             nicklist_position: Side::Right,
             buflist_width: 210,
             nicklist_width: 170,
+            buffer_order: Vec::new(),
             show_status_bar: true,
             status_format: "[${time}] [${network}/${nick}${usermodes}] ${number}:${buffer}${modes}${users}${away} ${hotlist}".into(),
 
