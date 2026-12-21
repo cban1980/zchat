@@ -30,8 +30,10 @@ jobs:
         run: cargo fmt --check
         continue-on-error: true
       - name: Clippy
-        run: cargo clippy --all-targets
+        run: cargo clippy --all-targets --all-features
       - name: Test
         run: cargo test
+      - name: Build headless core (no GTK)
+        run: cargo build --no-default-features --bin zchat-core
       - name: Check example scripts
         run: for f in scripts/*.rb; do ruby -c "$f"; done

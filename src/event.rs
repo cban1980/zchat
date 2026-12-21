@@ -12,13 +12,14 @@
 //! scripting layer can reach them.
 
 use once_cell::sync::OnceCell;
+use serde::{Deserialize, Serialize};
 
-use crate::config::{Config, Network, ServerAddr};
+use crate::config::{Config, Identity, Network, ServerAddr};
 
 /// Everything needed to open a connection to an IRC network: the network's
 /// settings, the server currently being tried, and the identity resolved
 /// from the global defaults + this network's overrides.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ConnectParams {
     pub network: Network,
     /// Index into `network.servers` of the server to try first.
@@ -65,7 +66,7 @@ impl ConnectParams {
 /// A request sent to the IRC core.
 // Connect is big but rare; boxing it would only add noise at call sites.
 #[allow(clippy::large_enum_variant)]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ClientCommand {
     Connect(ConnectParams),
     /// Send a raw, already-formatted IRC line (no trailing CRLF required).
@@ -86,6 +87,14 @@ pub enum ClientCommand {
     Nick(String),
     Quit(Option<String>),
     Disconnect,
+    /// Bouncer mode: replace the core's identity + network list (sent to
+    /// net 0). Ignored by a local IRC core.
+    CoreSync {
+        identity: Identity,
+        networks: Vec<Network>,
+        #[serde(default)]
+        behavior: Option<crate::config::Behavior>,
+    },
 }
 
 impl ClientCommand {
@@ -106,14 +115,31 @@ impl ClientCommand {
                 Some(r) => format!("QUIT :{r}"),
                 None => "QUIT".to_string(),
             }),
-            ClientCommand::Connect(_) | ClientCommand::Disconnect => None,
+            ClientCommand::Connect(_)
+            | ClientCommand::Disconnect
+            | ClientCommand::CoreSync { .. } => None,
         }
     }
 }
 
 /// Something that happened and that the UI (and scripts) should learn about.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum AppEvent {
+    /// Bouncer mode: the link to the core came up / went down.
+    CoreStatus {
+        connected: bool,
+        message: String,
+    },
+    /// Bouncer mode: the core's state right after attaching.
+    CoreWelcome(Box<crate::core::proto::Welcome>),
+    /// Bouncer mode: a past event from the core's backlog (unix time).
+    Replay {
+        ts: i64,
+        ev: Box<AppEvent>,
+    },
+    /// Bouncer mode: all backlog has been sent.
+    ReplayDone,
+
     Connecting {
         server: String,
         port: u16,
@@ -176,6 +202,9 @@ pub enum AppEvent {
     Join {
         who: String,
         channel: String,
+        /// nick!user@host of the joiner.
+        #[serde(default)]
+        mask: String,
     },
     Part {
         who: String,

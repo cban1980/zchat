@@ -87,11 +87,7 @@ impl ChatLogger {
 
 /// Current local time formatted with `fmt`. Empty string if formatting fails.
 fn timestamp(fmt: &str) -> String {
-    glib::DateTime::now_local()
-        .ok()
-        .and_then(|dt| dt.format(fmt).ok())
-        .map(|s| s.to_string())
-        .unwrap_or_default()
+    crate::util::format_local(chrono::Local::now().timestamp(), fmt)
 }
 
 /// Make a network or buffer name safe to use as a single path component.

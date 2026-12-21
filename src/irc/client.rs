@@ -744,15 +744,16 @@ where
                 }
             }
         }
-        "KICK" if net.rejoin_on_kick
-            && msg
-                .param(1)
-                .is_some_and(|n| n.eq_ignore_ascii_case(&reg.nick))
-            => {
-                if let Some(ch) = msg.param(0) {
-                    flood.queue.push_back(format!("JOIN {ch}"));
-                }
+        "KICK"
+            if net.rejoin_on_kick
+                && msg
+                    .param(1)
+                    .is_some_and(|n| n.eq_ignore_ascii_case(&reg.nick)) =>
+        {
+            if let Some(ch) = msg.param(0) {
+                flood.queue.push_back(format!("JOIN {ch}"));
             }
+        }
         _ => {}
     }
     Ok(None)
@@ -1017,6 +1018,7 @@ async fn dispatch_inbound(msg: &IrcMessage, params: &ConnectParams, ui_tx: &Even
         "JOIN" => Some(AppEvent::Join {
             who: nick,
             channel: p(0),
+            mask: mask(),
         }),
         "PART" => Some(AppEvent::Part {
             who: nick,

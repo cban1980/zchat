@@ -316,6 +316,18 @@ impl BehaviorOverrides {
 // Networks
 // ---------------------------------------------------------------------------
 
+/// An auto-op list entry: give `mode` to matching users when they join.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct AutoMode {
+    /// Nick glob ("alice*") or full mask glob ("*!*@host.example").
+    pub mask: String,
+    /// Channel globs this applies to; empty = every channel.
+    pub channels: Vec<String>,
+    /// "o" (op), "h" (half-op) or "v" (voice).
+    pub mode: String,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct Network {
@@ -391,6 +403,8 @@ pub struct Network {
     /// 0 = retry forever.
     pub reconnect_max_attempts: u32,
     pub rejoin_on_kick: bool,
+    /// Auto-op/half-op/voice list (applied when we have ops in the channel).
+    pub auto_modes: Vec<AutoMode>,
 
     /// Disconnect if nothing is received for this many seconds (we PING at half of it).
     pub ping_timeout_secs: u64,
@@ -446,6 +460,7 @@ impl Default for Network {
             reconnect_delay_secs: 10,
             reconnect_max_attempts: 0,
             rejoin_on_kick: false,
+            auto_modes: Vec::new(),
             ping_timeout_secs: 240,
             connect_timeout_secs: 20,
             flood_burst: 5,
@@ -611,6 +626,10 @@ pub struct Behavior {
     pub ignore: Vec<String>,
     pub ctcp_version_reply: String,
     pub reply_to_ctcp: bool,
+    /// Bouncer: mark yourself away while no client is attached.
+    pub away_on_detach: bool,
+    /// Bouncer: regain your main nick when it frees up.
+    pub keep_nick: bool,
     /// Prefix completed nicks at line start with this suffix ("nick: ").
     pub completion_suffix: String,
     /// Show a tray icon (StatusNotifierItem) with unread/highlight counts.
@@ -646,6 +665,8 @@ impl Default for Behavior {
             ignore: vec![],
             ctcp_version_reply: String::new(),
             reply_to_ctcp: true,
+            away_on_detach: true,
+            keep_nick: true,
             completion_suffix: ": ".into(),
             tray_icon: true,
             close_to_tray: true,
@@ -731,7 +752,6 @@ pub struct MenuItem {
     pub command: String,
 }
 
-
 fn items(list: &[(&str, &str)]) -> Vec<MenuItem> {
     list.iter()
         .map(|(l, c)| MenuItem {
@@ -772,6 +792,8 @@ impl Default for Menus {
                 ("Operator/Kick", "/kick %n"),
                 ("Operator/Ban", "/ban %n"),
                 ("Operator/Kick + Ban", "/kickban %n"),
+                ("Operator/Auto-op in This Channel", "/autoop add %n o %c"),
+                ("Operator/Auto-voice in This Channel", "/autoop add %n v %c"),
                 ("CTCP/Version", "/ctcp %n VERSION"),
                 ("CTCP/Ping", "/ctcp %n PING"),
                 ("CTCP/Time", "/ctcp %n TIME"),
@@ -796,6 +818,7 @@ impl Default for Menus {
             ]),
             network: items(&[
                 ("Network Settings…", "/editnet %N"),
+                ("Auto-op List", "/autoop list"),
                 ("-", ""),
                 ("Reconnect", "/reconnect"),
                 ("Disconnect", "/disconnect"),
@@ -813,6 +836,113 @@ impl Default for Menus {
 // Root
 // ---------------------------------------------------------------------------
 
+/// Bouncer mode: attach to a `zchat-core` running on another machine
+/// (reached over SSH) instead of connecting to IRC directly.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct CoreLink {
+    /// Attach to the core instead of running IRC connections locally.
+    pub enabled: bool,
+    /// SSH host running the core.
+    pub host: String,
+    pub port: u16,
+    /// SSH user (empty = ssh's default / ~/.ssh/config).
+    pub user: String,
+    /// Private key file (empty = ssh agent / ~/.ssh/config defaults).
+    pub identity_file: String,
+    /// Path of the zchat-core binary on the server.
+    pub remote_path: String,
+    /// How many past events per network to fetch when attaching.
+    pub backlog_lines: u32,
+    /// Extra arguments passed to ssh (e.g. "-J jumphost").
+    pub ssh_args: String,
+}
+
+impl Default for CoreLink {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            host: String::new(),
+            port: 22,
+            user: String::new(),
+            identity_file: String::new(),
+            remote_path: "~/.local/bin/zchat-core".into(),
+            backlog_lines: 1000,
+            ssh_args: String::new(),
+        }
+    }
+}
+
+impl CoreLink {
+    /// `ssh` arguments to run `remote_cmd` on the core host (no tty, no
+    /// password prompts — a GUI can't answer them).
+    pub fn ssh_command(&self, remote_cmd: &str) -> Vec<String> {
+        let mut a: Vec<String> = vec![
+            "-T".into(),
+            "-o".into(),
+            "BatchMode=yes".into(),
+            "-o".into(),
+            "ServerAliveInterval=30".into(),
+            "-o".into(),
+            "ServerAliveCountMax=3".into(),
+            "-o".into(),
+            "ConnectTimeout=15".into(),
+            "-p".into(),
+            self.port.to_string(),
+        ];
+        if !self.identity_file.trim().is_empty() {
+            a.push("-i".into());
+            a.push(expand_tilde(self.identity_file.trim()));
+            a.push("-o".into());
+            a.push("IdentitiesOnly=yes".into());
+        }
+        a.extend(self.ssh_args.split_whitespace().map(String::from));
+        let host = if self.user.trim().is_empty() {
+            self.host.trim().to_string()
+        } else {
+            format!("{}@{}", self.user.trim(), self.host.trim())
+        };
+        a.push(host);
+        a.push("--".into());
+        a.push(remote_cmd.to_string());
+        a
+    }
+
+    /// The remote binary path as a shell word (keeps a leading ~ expandable).
+    pub fn remote_bin(&self) -> String {
+        let p = self.remote_path.trim();
+        let p = if p.is_empty() {
+            "~/.local/bin/zchat-core"
+        } else {
+            p
+        };
+        match p.strip_prefix("~/") {
+            Some(rest) => format!("\"$HOME\"/{}", shell_quote(rest)),
+            None => shell_quote(p),
+        }
+    }
+}
+
+/// Quote for a POSIX shell.
+pub fn shell_quote(s: &str) -> String {
+    if !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-+=:@,".contains(c))
+    {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+/// Expand a leading `~/` to the home directory.
+pub fn expand_tilde(p: &str) -> String {
+    match (p.strip_prefix("~/"), dirs::home_dir()) {
+        (Some(rest), Some(home)) => home.join(rest).to_string_lossy().into_owned(),
+        _ => p.to_string(),
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct Config {
@@ -823,6 +953,7 @@ pub struct Config {
     pub scripting: Scripting,
     pub menus: Menus,
     pub networks: Vec<Network>,
+    pub core: CoreLink,
 }
 
 impl Default for Config {
@@ -834,6 +965,7 @@ impl Default for Config {
             logging: Logging::default(),
             scripting: Scripting::default(),
             menus: Menus::default(),
+            core: CoreLink::default(),
             networks: vec![
                 Network::default(),
                 Network {
@@ -944,7 +1076,12 @@ impl Config {
     /// Load the config, writing a default one if none exists. Parse errors
     /// are logged and fall back to defaults rather than aborting startup.
     pub fn load() -> Config {
-        let path = Self::path();
+        Self::load_from(&Self::path())
+    }
+
+    /// Load from `path`, writing the defaults there if it doesn't exist.
+    pub fn load_from(path: &std::path::Path) -> Config {
+        let path = path.to_path_buf();
         match std::fs::read_to_string(&path) {
             Ok(text) => match toml::from_str(&text) {
                 Ok(cfg) => cfg,
@@ -955,7 +1092,7 @@ impl Config {
             },
             Err(_) => {
                 let cfg = Config::default();
-                if let Err(e) = cfg.save() {
+                if let Err(e) = cfg.save_to(&path) {
                     log::warn!("could not write default config: {e}");
                 }
                 cfg
@@ -964,7 +1101,11 @@ impl Config {
     }
 
     pub fn save(&self) -> std::io::Result<()> {
-        let path = Self::path();
+        self.save_to(&Self::path())
+    }
+
+    pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
+        let path = path.to_path_buf();
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
             std::fs::create_dir_all(dir.join("scripts"))?;
