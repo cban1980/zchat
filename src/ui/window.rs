@@ -2635,7 +2635,7 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                         }
                         super::layout::schedule(state);
                         if !take_quiet(state, net, chan) {
-                            let line = text.splitn(2, ' ').nth(1).unwrap_or("").trim().to_string();
+                            let line = text.split_once(' ').map_or("", |x| x.1).trim().to_string();
                             let target = if state.borrow().buffer(net, chan).is_some() { chan.to_string() } else { current_name(state) };
                             ev_line(state, net, &target, "•", &format!("Modes for {chan}: {line}"));
                         }
