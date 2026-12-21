@@ -12,6 +12,9 @@ An XChat/HexChat-style IRC client written in Rust, with a GTK4 + libadwaita UI a
 - **Emoji:** picker button, `:shortcode:` replacement and Tab completion
 - **Right-click menus** for nicks, channels, queries, networks, links and selected text — configurable in TOML and extensible from Ruby
 - **Ruby scripting:** events, custom `/commands`, menu items, ability to swallow events
+- **WeeChat-style layout:** numbered buffer tree, activity hotlist, status bar, mouse-resizable panes that can sit on either side
+- **Channel settings window:** modes, topic, members with hostnames, per-channel auto-op lists and the ban list in one place
+- **Bouncer core:** a headless `zchat-core` on your server stays connected and keeps backlog, reached over SSH (Quassel-style)
 - **Desktop integration:** tray icon (StatusNotifierItem) with unread/highlight counts, close-to-tray, waybar status file
 - Channel and query buffers, member list, nick coloring, mIRC color/format rendering, highlights, ignore list, desktop notifications, optional logging
 - Dark by default; `appearance.theme = "system"` follows the desktop / GTK color scheme
@@ -180,13 +183,48 @@ Note that setting `menus.nick` replaces the whole default list for that context,
 
 ## Layout
 
-- libadwaita split-view layout: buffer sidebar (grouped per network), chat view, and a member list.
-- The channel topic is shown as the header subtitle (`show_topic_bar`).
-- The member list is grouped by rank (Operators / Voiced / Users) with the count in its title, and shows initials avatars (`show_avatars`; also in queries).
-- Nicks are right-aligned in a column (`align_nicks`, `nick_column_width`); `nick_max_width` truncates long nicks.
-- A day separator line is inserted when the date changes (`show_day_separators`).
-- The window is responsive: the member list collapses below about 960sp and the sidebar too below about 640sp.
+The window layout follows WeeChat; everything else (commands, keys, how messages look) stays zchat's own. All of it is in **Preferences → Layout** and `[appearance.layout]`.
+
+- **Buffer list:** numbered buffers, channels and queries indented under their network (`buflist_grouping = "tree"`) or one flat list. Sort by `number` (opening order, change it with `/buffer move <n>`; the order is saved), `name` or `activity`.
+- **Row format** (`buflist_format`, WeeChat style only): `${number}`, `${indent}`, `${nick_prefix}` (your mode in the channel), `${name}`, `${short_name}`, `${network}`, `${type}`, `${hotlist}`. Default: `${number}${indent}${nick_prefix}${name} ${hotlist}`.
+- **Activity colours:** buffer names and counts are coloured by level — low (joins, parts…), message, private and highlight (`hotlist_*` colours).
+- **Status bar** above the input (`show_status_bar`, `status_format`): `${time}`, `${network}`, `${nick}`, `${usermodes}`, `${number}`, `${buffer}`, `${modes}`, `${users}`, `${away}`, `${hotlist}` (an `[Act: 3,5]` list of buffers with activity). Default: `[${time}] [${network}/${nick}${usermodes}] ${number}:${buffer}${modes}${users}${away} ${hotlist}`.
+- **Panes:** drag the dividers to resize the buffer list and the nick list; widths are saved (`buflist_width`, `nicklist_width`). Each can go left or right (`buflist_position`, `nicklist_position`) and be hidden with the header buttons. The nick list only shows in channels.
+- **Style:** `style = "weechat"` (default) gives compact, text-only, numbered lists in the chat font; `"modern"` uses icons, avatars and badges.
+- The channel topic is the header subtitle (`show_topic_bar`); nicks are right-aligned in a column (`align_nicks`, `nick_column_width`, `nick_max_width`); day separators (`show_day_separators`).
 - WHOIS / WHOWAS replies are printed in the window you are currently looking at.
+
+## Channel settings and auto-op
+
+**Channel Settings…** in a channel's right-click menu (or `/chanset [#chan] [members|autoop|bans]`) opens a window for that channel. It asks the server for the modes, the member list (WHO) and the ban list, and updates as things change:
+
+- **Channel:** topic; switches for `+n +t +i +m +s +p`, the key and the user limit — Apply sends only what changed.
+- **Members:** every member with their `user@host`. The **⋯** menu adds them to this channel's auto-op list by nick, by `*!*@host` or by exact mask (op, half-op or voice), or ops/voices/kicks/bans them now.
+- **Auto-op:** this channel's list; add a nick (wildcards allowed) or mask with a mode, or remove entries.
+- **Bans:** the ban list with who set each ban; add or unban.
+
+Auto-op lists are **per channel** and stored per network (`[[networks.auto_modes]]` with `channel`, `mask`, `mode`). When a matching user joins and you hold enough channel status, zchat (or the bouncer core) gives them the mode. From the input line: `/autoop [list|add <nick|mask> [o|h|v]|del <n|mask>] [#chan]` — the channel defaults to the one you are in.
+
+## Bouncer core
+
+`zchat-core` is a small headless program that runs on a server, stays connected to your networks, and keeps backlog while zchat is closed — like a Quassel core. zchat talks to it over SSH, so there is nothing to expose to the internet.
+
+**Setup from the client:** main menu → **Bouncer Core…** (or `/core`). Enter host, port, user and identity file, then **Set Up Core on Server…**. zchat uploads a static `zchat-core`, optionally copies your networks and identity, installs a systemd user service and starts it. **Test Connection** checks an existing setup. From a terminal: `zchat --setup-core [--copy-networks]` and `zchat --test-core`.
+
+So the core keeps running when you are logged out of the server, enable lingering there once: `sudo loginctl enable-linger $USER`.
+
+When the bouncer is enabled, zchat attaches on start, replays the backlog (`backlog_lines`, default 1000), restores channels, members and topics, and lists mentions and private messages you missed. Network and identity changes made in Preferences are sent to the core. `/detach` closes the client and leaves the core connected.
+
+The core also does these on its own:
+
+- auto-op lists (above),
+- marks you away while no client is attached (`behavior.away_on_detach`),
+- regains your nick when it frees up (`behavior.keep_nick`),
+- answers CTCP while detached, runs connect commands and writes chat logs.
+
+Ruby scripts run in the client only.
+
+On the server: `zchat-core status`, `systemctl --user status zchat-core`. Config: `~/.config/zchat-core/config.toml`; state and backlog: `~/.local/share/zchat-core/`.
 
 ## Tray icon and status bar
 
@@ -259,8 +297,12 @@ Type `/help` in the app for the list. Anything not recognized as a built-in or s
 | `/quit [reason]` | Quit IRC |
 | `/raw <line>` (`/quote`) | Send a raw IRC line |
 | `/close`, `/clear` | Close / clear the current buffer |
+| `/buffer <n\|name>` (`/buf`), `/buffer move <n>` | Jump to a buffer / move the current one |
+| `/chanset [#chan] [members\|autoop\|bans]` | Channel settings window |
+| `/autoop [list\|add\|del] [#chan]` (`/aop`) | Per-channel auto-op list |
+| `/core` (`/bouncer`), `/detach` | Bouncer core settings / close and leave the core connected |
 | `/copy <text>`, `/openurl <url>` | Copy to clipboard / open a link |
-| `/prefs` | Open Preferences |
+| `/prefs [page]` | Open Preferences (optionally on `layout`, `networks`, …) |
 | `/rb <ruby code>` (`/ruby`) | Evaluate Ruby |
 | `/load <file.rb>`, `/scripts`, `/reload` | Load a script / list scripts / reload all |
 | `/help` | List commands, including script commands |
