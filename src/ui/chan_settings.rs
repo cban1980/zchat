@@ -97,6 +97,9 @@ fn request(state: &Shared, h: &Handle, who: bool, bans: bool, modes: bool) {
     }
 }
 
+/// Member rows (prefixed nick, user@host) plus the auto-op entries they were tagged with.
+type MembersView = (Vec<(String, String)>, Vec<AutoMode>);
+
 /// Snapshot of what the window shows, read from the client state.
 #[derive(Clone, PartialEq, Default)]
 struct Snap {
@@ -396,7 +399,7 @@ pub(super) fn open(state: &Shared, engine: &Engine, net: NetId, channel: &str, p
     let bans_group: Rc<RefCell<Option<adw::PreferencesGroup>>> = Default::default();
     let last: Rc<RefCell<Option<Snap>>> = Default::default();
     // What the Members page currently shows (it may lag while hidden).
-    let members_shown: Rc<RefCell<Option<(Vec<(String, String)>, Vec<AutoMode>)>>> = Default::default();
+    let members_shown: Rc<RefCell<Option<MembersView>>> = Default::default();
 
     let refresh = {
         let (state, engine, h) = (state.clone(), engine.clone(), h.clone());
