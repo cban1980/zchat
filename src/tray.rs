@@ -239,7 +239,7 @@ impl TrayHandle {
 ///     "interval": 2,
 ///     "format": "{icon} {text}",
 ///     "format-icons": { "highlight": "󰵅", "unread": "󰍡", "idle": "󰭹" },
-///     "on-click": "zchat --toggle"
+///     "on-click": "zchat"
 /// }
 /// ```
 pub fn write_status_file(state: &TrayState) {

@@ -1,0 +1,375 @@
+# zchat
+
+An XChat/HexChat-style IRC client written in Rust, with a GTK4 + libadwaita UI and **Ruby scripting** (embedded MRI via [`magnus`](https://github.com/matsadler/magnus)).
+
+> _Screenshot placeholder — add `docs/screenshot.png` and link it here._
+
+## Features
+
+- **Multi-network:** several networks connected at once, sidebar grouped per network, per-network server lists with failover and per-network overrides
+- **Security:** TLS trust modes (system / TOFU / pinned / insecure), client certificates (CertFP, SASL EXTERNAL), SASL PLAIN, STS, SOCKS5 / HTTP proxies
+- **Encodings:** UTF-8 by default, any WHATWG encoding per network, with a fallback for invalid UTF-8
+- **Emoji:** picker button, `:shortcode:` replacement and Tab completion
+- **Right-click menus** for nicks, channels, queries, networks, links and selected text — configurable in TOML and extensible from Ruby
+- **Ruby scripting:** events, custom `/commands`, menu items, ability to swallow events
+- **Desktop integration:** tray icon (StatusNotifierItem) with unread/highlight counts, close-to-tray, waybar status file
+- Channel and query buffers, member list, nick coloring, mIRC color/format rendering, highlights, ignore list, desktop notifications, optional logging
+- Dark by default; `appearance.theme = "system"` follows the desktop / GTK color scheme
+- License: GPL-2.0-or-later
+
+## Build dependencies
+
+| Distro | Packages |
+|---|---|
+| Arch | `rust gtk4 libadwaita ruby clang` (plus `base-devel`, `pkgconf`) |
+| Debian/Ubuntu | `cargo rustc libgtk-4-dev libadwaita-1-dev ruby-dev libclang-dev pkg-config build-essential` |
+| Fedora | `cargo rust gtk4-devel libadwaita-devel ruby-devel clang-devel pkgconf-pkg-config gcc` |
+
+libadwaita **1.6 or newer** is required. Ruby 3.4 (MRI) is the target version.
+
+## Build and run
+
+```sh
+cargo run --release
+```
+
+On Arch you can also build a package from `packaging/arch/PKGBUILD` (`makepkg -si`).
+
+## Configuration
+
+zchat reads `~/.config/zchat/config.toml`. A complete default file is written on first launch. Every field is optional, so missing settings fall back to defaults. Most settings are also editable in the Preferences window (`Ctrl+,`) and the Network List (`Ctrl+Shift+S`).
+
+| Section | What it controls |
+|---|---|
+| `[identity]` | Global defaults: `nick`, `alt_nicks` (tried in order on 433), `username` (ident), `realname`, `quit_message`, `part_message`, `away_message` |
+| `[appearance]` | `theme` (`dark` / `light` / `system`), `chat_font`, `input_font`, `list_font` (Pango descriptions, e.g. `"JetBrains Mono 11"`), `show_timestamps`, `timestamp_format`, `colored_nicks`, `render_mirc_formatting`, `show_user_list`, `show_topic_bar`, `align_nicks`, `nick_column_width`, `show_day_separators`, `show_avatars`, `line_spacing`, `max_scrollback_lines`, `show_nick_prefix_in_messages`, `nick_max_width` |
+| `[appearance.colors]` | `background`, `foreground`, `timestamp`, `system`, `error`, `event`, `notice`, `action`, `script`, `own_message`, `highlight_background`, `highlight_foreground`, `link`, `unread`, `unread_highlight`, `nicks` (palette), `mirc` (16 colors). Any CSS color; empty = follow the theme |
+| `[behavior]` | `autoconnect`, `default_network`, `show_joins_parts`, `show_quits`, `show_nick_changes`, `server_notices_to_status`, `open_query_on_privmsg`, `highlight_words`, `highlight_ignore_nicks`, `notify_on_highlight`, `notify_on_private`, `beep_on_highlight`, `ignore` (nicks or `nick!user@host` globs), `ctcp_version_reply`, `reply_to_ctcp`, `completion_suffix`, `tray_icon`, `close_to_tray`, `save_adhoc_servers`, `replace_emoji_shortcodes`, `show_emoji_button`, `input_history_size`, `auto_away_minutes` |
+| `[logging]` | `enabled`, `directory` (empty = `~/.local/share/zchat/logs`), `timestamp_format`, `log_status_buffer` |
+| `[scripting]` | `enabled`, `directory` (empty = `~/.config/zchat/scripts`), `autoload` |
+| `[menus]` | Right-click menu items — see [Right-click menus](#right-click-menus) |
+| `[[networks]]` | One table per network — see below |
+
+## Networks
+
+zchat can be connected to several networks at the same time. The sidebar groups buffers per network (each network has a status buffer), and the header **Connect ▾** menu connects to any configured network. Networks marked `autoconnect = true` connect at startup (several may be set).
+
+| Command | |
+|---|---|
+| `/server <name\|host> [port] [-tls] [nick]` | Connect to a configured network, or to any host |
+| `/newserver <name\|host> [port] [-tls]` | Open an *additional* connection |
+| `/connect [network]` | Connect a configured network (the default one if omitted) |
+| `/networks` | List configured networks |
+| `/editnet [network]` | Edit a network's servers and overrides |
+| `/reconnect`, `/disconnect` | Reconnect / disconnect the current network (`/disconnect` cancels auto-reconnect) |
+| `/close` | Close the current buffer; on a network's status buffer, close the network |
+
+`Ctrl+Shift+S` opens the **Network List**, where networks are added and edited.
+
+### Server list and failover
+
+Each network has an ordered list of servers, written as `[[networks.servers]]` tables (`host`, `port`, `tls`, optional `password` for `PASS`). They are tried in order; on reconnect zchat moves on to the next one. A host connected ad hoc with `/server <host>` is saved to the list of the matching network (or a new one) when `behavior.save_adhoc_servers` is on (the default).
+
+### Per-network settings
+
+Each `[[networks]]` entry supports:
+
+- **General:** `name`, `autoconnect`, `servers`
+- **Auth:** `sasl` (`none` / `plain` / `external`), `sasl_account`, `sasl_password`
+- **TLS / proxy / binding / encoding:** see the sections below
+- **IRCv3:** `ircv3_caps` (capabilities requested when offered; `sasl` is added automatically)
+- **After connect:** `user_modes` (e.g. `+iw`), `connect_commands` (raw lines, or `/`-prefixed zchat commands), `autojoin_delay_secs`, `autojoin` (`"#chan key"` for keyed channels)
+- **Reliability:** `auto_reconnect`, `reconnect_delay_secs`, `reconnect_max_attempts` (0 = forever), `rejoin_on_kick`, `ping_timeout_secs`, `connect_timeout_secs`
+- **Flood control:** `flood_burst`, `flood_interval_ms`
+- **Overrides** (unset = use the global value):
+  - identity: `nick`, `alt_nicks`, `username`, `realname`, `quit_message`, `part_message`, `away_message`
+  - `logging_enabled` (overrides `[logging] enabled`)
+  - `[networks.behavior]` table, with any of: `show_joins_parts`, `show_quits`, `show_nick_changes`, `server_notices_to_status`, `open_query_on_privmsg`, `highlight_words`, `highlight_ignore_nicks`, `notify_on_highlight`, `notify_on_private`, `beep_on_highlight`, `ignore`, `ctcp_version_reply`, `reply_to_ctcp`, `auto_away_minutes`, `replace_emoji_shortcodes`
+
+```toml
+[identity]                      # global defaults
+nick = "zed"
+username = "zed"
+realname = "Zed"
+
+[behavior]
+show_joins_parts = true
+
+[[networks]]
+name = "Libera.Chat"
+autoconnect = true
+sasl = "plain"
+sasl_account = "zed"
+sasl_password = "hunter2"
+user_modes = "+i"
+autojoin = ["#zchat"]
+nick = "zed_libera"             # override: this network only
+away_message = "brb"
+logging_enabled = true          # log here even if [logging] enabled = false
+
+[networks.behavior]             # override only what differs from [behavior]
+show_joins_parts = false
+highlight_words = ["zchat"]
+
+[[networks.servers]]            # tried in order; next one on reconnect
+host = "irc.libera.chat"
+port = 6697
+tls = true
+
+[[networks.servers]]
+host = "irc.eu.libera.chat"
+port = 6697
+tls = true
+```
+
+### TLS
+
+| Key | Meaning |
+|---|---|
+| `tls_verify` | `system` (default; system CAs plus `tls_ca_file`, pinned fingerprints also accepted), `tofu` (trust the first certificate seen, then require it), `pinned` (only certificates whose SHA-256 fingerprint is in `tls_fingerprints`), `insecure` (accept anything) |
+| `tls_fingerprints` | Pinned SHA-256 fingerprints (hex, colons optional) |
+| `tls_ca_file` | Extra PEM CA bundle (e.g. a private network's CA) |
+| `tls_client_cert`, `tls_client_key` | PEM client certificate (and key, if not in the same file) for CertFP / `sasl = "external"` |
+| `tls_min_version` | `"1.2"` (default) or `"1.3"` |
+| `tls_sni` | Send the server name during the handshake (default on) |
+| `sts` | Honour IRCv3 STS: upgrade to TLS when a plaintext server advertises it (default on) |
+
+- `/trustcert [fingerprint]` pins the last rejected certificate (or the given fingerprint) for the current network.
+- `/certfp` shows your client certificate's fingerprint, e.g. for NickServ `CERT ADD`.
+
+### Proxy, binding and IP family
+
+- `proxy` = `none` / `socks5` / `http` (HTTP CONNECT), with `proxy_host` (default `127.0.0.1`), `proxy_port` (default 9050), `proxy_username`, `proxy_password`. `proxy_remote_dns` (default on) lets a SOCKS5 proxy resolve the server name (needed for Tor `.onion`).
+- `bind_host` binds the outgoing socket to a local address / vhost (empty = any).
+- `ip_family` = `any` / `v4` / `v6`.
+
+### Encoding
+
+`encoding` (default `"UTF-8"`) accepts any WHATWG encoding label, e.g. `windows-1252`, `ISO-8859-15`, `KOI8-R`, `Shift_JIS`, `GBK`, `Big5`. With UTF-8, incoming lines that are not valid UTF-8 are decoded with `fallback_encoding` (default `windows-1252`). Long outgoing messages are split by their *encoded* byte size to stay within the IRC line limit; splits never fall inside a character, emoji ZWJ sequence, flag pair or combining sequence, and prefer a space near the end of the piece.
+
+## Emoji
+
+- An emoji picker button sits next to the input line (`behavior.show_emoji_button`; `Ctrl+.` also opens it).
+- With `behavior.replace_emoji_shortcodes` (default on), known `:shortcode:`s such as `:thumbsup:` are replaced with the emoji when you send. Unknown codes, URLs and things like `12:30:45` are left alone.
+- `Tab` after `:sho…` (at least two characters after the colon) cycles through matching shortcodes and replaces the word with the emoji.
+
+## Right-click menus
+
+Nicks (member list and chat), channels, queries, a network's status buffer, links and selected text all have context menus. They are defined in `[menus]` as lists of `{ label, command }` items, one list per context: `nick`, `channel`, `query`, `network`, `url`, `text`. The defaults are written to your config file; edit them freely.
+
+- `command` is a zchat command line; several commands may be separated by newlines.
+- `/` in a `label` creates submenus (`"Operator/Kick"`); a label of `"-"` is a separator.
+- Placeholders:
+
+| | | | |
+|---|---|---|---|
+| `%n` nick | `%c` channel | `%b` buffer | `%N` network |
+| `%u` URL | `%t` selected text | `%m` your own nick | `%%` literal `%` |
+
+```toml
+[[menus.nick]]
+label = "Fun/Slap"
+command = "/me slaps %n around a bit with a large trout"
+
+[[menus.nick]]
+label = "-"
+command = ""
+```
+
+Note that setting `menus.nick` replaces the whole default list for that context, so copy the defaults you want to keep. Scripts can add items too — see below.
+
+## Layout
+
+- libadwaita split-view layout: buffer sidebar (grouped per network), chat view, and a member list.
+- The channel topic is shown as the header subtitle (`show_topic_bar`).
+- The member list is grouped by rank (Operators / Voiced / Users) with the count in its title, and shows initials avatars (`show_avatars`; also in queries).
+- Nicks are right-aligned in a column (`align_nicks`, `nick_column_width`); `nick_max_width` truncates long nicks.
+- A day separator line is inserted when the date changes (`show_day_separators`).
+- The window is responsive: the member list collapses below about 960sp and the sidebar too below about 640sp.
+- WHOIS / WHOWAS replies are printed in the window you are currently looking at.
+
+## Tray icon and status bar
+
+With `behavior.tray_icon` (default on) zchat shows a StatusNotifierItem tray icon. Its tooltip lists unread/highlight counts and network connection states; it switches to a "needs attention" state when there is a highlight. Left-click toggles the window; the menu offers Show/Hide, network connect entries, mark-all-read, Preferences and Quit. With `behavior.close_to_tray` (default on), closing the window hides it to the tray instead of quitting.
+
+[Omarchy](https://omarchy.org)'s bar shows SNI tray icons, so zchat appears there without any configuration.
+
+For bars that don't speak SNI, zchat also writes `$XDG_RUNTIME_DIR/zchat/status.json` (atomically) in waybar's custom-module JSON format, e.g.:
+
+```json
+{"text":"3","tooltip":"zchat — 3 unread, 1 highlights\n● Libera","class":"highlight","alt":"highlight"}
+```
+
+`class` / `alt` is `highlight`, `unread` or `idle`; `text` is the highlight count, else the unread count, and empty when idle. A waybar module that just reads the file:
+
+```jsonc
+"custom/zchat": {
+    "exec": "cat $XDG_RUNTIME_DIR/zchat/status.json 2>/dev/null || echo '{\"text\":\"\",\"class\":\"idle\"}'",
+    "return-type": "json",
+    "interval": 2,
+    "format": "{icon} {text}",
+    "format-icons": { "highlight": "󰵅", "unread": "󰍡", "idle": "󰭹" }
+}
+```
+
+## Keyboard
+
+| Keys | Action |
+|---|---|
+| `Alt+1` … `Alt+9` | Switch to buffer 1–9 |
+| `Ctrl+PgUp` / `Ctrl+PgDn` | Previous / next buffer |
+| `Tab` | Complete nicks, `#channels`, `/commands` and `:emoji` (repeat to cycle) |
+| `Up` / `Down` | Input history (`behavior.input_history_size`) |
+| `Ctrl+,` | Preferences |
+| `Ctrl+Shift+S` | Network List |
+| `Ctrl+.` | Emoji picker |
+
+## Theming
+
+- `theme = "dark"` (default) and `"light"` force a scheme.
+- `theme = "system"` follows the desktop / GTK color-scheme preference.
+- Leave any `[appearance.colors]` entry empty to follow the theme; set it to a CSS color to override.
+- Fonts are Pango font descriptions. `input_font` and `list_font` default to the chat font and system UI font respectively.
+
+## Built-in commands
+
+Type `/help` in the app for the list. Anything not recognized as a built-in or script command is sent to the server as a raw IRC command, as in HexChat. Use `//text` to send a literal line starting with `/`.
+
+| Command | Description |
+|---|---|
+| `/server`, `/newserver`, `/connect`, `/networks`, `/reconnect`, `/disconnect`, `/editnet` | Network management — see [Networks](#networks) |
+| `/trustcert [fingerprint]`, `/certfp` | TLS certificate pinning / client certificate fingerprint |
+| `/join #chan [key]` (`/j`) | Join a channel |
+| `/part [#chan] [reason]` (`/leave`) | Leave a channel |
+| `/cycle [#chan]` | Part and rejoin |
+| `/msg <target> <text>`, `/say <text>` | Send a message (`/say` even if the text starts with `/`) |
+| `/query <nick> [text]` | Open a private buffer |
+| `/me <action>`, `/notice <target> <text>` | Action / notice |
+| `/ctcp <nick> <cmd> [args]` | CTCP request (VERSION, PING, TIME…) |
+| `/nick <newnick>` | Change nickname |
+| `/away [message]`, `/back` | Set or clear away status |
+| `/topic [text]` | Show or set the topic |
+| `/mode [target] <modes>`, `/umode <modes>` | Channel / user modes |
+| `/op /deop /voice /devoice /hop /dehop <nicks…>` | Change member status |
+| `/kick <nick> [reason]`, `/ban <nick\|mask>`, `/unban <mask>`, `/kickban <nick> [reason]` (`/kb`) | Moderation |
+| `/invite <nick> [#chan]` | Invite someone |
+| `/whois <nick>`, `/whowas <nick>`, `/who <mask>` | Look someone up |
+| `/names [#chan]`, `/list [args]` | List members / channels |
+| `/ignore [mask]`, `/unignore <mask>` | Manage the ignore list |
+| `/quit [reason]` | Quit IRC |
+| `/raw <line>` (`/quote`) | Send a raw IRC line |
+| `/close`, `/clear` | Close / clear the current buffer |
+| `/copy <text>`, `/openurl <url>` | Copy to clipboard / open a link |
+| `/prefs` | Open Preferences |
+| `/rb <ruby code>` (`/ruby`) | Evaluate Ruby |
+| `/load <file.rb>`, `/scripts`, `/reload` | Load a script / list scripts / reload all |
+| `/help` | List commands, including script commands |
+
+## Scripting with Ruby
+
+Scripts are `.rb` files in `~/.config/zchat/scripts/` (configurable via `scripting.directory`). They are loaded at startup when `scripting.autoload = true`. Use `/load <file>` to load one by hand, `/reload` to clear all handlers and commands and reload the directory, and `/rb <code>` to evaluate a one-liner. Examples to copy live in [`scripts/`](scripts/) (installed to `/usr/share/zchat/scripts` by the Arch package).
+
+Errors in handlers and commands are printed into the current buffer and do not crash zchat.
+
+### Events
+
+```ruby
+handler = Zchat.on(:privmsg) { |ev| ... }
+Zchat.off(:privmsg, handler)
+```
+
+`ev` is a Hash with symbol keys; all values are Strings. Handlers run in the context of the network the event came from, so `Zchat.nick`, `Zchat.network` and the output calls below act on that network.
+
+| Event | Fields |
+|---|---|
+| `:connected` | `server`, `addr` |
+| `:registered` | `server`, `nick` |
+| `:disconnected` | `reason` |
+| `:privmsg` | `from`, `mask`, `target`, `text` |
+| `:notice` | `from`, `mask`, `target`, `text` |
+| `:join` | `who`, `channel` |
+| `:part` | `who`, `channel`, `reason` |
+| `:quit` | `who`, `reason` |
+| `:kick` | `channel`, `who`, `by`, `reason` |
+| `:mode` | `target`, `by`, `modes` |
+| `:nick` | `old`, `new` |
+| `:topic` | `channel`, `topic` |
+| `:invite` | `from`, `channel` |
+| `:away` | `who`, `message` |
+| `:numeric` | `code` (3 digits, e.g. `"433"`), `text` |
+| `:input` | `text`, `buffer` — text typed by the user (not `/commands`) |
+
+Return `:eat` from a handler to stop zchat's default display/handling of the event; any other return value lets it continue.
+
+```ruby
+Zchat.on(:privmsg) do |ev|
+  next :eat if ev[:from] == "annoying_bot"   # hidden
+  nil
+end
+```
+
+### Commands
+
+```ruby
+Zchat.command("hello", "/hello [name] — say hi") do |args, ctx|
+  Zchat.say("hi #{args.empty? ? ctx[:nick] : args}")
+end
+```
+
+`args` is the rest of the line as a String; `ctx` is a copy of the context (`{buffer:, nick:, network:, net:}`). `Zchat.commands` returns a Hash of name => help, and the help is shown by `/help`.
+
+### Output and actions
+
+| Call | Effect |
+|---|---|
+| `Zchat.say(text, to: nil)` | Send a message (default: current buffer; multi-line text is split) |
+| `Zchat.action(text, to: nil)` | Send a `/me` action |
+| `Zchat.notice(target, text)` | Send a NOTICE |
+| `Zchat.print(text, buffer: nil)` | Print locally, never sent to IRC |
+| `Zchat.join(channel)` | JOIN |
+| `Zchat.part(channel, reason = nil)` | PART |
+| `Zchat.raw(line)` | Send a raw IRC line |
+| `Zchat.exec(line, buffer: nil)` | Run a zchat command line as if typed, e.g. `Zchat.exec("/whois bob")` |
+
+### Context
+
+- `Zchat.nick` — your current nick (on the current network)
+- `Zchat.network` — name of the current network
+- `Zchat.current_buffer` — name of the buffer in focus (`"status"` for a status buffer)
+- `Zchat.context` — Hash `{ buffer:, nick:, network:, net: }`
+- `Zchat::VERSION`
+
+### Menus
+
+```ruby
+id = Zchat.menu(:nick, "Fun/Slap") do |m|
+  Zchat.action("slaps #{m[:nick]}", to: m[:channel])
+end
+Zchat.menu_remove(id)
+```
+
+`context` is one of `:nick`, `:channel`, `:query`, `:network`, `:url`, `:text` (same as `[menus]`). `/` in the label makes submenus. The block receives a Hash with whichever of `:nick`, `:channel`, `:buffer`, `:network`, `:url`, `:text` apply. `Zchat.menu` returns an id for `Zchat.menu_remove` (`/reload` clears handlers and commands but not menu items, so a reloaded script registers its menu items again — remove them with `Zchat.menu_remove` if that matters).
+
+### Example
+
+```ruby
+# ~/.config/zchat/scripts/greet.rb
+Zchat.on(:join) do |ev|
+  Zchat.say("welcome, #{ev[:who]}!", to: ev[:channel]) unless ev[:who] == Zchat.nick
+  nil
+end
+
+Zchat.command("slap", "/slap <nick>") do |args, _|
+  Zchat.action("slaps #{args} with a large trout")
+end
+```
+
+Bundled examples: `autogreet.rb`, `highlight_logger.rb`, `slap.rb`, `nowplaying.rb` (`/np`, needs `playerctl`), `ignore_bots.rb`.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+GPL-2.0-or-later. See [LICENSE](LICENSE).
