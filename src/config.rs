@@ -918,10 +918,10 @@ impl Default for Menus {
                 ("Ignore", "/ignore %n"),
             ]),
             channel: items(&[
+                ("Channel Settings…", "/chanset %c"),
+                ("Auto-op List…", "/chanset %c autoop"),
+                ("Ban List…", "/chanset %c bans"),
                 ("Show Topic", "/topic %c"),
-                ("Channel Modes", "/mode %c"),
-                ("Ban List", "/mode %c +b"),
-                ("Auto-op List", "/autoop list %c"),
                 ("-", ""),
                 ("Rejoin", "/cycle %c"),
                 ("Leave", "/part %c"),

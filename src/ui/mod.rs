@@ -1,3 +1,4 @@
+pub mod chan_settings;
 pub mod commands;
 pub mod core_setup;
 pub mod emoji;
