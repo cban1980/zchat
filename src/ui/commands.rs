@@ -97,6 +97,8 @@ pub(super) const BUILTIN_HELP: &[(&str, &str)] = &[
         "copy to clipboard / open a link",
     ),
     ("/clear", "clear the current buffer"),
+    ("/buffer <n|name>", "jump to a buffer by number or name (alias /buf)"),
+    ("/buffer move <n>", "move the current buffer to position n"),
     ("/prefs", "open Preferences"),
     ("/core", "bouncer core settings and server setup"),
     (
@@ -1151,6 +1153,7 @@ pub(super) fn run_command(state: &Shared, engine: &Engine, ctx: &Ctx, cmd: &str,
                 _ => remove_buffer(state, net, &cur),
             }
         }
+        "buffer" | "buf" => buffer_command(state, ctx, args),
         "clear" => {
             if let Some(b) = state.borrow().buffer(net, &cur) {
                 b.text.set_text("");
@@ -1305,4 +1308,56 @@ pub(super) fn reload_scripts(state: &Shared, engine: &Engine) {
         STATUS,
         &format!("Reloaded {n} script(s) from {}", dir.display()),
     );
+}
+
+/// `/buffer <number|name>` jumps; `/buffer move <number>` reorders.
+fn buffer_command(state: &Shared, ctx: &Ctx, args: &str) {
+    let mut it = args.split_whitespace();
+    let (first, rest) = (it.next().unwrap_or(""), it.next());
+    let keys = super::layout::ordered_keys(&state.borrow());
+    match (first, rest) {
+        ("move", Some(n)) => {
+            let Ok(n) = n.parse::<usize>() else {
+                return usage(state, ctx, "/buffer move <number>");
+            };
+            let cur = state.borrow().current.clone();
+            let mut keys = keys;
+            keys.retain(|k| *k != cur);
+            let at = n.saturating_sub(1).clamp(1, keys.len());
+            keys.insert(at, cur);
+            {
+                let mut st = state.borrow_mut();
+                for (i, k) in keys.iter().enumerate() {
+                    if let Some(b) = st.buffers.get_mut(k) {
+                        b.order = i as u64 + 1;
+                    }
+                }
+                if st.config.appearance.layout.buflist_sort != crate::config::BufSort::Number {
+                    drop(st);
+                    super::window::toast(state, "Buffer order applies when sorting by number");
+                }
+            }
+            super::layout::relayout_buflist(state);
+            super::layout::update_status(state);
+        }
+        ("", _) => usage(state, ctx, "/buffer <number|name> | /buffer move <number>"),
+        (target, _) => {
+            let st = state.borrow();
+            let found = match target.parse::<usize>() {
+                Ok(n) => keys.get(n.wrapping_sub(1)).cloned(),
+                Err(_) => {
+                    let t = target.to_lowercase();
+                    keys.iter()
+                        .find(|k| st.buffers.get(*k).is_some_and(|b| b.name.to_lowercase() == t))
+                        .or_else(|| keys.iter().find(|k| st.buffers.get(*k).is_some_and(|b| b.name.to_lowercase().contains(&t))))
+                        .cloned()
+                }
+            };
+            drop(st);
+            match found {
+                Some(k) => super::window::switch_to_key(state, &k),
+                None => usage(state, ctx, "/buffer <number|name>: no such buffer"),
+            }
+        }
+    }
 }

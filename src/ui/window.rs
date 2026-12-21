@@ -59,6 +59,14 @@ pub(super) struct Buffer {
     pub row: gtk::ListBoxRow,
     pub label: gtk::Label,
     pub badge: gtk::Label,
+    /// Icon / avatar (hidden in the WeeChat style).
+    pub icon: Option<gtk::Widget>,
+    /// Lines of low activity (joins, parts…) since last viewed.
+    pub low: u32,
+    /// Opening order (changed by /buffer move).
+    pub order: u64,
+    /// Channel modes, e.g. "+nt".
+    pub modes: String,
     /// Connection dot (network rows only).
     pub dot: Option<gtk::Box>,
     pub unread: u32,
@@ -78,6 +86,9 @@ pub(super) struct NetState {
     /// Fingerprint of the last certificate we rejected (for /trustcert).
     pub rejected_fp: Option<String>,
     pub params: Option<ConnectParams>,
+    /// Our user modes on this network, e.g. "+iw".
+    pub usermodes: String,
+    pub away: bool,
 }
 
 pub(super) struct Widgets {
@@ -91,10 +102,16 @@ pub(super) struct Widgets {
     pub entry: gtk::Entry,
     pub emoji_button: gtk::MenuButton,
     pub user_list: gtk::ListBox,
-    pub members_split: adw::OverlaySplitView,
     pub members_button: gtk::ToggleButton,
+    pub buflist_button: gtk::ToggleButton,
     pub members_title: gtk::Label,
     pub networks_menu: gio::Menu,
+    /// Holds the Paned tree built by `layout::build_panes`.
+    pub layout_box: gtk::Box,
+    pub buf_pane: gtk::Box,
+    pub nick_pane: gtk::Box,
+    pub chat_box: gtk::Box,
+    pub status_bar: gtk::Label,
 }
 
 pub(super) struct Completion {
@@ -130,6 +147,9 @@ pub(super) struct State {
     /// Bouncer mode: the local identity/networks (the core's replace them
     /// in memory; these are what gets saved to the local config).
     pub local_profile: Option<(Identity, Vec<Network>)>,
+    /// Pane widths changed by dragging; saved by a timer.
+    pub layout_dirty: bool,
+    pub next_order: u64,
 }
 
 pub(super) type Shared = Rc<RefCell<State>>;
@@ -226,8 +246,12 @@ pub fn build(
             .core
             .enabled
             .then(|| (config.identity.clone(), config.networks.clone())),
+        layout_dirty: false,
+        next_order: 1,
     }));
 
+    super::layout::build_panes(&state);
+    super::layout::wire_controls(&state);
     ensure_buffer(&state, GLOBAL, STATUS, BufKind::Status);
     switch_to(&state, GLOBAL, STATUS);
     apply_view_settings(&state);
@@ -367,11 +391,6 @@ fn build_widgets(app: &adw::Application) -> Widgets {
         .menu_model(&networks_menu)
         .build();
 
-    let sidebar_header = adw::HeaderBar::new();
-    sidebar_header.set_show_end_title_buttons(false);
-    let app_title = adw::WindowTitle::new("zchat", "");
-    sidebar_header.set_title_widget(Some(&app_title));
-    sidebar_header.pack_end(&connect_btn);
 
     let buffer_list = gtk::ListBox::new();
     buffer_list.set_selection_mode(gtk::SelectionMode::Single);
@@ -382,20 +401,22 @@ fn build_widgets(app: &adw::Application) -> Widgets {
         .child(&buffer_list)
         .vexpand(true)
         .build();
-    let sidebar_tv = adw::ToolbarView::new();
-    sidebar_tv.add_top_bar(&sidebar_header);
-    sidebar_tv.set_content(Some(&buffer_scroller));
+    let buf_pane = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    buf_pane.add_css_class("buflist-pane");
+    buf_pane.append(&buffer_scroller);
 
     // ---- Content header ----
     let title = adw::WindowTitle::new("zchat", "");
     let content_header = adw::HeaderBar::new();
     content_header.set_title_widget(Some(&title));
 
-    let sidebar_toggle = gtk::ToggleButton::builder()
+    let buflist_button = gtk::ToggleButton::builder()
         .icon_name("sidebar-show-symbolic")
-        .tooltip_text("Show buffers")
+        .tooltip_text("Buffer list (drag its edge to resize)")
+        .active(true)
         .build();
-    content_header.pack_start(&sidebar_toggle);
+    content_header.pack_start(&buflist_button);
+    content_header.pack_start(&connect_btn);
 
     let menu = gio::Menu::new();
     let s1 = gio::Menu::new();
@@ -423,7 +444,7 @@ fn build_widgets(app: &adw::Application) -> Widgets {
 
     let members_button = gtk::ToggleButton::builder()
         .icon_name("system-users-symbolic")
-        .tooltip_text("Members")
+        .tooltip_text("Nick list (drag its edge to resize)")
         .active(true)
         .build();
     content_header.pack_end(&members_button);
@@ -496,7 +517,13 @@ fn build_widgets(app: &adw::Application) -> Widgets {
 
     let chat_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
     chat_box.add_css_class("chat-pane");
+    let status_bar = gtk::Label::builder()
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .build();
+    status_bar.add_css_class("status-bar");
     chat_box.append(&scroller);
+    chat_box.append(&status_bar);
     chat_box.append(&input_bar);
 
     // ---- Members pane ----
@@ -512,58 +539,20 @@ fn build_widgets(app: &adw::Application) -> Widgets {
         .child(&user_list)
         .vexpand(true)
         .build();
-    let members_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    members_box.add_css_class("members-pane");
-    members_box.append(&members_title);
-    members_box.append(&user_scroller);
+    let nick_pane = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    nick_pane.add_css_class("members-pane");
+    nick_pane.append(&members_title);
+    nick_pane.append(&user_scroller);
 
-    let members_split = adw::OverlaySplitView::new();
-    members_split.set_sidebar_position(gtk::PackType::End);
-    members_split.set_content(Some(&chat_box));
-    members_split.set_sidebar(Some(&members_box));
-    members_split.set_min_sidebar_width(170.0);
-    members_split.set_max_sidebar_width(240.0);
-    members_split
-        .bind_property("show-sidebar", &members_button, "active")
-        .bidirectional()
-        .sync_create()
-        .build();
-
+    // Panes are arranged into resizable gtk::Paned by layout::build_panes.
+    let layout_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     let toasts = adw::ToastOverlay::new();
-    toasts.set_child(Some(&members_split));
+    toasts.set_child(Some(&layout_box));
 
     let content_tv = adw::ToolbarView::new();
     content_tv.add_top_bar(&content_header);
     content_tv.set_content(Some(&toasts));
-
-    let main_split = adw::OverlaySplitView::new();
-    main_split.set_sidebar(Some(&sidebar_tv));
-    main_split.set_content(Some(&content_tv));
-    main_split.set_min_sidebar_width(210.0);
-    main_split.set_max_sidebar_width(280.0);
-    main_split
-        .bind_property("show-sidebar", &sidebar_toggle, "active")
-        .bidirectional()
-        .sync_create()
-        .build();
-    main_split
-        .bind_property("collapsed", &sidebar_toggle, "visible")
-        .sync_create()
-        .build();
-    window.set_content(Some(&main_split));
-
-    // Responsive: the member list overlays first, then the buffer list.
-    let bp_members = adw::Breakpoint::new(
-        adw::BreakpointCondition::parse("max-width: 960sp").expect("breakpoint"),
-    );
-    bp_members.add_setter(&members_split, "collapsed", Some(&true.to_value()));
-    window.add_breakpoint(bp_members);
-    let bp_narrow = adw::Breakpoint::new(
-        adw::BreakpointCondition::parse("max-width: 640sp").expect("breakpoint"),
-    );
-    bp_narrow.add_setter(&members_split, "collapsed", Some(&true.to_value()));
-    bp_narrow.add_setter(&main_split, "collapsed", Some(&true.to_value()));
-    window.add_breakpoint(bp_narrow);
+    window.set_content(Some(&content_tv));
 
     Widgets {
         window,
@@ -576,10 +565,15 @@ fn build_widgets(app: &adw::Application) -> Widgets {
         entry,
         emoji_button,
         user_list,
-        members_split,
         members_button,
+        buflist_button,
         members_title,
         networks_menu,
+        layout_box,
+        buf_pane,
+        nick_pane,
+        chat_box,
+        status_bar,
     }
 }
 
@@ -809,20 +803,6 @@ pub(super) fn apply_columns(state: &Shared) {
 // Buffer management
 // =========================================================================
 
-fn insert_position(list: &gtk::ListBox, net: NetId) -> i32 {
-    let prefix = format!("{net}:");
-    let mut idx = 0;
-    let mut last: Option<i32> = None;
-    let mut child = list.first_child();
-    while let Some(c) = child {
-        if c.widget_name().starts_with(&prefix) {
-            last = Some(idx);
-        }
-        idx += 1;
-        child = c.next_sibling();
-    }
-    last.map(|l| l + 1).unwrap_or(-1)
-}
 
 /// Create the buffer if needed. Never holds a borrow across GTK calls that
 /// may re-enter (row selection).
@@ -856,9 +836,12 @@ pub(super) fn ensure_buffer(state: &Shared, net: NetId, name: &str, kind: BufKin
 
     let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let mut dot = None;
+    let mut icon: Option<gtk::Widget> = None;
     match kind {
         BufKind::Status if net == GLOBAL => {
-            row_box.append(&gtk::Image::from_icon_name("user-home-symbolic"));
+            let i = gtk::Image::from_icon_name("user-home-symbolic");
+            row_box.append(&i);
+            icon = Some(i.upcast());
             label.add_css_class("network-name");
         }
         BufKind::Status => {
@@ -873,13 +856,16 @@ pub(super) fn ensure_buffer(state: &Shared, net: NetId, name: &str, kind: BufKin
             hash.add_css_class("channel-glyph");
             label.set_label(name.trim_start_matches('#'));
             row_box.append(&hash);
+            icon = Some(hash.upcast());
         }
         BufKind::Query => {
-            if show_avatars {
-                row_box.append(&adw::Avatar::new(20, Some(name), true));
+            let i: gtk::Widget = if show_avatars {
+                adw::Avatar::new(20, Some(name), true).upcast()
             } else {
-                row_box.append(&gtk::Image::from_icon_name("avatar-default-symbolic"));
-            }
+                gtk::Image::from_icon_name("avatar-default-symbolic").upcast()
+            };
+            row_box.append(&i);
+            icon = Some(i);
         }
     }
     row_box.append(&label);
@@ -897,13 +883,11 @@ pub(super) fn ensure_buffer(state: &Shared, net: NetId, name: &str, kind: BufKin
         BufKind::Query => "query-row",
     });
 
-    let list = state.borrow().w.buffer_list.clone();
-    let pos = if kind == BufKind::Status {
-        -1
-    } else {
-        insert_position(&list, net)
+    let order = {
+        let mut st = state.borrow_mut();
+        st.next_order += 1;
+        st.next_order
     };
-    list.insert(&row, pos);
 
     state.borrow_mut().buffers.insert(
         k,
@@ -919,15 +903,20 @@ pub(super) fn ensure_buffer(state: &Shared, net: NetId, name: &str, kind: BufKin
             label,
             badge,
             dot,
+            icon,
+            low: 0,
+            order,
+            modes: String::new(),
             unread: 0,
             highlights: 0,
             last_day: String::new(),
             joined: kind == BufKind::Channel,
         },
     );
+    super::layout::relayout_buflist(state);
 }
 
-fn update_badge(b: &Buffer) {
+pub(super) fn update_badge(b: &Buffer) {
     if b.highlights > 0 {
         b.badge.set_label(&b.highlights.to_string());
         b.badge.add_css_class("hl");
@@ -970,6 +959,7 @@ pub(super) fn remove_buffer(state: &Shared, net: NetId, name: &str) {
     if let Some(b) = removed {
         let list = state.borrow().w.buffer_list.clone();
         list.remove(&b.row);
+        super::layout::render_rows(state);
         let was_current = state.borrow().current == k;
         if was_current {
             let fallback = if b.kind == BufKind::Status {
@@ -1015,12 +1005,12 @@ pub(super) fn switch_to_key(state: &Shared, k: &str) {
             return;
         };
         let show_topic = st.config.appearance.show_topic_bar;
-        let show_members = st.config.appearance.show_user_list;
         let Some(b) = st.buffers.get_mut(k) else {
             return;
         };
         b.unread = 0;
         b.highlights = 0;
+        b.low = 0;
         update_badge(b);
         let text = b.text.clone();
         let mark = b.end_mark.clone();
@@ -1051,13 +1041,6 @@ pub(super) fn switch_to_key(state: &Shared, k: &str) {
         st.w.title.set_subtitle(&subtitle);
         st.w.title
             .set_tooltip_text(if topic.is_empty() { None } else { Some(&topic) });
-        let is_chan = kind == BufKind::Channel;
-        st.w.members_button.set_visible(is_chan);
-        if !is_chan {
-            st.w.members_split.set_show_sidebar(false);
-        } else if !st.w.members_split.is_collapsed() {
-            st.w.members_split.set_show_sidebar(show_members);
-        }
         let title = if kind == BufKind::Status {
             format!("zchat — {display}")
         } else {
@@ -1071,6 +1054,9 @@ pub(super) fn switch_to_key(state: &Shared, k: &str) {
     if list.selected_row().as_ref() != Some(&row) {
         list.select_row(Some(&row));
     }
+    super::layout::apply_visibility(state);
+    super::layout::render_rows(state);
+    super::layout::update_status(state);
     update_tray(state);
 }
 
@@ -1203,6 +1189,8 @@ pub(super) fn print(state: &Shared, net: NetId, buffer: &str, parts: &[Part], hi
         };
         ensure_buffer(state, net, buffer, kind);
     }
+    // Joins/parts/mode lines etc. are "low" activity in the hotlist.
+    let low_only = matches!(parts.first(), Some(Part::T(_, "event" | "sys")));
     let mut plain = String::new();
     {
         let mut st = state.borrow_mut();
@@ -1356,7 +1344,11 @@ pub(super) fn print(state: &Shared, net: NetId, buffer: &str, parts: &[Part], hi
                 b.highlights += 1;
             }
             if b.kind != BufKind::Status && !is_current {
-                b.unread += 1;
+                if low_only && !highlight {
+                    b.low += 1;
+                } else {
+                    b.unread += 1;
+                }
             }
             if !is_current || highlight {
                 update_badge(b);
@@ -1375,6 +1367,8 @@ pub(super) fn print(state: &Shared, net: NetId, buffer: &str, parts: &[Part], hi
             st.logger.log(&network, &name, &plain);
         }
     }
+    super::layout::render_rows(state);
+    super::layout::update_status(state);
     update_tray(state);
 }
 
@@ -1715,6 +1709,41 @@ pub(super) fn set_script_context(state: &Shared, eng: &ScriptEngine, net: NetId,
         (st.net_name(net), st.nick(net))
     };
     eng.set_context(net, &network, buffer, &nick);
+}
+
+/// Apply a "+nt-s"-style change to a mode string (letters only; modes that
+/// take a parameter for a user — o/h/v etc. — are skipped).
+fn merge_modes(cur: &str, change: &str) -> String {
+    let change = change.split_whitespace().next().unwrap_or("");
+    let mut set: Vec<char> = cur.chars().filter(|c| c.is_ascii_alphabetic()).collect();
+    let mut adding = true;
+    for c in change.chars() {
+        match c {
+            '+' => adding = true,
+            '-' => adding = false,
+            'o' | 'h' | 'v' | 'a' | 'q' | 'b' | 'e' | 'I' => {}
+            c if c.is_ascii_alphabetic() => {
+                set.retain(|x| *x != c);
+                if adding {
+                    set.push(c);
+                }
+            }
+            _ => {}
+        }
+    }
+    set.sort_unstable();
+    if set.is_empty() {
+        String::new()
+    } else {
+        format!("+{}", set.into_iter().collect::<String>())
+    }
+}
+
+fn track_chan_modes(state: &Shared, net: NetId, chan: &str, modes: &str) {
+    if let Some(b) = state.borrow_mut().buffer_mut(net, chan) {
+        b.modes = merge_modes(&b.modes, modes);
+    }
+    super::layout::update_status(state);
 }
 
 fn ev_line(state: &Shared, net: NetId, buffer: &str, glyph: &str, text: &str) {
@@ -2196,6 +2225,10 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
         AppEvent::Join { who, channel, mask } => {
             ensure_buffer(state, net, &channel, BufKind::Channel);
             let mine = who.eq_ignore_ascii_case(&me);
+            if mine && !replaying {
+                // Ask for channel modes (RPL_CHANNELMODEIS 324) for the status bar.
+                send_to(state, net, ClientCommand::Raw(format!("MODE {channel}")));
+            }
             // Auto-op list (the core does this itself in bouncer mode).
             if !mine && !replaying && !state.borrow().remote {
                 let (netcfg, my_prefix) = {
@@ -2311,17 +2344,20 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
         AppEvent::Mode { target, by, modes } => {
             if is_channel(&target) {
                 apply_channel_modes(state, net, &target, &modes);
+                track_chan_modes(state, net, &target, &modes);
                 if !eaten {
                     ev_line(state, net, &target, "•", &format!("{by} sets mode {modes}"));
                 }
                 refresh_if_current(state, net, &target);
-            } else if !eaten {
-                sys(
-                    state,
-                    net,
-                    STATUS,
-                    &format!("Mode change [{modes}] for {target}"),
-                );
+            } else {
+                if let Some(ns) = state.borrow_mut().nets.get_mut(&net) {
+                    if ns.nick.eq_ignore_ascii_case(&target) {
+                        ns.usermodes = merge_modes(&ns.usermodes, &modes);
+                    }
+                }
+                if !eaten {
+                    sys(state, net, STATUS, &format!("Mode change [{modes}] for {target}"));
+                }
             }
         }
         AppEvent::Quit { who, reason } => {
@@ -2487,8 +2523,30 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                 return;
             }
             match code {
-                305 => sys(state, net, STATUS, "You are no longer marked as away"),
-                306 => sys(state, net, STATUS, "You have been marked as away"),
+                305 | 306 => {
+                    if let Some(ns) = state.borrow_mut().nets.get_mut(&net) {
+                        ns.away = code == 306;
+                    }
+                    super::layout::update_status(state);
+                    let msg = if code == 306 { "You have been marked as away" } else { "You are no longer marked as away" };
+                    sys(state, net, STATUS, msg);
+                }
+                221 => {
+                    if let Some(ns) = state.borrow_mut().nets.get_mut(&net) {
+                        ns.usermodes = merge_modes("", text.trim());
+                    }
+                    super::layout::update_status(state);
+                }
+                324 => {
+                    // "<channel> <modes> [params…]"
+                    let mut it = text.split_whitespace();
+                    if let (Some(chan), Some(modes)) = (it.next(), it.next()) {
+                        if let Some(b) = state.borrow_mut().buffer_mut(net, chan) {
+                            b.modes = merge_modes("", modes);
+                        }
+                        super::layout::update_status(state);
+                    }
+                }
                 _ => {
                     let tag = if (400..600).contains(&code) {
                         "err"
@@ -2574,6 +2632,8 @@ fn core_welcome(state: &Shared, w: zchat::core::proto::Welcome) {
                     auto_away: false,
                     rejected_fp: None,
                     params: n.params.clone(),
+                    usermodes: String::new(),
+                    away: false,
                 },
             );
         }
@@ -2845,6 +2905,8 @@ pub(super) fn start_connect(state: &Shared, net: Option<NetId>, params: ConnectP
             auto_away: false,
             rejected_fp: None,
             params: None,
+            usermodes: String::new(),
+            away: false,
         });
         ns.name = params.network.name.clone();
         ns.nick = params.nick.clone();
@@ -2911,6 +2973,20 @@ pub(super) fn open_preferences_page(state: &Shared, engine: &Engine, page: &str)
 }
 
 /// Persist + live-apply a new configuration.
+/// Save the current config without any side effects (used for layout
+/// tweaks like pane widths). Keeps the local profile in bouncer mode.
+pub(super) fn save_config_quiet(state: &Shared) {
+    let st = state.borrow();
+    let mut c = st.config.clone();
+    if let Some((id, nets)) = st.local_profile.clone() {
+        c.identity = id;
+        c.networks = nets;
+    }
+    if let Err(e) = c.save() {
+        log::warn!("could not save layout: {e}");
+    }
+}
+
 pub(super) fn apply_config(state: &Shared, engine: &Engine, new: Config) {
     let old = state.borrow().config.clone();
     // Bouncer mode: identity + networks live in the core. Push edits there
@@ -2953,6 +3029,14 @@ pub(super) fn apply_config(state: &Shared, engine: &Engine, new: Config) {
         st.config = new.clone();
     }
     theme::apply(&new.appearance);
+    if old.appearance.layout.buflist_position != new.appearance.layout.buflist_position
+        || old.appearance.layout.nicklist_position != new.appearance.layout.nicklist_position
+    {
+        super::layout::build_panes(state);
+    }
+    super::layout::relayout_buflist(state);
+    super::layout::apply_visibility(state);
+    super::layout::update_status(state);
     apply_view_settings(state);
     rebuild_networks_menu(state);
     update_nick_button(state);

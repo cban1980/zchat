@@ -1,6 +1,7 @@
 pub mod commands;
 pub mod core_setup;
 pub mod emoji;
+pub mod layout;
 pub use zchat::format;
 pub mod menus;
 pub mod prefs;
