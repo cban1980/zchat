@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=zchat
+GenericName=IRC Client
+Comment=XChat-style IRC client with Ruby scripting
+Exec=zchat
+Icon=io.github.cban1980.zchat
+Terminal=false
+Categories=Network;Chat;IRCClient;GTK;
+Keywords=irc;chat;ruby;xchat;hexchat;
+StartupNotify=true

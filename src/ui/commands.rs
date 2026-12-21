@@ -1,0 +1,1186 @@
+//! The input line: history, nick completion, plain messages and `/commands`.
+
+use std::time::Instant;
+
+use adw::prelude::*;
+use gtk::{gdk, glib};
+
+use super::window::{
+    close_network, connect_network, ensure_buffer, open_preferences, open_url, print,
+    remove_buffer, send_to, set_script_context, start_connect, switch_to, switch_to_key, sys,
+    sys_err, trust_cert, BufKind, Completion, Engine, Part, Shared, GLOBAL, STATUS,
+};
+use crate::config::Network;
+use crate::event::{ClientCommand, ConnectParams, NetId};
+use crate::irc::is_channel;
+
+/// Where a command runs: which network, and which buffer of it.
+#[derive(Clone, Debug)]
+pub(super) struct Ctx {
+    pub net: NetId,
+    pub buffer: String,
+}
+
+/// Help text for built-in commands: (usage, description).
+pub(super) const BUILTIN_HELP: &[(&str, &str)] = &[
+    (
+        "/server <name|host> [port] [-tls] [nick]",
+        "connect to a configured network or any host",
+    ),
+    (
+        "/newserver <name|host> [port] [-tls]",
+        "open an additional network connection",
+    ),
+    (
+        "/connect [network]",
+        "connect to a configured network (default if omitted)",
+    ),
+    ("/networks", "list configured networks"),
+    ("/reconnect", "reconnect to the current network"),
+    (
+        "/disconnect",
+        "disconnect this network (and cancel auto-reconnect)",
+    ),
+    (
+        "/trustcert [fingerprint]",
+        "pin the last rejected (or given) TLS certificate",
+    ),
+    (
+        "/certfp",
+        "show your client certificate's fingerprint (for NickServ CERT ADD)",
+    ),
+    ("/join #chan [key]  (/j)", "join a channel"),
+    ("/part [#chan] [reason]  (/leave)", "leave a channel"),
+    ("/cycle [#chan]", "part and rejoin a channel"),
+    ("/msg <target> <text>", "send a message"),
+    ("/query <nick> [text]", "open a private buffer"),
+    ("/me <action>", "send an action"),
+    ("/notice <target> <text>", "send a notice"),
+    (
+        "/ctcp <nick> <cmd> [args]",
+        "send a CTCP request (VERSION, PING, TIME…)",
+    ),
+    ("/nick <newnick>", "change nickname"),
+    ("/away [message]  /back", "set or clear away status"),
+    ("/topic [text]", "show or set the topic"),
+    ("/mode [target] <modes>", "set channel or user modes"),
+    ("/umode <modes>", "set your own user modes"),
+    (
+        "/op /deop /voice /devoice /hop /dehop <nicks…>",
+        "change member status",
+    ),
+    ("/kick <nick> [reason]", "kick from the current channel"),
+    ("/ban <nick|mask>  /unban <mask>", "ban or unban"),
+    ("/kickban <nick> [reason]  (/kb)", "ban *!*@host and kick"),
+    ("/invite <nick> [#chan]", "invite someone"),
+    (
+        "/whois <nick>  /whowas <nick>  /who <mask>",
+        "look someone up",
+    ),
+    ("/names [#chan]  /list [args]", "list members / channels"),
+    (
+        "/ignore [mask]  /unignore <mask>",
+        "manage the ignore list (nick or nick!user@host globs)",
+    ),
+    ("/quit [reason]", "quit IRC"),
+    ("/raw <line>  (/quote)", "send a raw IRC line"),
+    (
+        "/close",
+        "close the current buffer (on a network's status: close the network)",
+    ),
+    (
+        "/say <text>",
+        "send text as a message, even if it starts with /",
+    ),
+    (
+        "/copy <text>  /openurl <url>",
+        "copy to clipboard / open a link",
+    ),
+    ("/clear", "clear the current buffer"),
+    ("/prefs", "open Preferences"),
+    (
+        "/editnet [network]",
+        "edit a network's servers and overrides",
+    ),
+    ("/rb <ruby code>", "evaluate Ruby"),
+    ("/load <file.rb>", "load a Ruby script"),
+    ("/scripts", "list loaded scripts"),
+    ("/reload", "reload all scripts"),
+];
+
+pub(super) fn wire(state: &Shared, engine: &Engine) {
+    let (entry, list, nick_button) = {
+        let st = state.borrow();
+        (
+            st.w.entry.clone(),
+            st.w.buffer_list.clone(),
+            st.w.nick_button.clone(),
+        )
+    };
+
+    // Switching buffers from the sidebar.
+    {
+        let state = state.clone();
+        list.connect_row_selected(move |_, row| {
+            let Some(row) = row else { return };
+            let name = row.widget_name().to_string();
+            let same = state
+                .try_borrow()
+                .map(|s| s.current == name)
+                .unwrap_or(true);
+            if !same {
+                switch_to_key(&state, &name);
+                if let Ok(st) = state.try_borrow() {
+                    st.w.entry.grab_focus();
+                }
+            }
+        });
+    }
+
+    // Submitting input.
+    {
+        let state = state.clone();
+        let engine = engine.clone();
+        entry.connect_activate(move |e| {
+            let line = e.text().to_string();
+            e.set_text("");
+            if line.is_empty() {
+                return;
+            }
+            let (ctx, was_auto_away) = {
+                let mut st = state.borrow_mut();
+                let ctx = st.current_ctx();
+                let max = st.config.behavior.input_history_size.max(1);
+                st.history.push(line.clone());
+                while st.history.len() > max {
+                    st.history.remove(0);
+                }
+                st.history_pos = None;
+                st.completion = None;
+                st.last_input = Instant::now();
+                let mut back = Vec::new();
+                for (id, n) in st.nets.iter_mut() {
+                    if std::mem::replace(&mut n.auto_away, false) {
+                        back.push(*id);
+                    }
+                }
+                (ctx, back)
+            };
+            for id in was_auto_away {
+                send_to(&state, id, ClientCommand::Raw("AWAY".into()));
+            }
+            // Multi-line paste: send each line separately.
+            for l in line.lines().filter(|l| !l.is_empty()) {
+                handle_input(&state, &engine, &ctx, l);
+            }
+        });
+    }
+
+    // History (Up/Down), nick completion (Tab), buffer switching (Alt+1..9, Ctrl+PgUp/PgDn).
+    {
+        let state = state.clone();
+        let entry_c = entry.clone();
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        keys.connect_key_pressed(move |_, keyval, _, mods| {
+            if mods.contains(gdk::ModifierType::ALT_MASK) {
+                if let Some(n) = keyval
+                    .to_unicode()
+                    .and_then(|c| c.to_digit(10))
+                    .filter(|n| *n > 0)
+                {
+                    switch_nth(&state, n as usize - 1);
+                    return glib::Propagation::Stop;
+                }
+            }
+            if mods.contains(gdk::ModifierType::CONTROL_MASK)
+                && matches!(keyval, gdk::Key::Page_Up | gdk::Key::Page_Down)
+            {
+                switch_relative(&state, if keyval == gdk::Key::Page_Up { -1 } else { 1 });
+                return glib::Propagation::Stop;
+            }
+            match keyval {
+                gdk::Key::Tab => {
+                    complete_nick(&state, &entry_c);
+                    glib::Propagation::Stop
+                }
+                gdk::Key::Up | gdk::Key::Down => {
+                    let mut st = state.borrow_mut();
+                    if st.history.is_empty() {
+                        return glib::Propagation::Stop;
+                    }
+                    let len = st.history.len();
+                    let pos = match (keyval == gdk::Key::Up, st.history_pos) {
+                        (true, None) => Some(len - 1),
+                        (true, Some(p)) => Some(p.saturating_sub(1)),
+                        (false, Some(p)) if p + 1 < len => Some(p + 1),
+                        (false, _) => None,
+                    };
+                    st.history_pos = pos;
+                    let text = pos.map(|p| st.history[p].clone()).unwrap_or_default();
+                    drop(st);
+                    entry_c.set_text(&text);
+                    entry_c.set_position(-1);
+                    glib::Propagation::Stop
+                }
+                _ => {
+                    if let Ok(mut st) = state.try_borrow_mut() {
+                        st.completion = None;
+                    }
+                    glib::Propagation::Proceed
+                }
+            }
+        });
+        entry.add_controller(keys);
+    }
+
+    // Click the nick button to prefill /nick.
+    {
+        let entry = entry.clone();
+        nick_button.connect_clicked(move |_| {
+            entry.set_text("/nick ");
+            entry.grab_focus();
+            entry.set_position(-1);
+        });
+    }
+}
+
+/// Buffers in sidebar order.
+fn ordered_buffers(state: &Shared) -> Vec<String> {
+    let st = state.borrow();
+    let mut out = Vec::new();
+    let mut child = st.w.buffer_list.first_child();
+    while let Some(c) = child {
+        out.push(c.widget_name().to_string());
+        child = c.next_sibling();
+    }
+    out
+}
+
+fn switch_nth(state: &Shared, n: usize) {
+    if let Some(name) = ordered_buffers(state).get(n) {
+        switch_to_key(state, name);
+    }
+}
+
+fn switch_relative(state: &Shared, delta: i32) {
+    let names = ordered_buffers(state);
+    if names.is_empty() {
+        return;
+    }
+    let cur = state.borrow().current.clone();
+    let idx = names.iter().position(|n| *n == cur).unwrap_or(0) as i32;
+    let next = (idx + delta).rem_euclid(names.len() as i32) as usize;
+    switch_to_key(state, &names[next]);
+}
+
+fn complete_nick(state: &Shared, entry: &gtk::Entry) {
+    let text = entry.text().to_string();
+    let cursor = (entry.position().max(0) as usize).min(text.chars().count());
+    let byte_cursor = text
+        .char_indices()
+        .nth(cursor)
+        .map(|(i, _)| i)
+        .unwrap_or(text.len());
+
+    let mut st = state.borrow_mut();
+    if st.completion.is_none() {
+        let start = text[..byte_cursor].rfind(' ').map(|i| i + 1).unwrap_or(0);
+        let prefix = text[start..byte_cursor].to_lowercase();
+        if prefix.is_empty() {
+            return;
+        }
+        let mut candidates: Vec<String> = if let Some(p) = prefix.strip_prefix('/') {
+            // Complete command names.
+            BUILTIN_HELP
+                .iter()
+                .flat_map(|(u, _)| {
+                    u.split_whitespace()
+                        .filter(|w| w.starts_with('/'))
+                        .map(|w| w.trim_matches(['(', ')']))
+                })
+                .filter(|c| c[1..].starts_with(p))
+                .map(String::from)
+                .collect()
+        } else if prefix.len() >= 3 && prefix.starts_with(':') {
+            // :shortcode → emoji (the whole word is replaced by the emoji).
+            super::emoji::complete(&prefix[1..])
+                .into_iter()
+                .map(|(_, e)| e.to_string())
+                .collect()
+        } else if prefix.starts_with('#') {
+            let net = st.cur().map(|b| b.net).unwrap_or(GLOBAL);
+            st.buffers
+                .values()
+                .filter(|b| b.net == net && b.kind == BufKind::Channel)
+                .map(|b| b.name.clone())
+                .filter(|n| n.to_lowercase().starts_with(&prefix))
+                .collect()
+        } else {
+            let Some(b) = st.cur() else { return };
+            b.users
+                .values()
+                .map(|u| super::window::strip_prefix(u).to_string())
+                .filter(|u| u.to_lowercase().starts_with(&prefix))
+                .collect()
+        };
+        if !prefix.starts_with(':') {
+            candidates.sort_by_key(|c| c.to_lowercase());
+        }
+        candidates.dedup();
+        if candidates.is_empty() {
+            return;
+        }
+        st.completion = Some(Completion {
+            prefix_start: start,
+            candidates,
+            index: 0,
+        });
+    } else if let Some(c) = st.completion.as_mut() {
+        c.index = (c.index + 1) % c.candidates.len();
+    }
+    let c = st.completion.as_ref().unwrap();
+    let word = &c.candidates[c.index];
+    let is_nick = !word.starts_with('/')
+        && !word.starts_with('#')
+        && word
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_alphanumeric() || "[]\\`_^{|}-".contains(ch));
+    let suffix = if c.prefix_start == 0 && is_nick {
+        st.config.behavior.completion_suffix.clone()
+    } else {
+        " ".into()
+    };
+    let new_text = format!("{}{}{}", &text[..c.prefix_start], word, suffix);
+    drop(st);
+    entry.set_text(&new_text);
+    entry.set_position(-1);
+}
+
+pub(super) fn handle_input(state: &Shared, engine: &Engine, ctx: &Ctx, line: &str) {
+    // "//text" sends a literal line starting with "/".
+    if let Some(rest) = line.strip_prefix('/') {
+        if !rest.starts_with('/') {
+            let (cmd, args) = rest.split_once(' ').unwrap_or((rest, ""));
+            run_command(state, engine, ctx, &cmd.to_lowercase(), args.trim());
+            return;
+        }
+        say(state, engine, ctx, rest);
+        return;
+    }
+    say(state, engine, ctx, line);
+}
+
+/// Send a message to the context buffer.
+fn say(state: &Shared, engine: &Engine, ctx: &Ctx, text: &str) {
+    let (kind, nick, connected) = {
+        let st = state.borrow();
+        (
+            st.buffer(ctx.net, &ctx.buffer).map(|b| b.kind),
+            st.nick(ctx.net),
+            st.connected(ctx.net),
+        )
+    };
+
+    // Scripts may intercept outgoing input.
+    if let Some(eng) = engine.borrow().as_ref() {
+        set_script_context(state, eng, ctx.net, &ctx.buffer);
+        if eng.dispatch(
+            "input",
+            &[("text", text.to_string()), ("buffer", ctx.buffer.clone())],
+        ) {
+            return;
+        }
+    }
+
+    if kind == Some(BufKind::Status) || kind.is_none() {
+        sys_err(
+            state,
+            ctx.net,
+            STATUS,
+            "Not a channel or query. Use /join #channel or /msg nick text.",
+        );
+        return;
+    }
+    if !connected {
+        sys_err(state, ctx.net, &ctx.buffer, "Not connected.");
+        return;
+    }
+    let replaced;
+    let text = if state.borrow().behavior(ctx.net).replace_emoji_shortcodes {
+        replaced = super::emoji::replace_shortcodes(text);
+        replaced.as_str()
+    } else {
+        text
+    };
+    send_to(
+        state,
+        ctx.net,
+        ClientCommand::Privmsg {
+            target: ctx.buffer.clone(),
+            text: text.to_string(),
+        },
+    );
+    print(
+        state,
+        ctx.net,
+        &ctx.buffer,
+        &[Part::Nick(&nick), Part::Tab, Part::Body(text, "self")],
+        false,
+    );
+}
+
+fn usage(state: &Shared, ctx: &Ctx, u: &str) {
+    sys_err(state, ctx.net, &ctx.buffer, &format!("usage: {u}"));
+}
+
+/// Apply a member-status mode (+o, -v, …) to several nicks, max 4 per line.
+fn member_mode(state: &Shared, ctx: &Ctx, sign: char, letter: char, nicks: &str) {
+    let cur = ctx.buffer.as_str();
+    if !is_channel(cur) {
+        sys_err(state, ctx.net, cur, "Not in a channel.");
+        return;
+    }
+    let nicks: Vec<&str> = nicks.split_whitespace().collect();
+    if nicks.is_empty() {
+        usage(
+            state,
+            ctx,
+            &format!(
+                "/{} <nick> [nick…]",
+                if sign == '+' { "op" } else { "deop" }
+            ),
+        );
+        return;
+    }
+    for chunk in nicks.chunks(4) {
+        let modes: String = std::iter::once(sign)
+            .chain(std::iter::repeat_n(letter, chunk.len()))
+            .collect();
+        send_to(
+            state,
+            ctx.net,
+            ClientCommand::Raw(format!("MODE {cur} {modes} {}", chunk.join(" "))),
+        );
+    }
+}
+
+pub(super) fn run_command(state: &Shared, engine: &Engine, ctx: &Ctx, cmd: &str, args: &str) {
+    let net = ctx.net;
+    let cur = ctx.buffer.clone();
+    let mut words = args.split_whitespace();
+    let raw = |l: String| send_to(state, net, ClientCommand::Raw(l));
+    let send = |_s: &Shared, c: ClientCommand| send_to(state, net, c);
+
+    match cmd {
+        "help" => {
+            sys(state, net, &cur, "Built-in commands:");
+            for (u, d) in BUILTIN_HELP {
+                sys(state, net, &cur, &format!("  {u:<46} {d}"));
+            }
+            if let Some(eng) = engine.borrow().as_ref() {
+                let cmds = eng.commands();
+                if !cmds.is_empty() {
+                    sys(state, net, &cur, "Script commands:");
+                    for (name, help) in cmds {
+                        sys(
+                            state,
+                            net,
+                            &cur,
+                            &format!("  /{name:<45} {}", help.unwrap_or_default()),
+                        );
+                    }
+                }
+            }
+            sys(state, net, &cur, "Keys: Tab completes nicks/#channels//commands, Up/Down history, Alt+1…9 / Ctrl+PgUp/PgDn switch buffers.");
+        }
+        "server" | "newserver" => {
+            let Some(host) = words.next() else {
+                return usage(
+                    state,
+                    ctx,
+                    &format!("/{cmd} <name|host> [port] [-tls] [nick]"),
+                );
+            };
+            // /server reuses this buffer's network slot; /newserver opens another.
+            let slot = if cmd == "server" && net != GLOBAL {
+                Some(net)
+            } else {
+                None
+            };
+            let mut cfg = state.borrow().config.clone();
+            let rest: Vec<&str> = words.collect();
+            // A configured network (by name or server host) with no extra args.
+            if rest.is_empty() && cfg.network(host).is_some() {
+                let mut params = ConnectParams::new(&cfg, cfg.network(host).unwrap());
+                if let Some(i) = params
+                    .network
+                    .servers
+                    .iter()
+                    .position(|s| s.host.eq_ignore_ascii_case(host))
+                {
+                    params.server_index = i;
+                }
+                start_connect(state, slot.or_else(|| new_slot(state)), params);
+                return;
+            }
+            let mut addr = crate::config::ServerAddr::new(host, 6667, false);
+            let mut port: Option<u16> = None;
+            let mut nick: Option<String> = None;
+            for w in &rest {
+                if *w == "-tls" || *w == "-ssl" {
+                    addr.tls = true;
+                } else if *w == "-notls" {
+                    addr.tls = false;
+                } else if let Some(p) = w.strip_prefix('+').and_then(|p| p.parse().ok()) {
+                    port = Some(p);
+                    addr.tls = true;
+                } else if let Ok(p) = w.parse() {
+                    port = Some(p);
+                } else {
+                    nick = Some(w.to_string());
+                }
+            }
+            addr.port = port.unwrap_or(if addr.tls { 6697 } else { 6667 });
+            let mut netcfg = match cfg.network_by_host(host) {
+                Some(n) => n.clone(),
+                None => {
+                    let n = Network {
+                        name: host.to_string(),
+                        servers: vec![addr.clone()],
+                        autojoin: vec![],
+                        ..Network::default()
+                    };
+                    if cfg.behavior.save_adhoc_servers {
+                        cfg.networks.push(n.clone());
+                        super::window::apply_config(state, engine, cfg.clone());
+                        sys(
+                            state,
+                            net,
+                            &cur,
+                            &format!(
+                                "Saved {} to your network list (Preferences → Networks to edit).",
+                                addr.label()
+                            ),
+                        );
+                    }
+                    n
+                }
+            };
+            // Use exactly the requested address first.
+            netcfg
+                .servers
+                .retain(|s| !s.host.eq_ignore_ascii_case(host));
+            netcfg.servers.insert(0, addr);
+            if nick.is_some() {
+                netcfg.nick = nick;
+            }
+            let params = ConnectParams::new(&cfg, &netcfg);
+            start_connect(state, slot.or_else(|| new_slot(state)), params);
+        }
+        "connect" => {
+            let name = match words.next() {
+                Some(n) => Some(n.to_string()),
+                None => state
+                    .borrow()
+                    .config
+                    .default_network()
+                    .map(|n| n.name.clone()),
+            };
+            match name {
+                Some(n) if connect_network(state, &n, false) => {}
+                Some(n) => sys_err(
+                    state,
+                    net,
+                    &cur,
+                    &format!("No network named {n}. /networks lists them."),
+                ),
+                None => sys_err(
+                    state,
+                    net,
+                    &cur,
+                    "No networks configured — add one in Preferences.",
+                ),
+            }
+        }
+        "networks" => {
+            let (nets, open) = {
+                let st = state.borrow();
+                (
+                    st.config.networks.clone(),
+                    st.nets
+                        .values()
+                        .filter(|n| n.connected)
+                        .map(|n| n.name.to_lowercase())
+                        .collect::<Vec<_>>(),
+                )
+            };
+            for n in nets {
+                let mark = if open.contains(&n.name.to_lowercase()) {
+                    "●"
+                } else {
+                    " "
+                };
+                let servers = n
+                    .servers
+                    .iter()
+                    .map(|s| s.label())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                sys(
+                    state,
+                    net,
+                    &cur,
+                    &format!(
+                        "{mark} {}  {servers}{}",
+                        n.name,
+                        if n.autoconnect { "  [autoconnect]" } else { "" }
+                    ),
+                );
+            }
+        }
+        "reconnect" => {
+            let params = state.borrow().nets.get(&net).and_then(|n| n.params.clone());
+            match params {
+                Some(p) => {
+                    // Prefer fresh settings if the network is configured.
+                    let cfg = state.borrow().config.clone();
+                    let p = cfg
+                        .network(&p.network.name)
+                        .map(|n| ConnectParams::new(&cfg, n))
+                        .unwrap_or(p);
+                    start_connect(state, Some(net), p);
+                }
+                None => sys_err(state, net, &cur, "No network to reconnect to here."),
+            }
+        }
+        "trustcert" => trust_cert(state, engine, net, words.next()),
+        "certfp" => {
+            let name = state.borrow().net_name(net);
+            let path = state
+                .borrow()
+                .config
+                .network(&name)
+                .map(|n| n.tls_client_cert.clone())
+                .unwrap_or_default();
+            if path.trim().is_empty() {
+                return sys_err(state, net, &cur, "No client certificate configured for this network (Preferences → Networks → TLS).");
+            }
+            match crate::irc::tls::client_cert_fingerprint(&path) {
+                Ok(fp) => sys(state, net, &cur, &format!("Client certificate SHA-256 (CertFP): {fp} — e.g. /msg NickServ CERT ADD {fp}")),
+                Err(e) => sys_err(state, net, &cur, &format!("{e:#}")),
+            }
+        }
+        "disconnect" => send(state, ClientCommand::Disconnect),
+        "join" | "j" => {
+            let Some(ch) = words.next() else {
+                return usage(state, ctx, "/join #channel [key]");
+            };
+            let ch = if is_channel(ch) {
+                ch.to_string()
+            } else {
+                format!("#{ch}")
+            };
+            match words.next() {
+                Some(k) => raw(format!("JOIN {ch} {k}")),
+                None => send(state, ClientCommand::Join(ch)),
+            }
+        }
+        "part" | "leave" => {
+            let (channel, reason) = match words.clone().next() {
+                Some(w) if is_channel(w) => {
+                    words.next();
+                    (w.to_string(), words.collect::<Vec<_>>().join(" "))
+                }
+                _ => (cur.clone(), args.to_string()),
+            };
+            if !is_channel(&channel) {
+                return sys_err(state, net, &cur, "Not in a channel.");
+            }
+            let reason = if reason.is_empty() {
+                identity(state, net).part_message
+            } else {
+                reason
+            };
+            send(
+                state,
+                ClientCommand::Part {
+                    channel,
+                    reason: if reason.is_empty() {
+                        None
+                    } else {
+                        Some(reason)
+                    },
+                },
+            );
+        }
+        "cycle" | "rejoin" => {
+            let ch = words.next().map(String::from).unwrap_or(cur.clone());
+            if !is_channel(&ch) {
+                return sys_err(state, net, &cur, "Not in a channel.");
+            }
+            raw(format!("PART {ch}"));
+            raw(format!("JOIN {ch}"));
+        }
+        "msg" | "privmsg" => {
+            let Some((target, text)) = args.split_once(' ') else {
+                return usage(state, ctx, "/msg <target> <text>");
+            };
+            send(
+                state,
+                ClientCommand::Privmsg {
+                    target: target.into(),
+                    text: text.into(),
+                },
+            );
+            let nick = state.borrow().nick(net);
+            print(
+                state,
+                net,
+                target,
+                &[Part::Nick(&nick), Part::Tab, Part::Body(text, "self")],
+                false,
+            );
+        }
+        "query" => {
+            let Some(n) = words.next() else {
+                return usage(state, ctx, "/query <nick> [text]");
+            };
+            if net == GLOBAL {
+                return sys_err(state, net, &cur, "Open a query from a network's buffer.");
+            }
+            ensure_buffer(state, net, n, BufKind::Query);
+            switch_to(state, net, n);
+            let text = words.collect::<Vec<_>>().join(" ");
+            if !text.is_empty() {
+                say(
+                    state,
+                    engine,
+                    &Ctx {
+                        net,
+                        buffer: n.to_string(),
+                    },
+                    &text,
+                );
+            }
+        }
+        "me" | "action" => {
+            let kind = state.borrow().buffer(net, &cur).map(|b| b.kind);
+            if !matches!(kind, Some(BufKind::Channel) | Some(BufKind::Query)) {
+                return sys_err(state, net, &cur, "Not a channel or query.");
+            }
+            send(
+                state,
+                ClientCommand::Privmsg {
+                    target: cur.clone(),
+                    text: format!("\x01ACTION {args}\x01"),
+                },
+            );
+            let nick = state.borrow().nick(net);
+            print(
+                state,
+                net,
+                &cur,
+                &[
+                    Part::T("✱", "action"),
+                    Part::Tab,
+                    Part::Nick(&nick),
+                    Part::T(" ", ""),
+                    Part::Body(args, "action"),
+                ],
+                false,
+            );
+        }
+        "notice" => {
+            let Some((target, text)) = args.split_once(' ') else {
+                return usage(state, ctx, "/notice <target> <text>");
+            };
+            send(
+                state,
+                ClientCommand::Notice {
+                    target: target.into(),
+                    text: text.into(),
+                },
+            );
+            print(
+                state,
+                net,
+                &cur,
+                &[
+                    Part::T(&format!("→ -{target}-"), "notice"),
+                    Part::Tab,
+                    Part::Body(text, ""),
+                ],
+                false,
+            );
+        }
+        "ctcp" => {
+            let (Some(target), Some(what)) = (words.next(), words.next()) else {
+                return usage(state, ctx, "/ctcp <nick> <command> [args]");
+            };
+            let what = what.to_uppercase();
+            let mut rest = words.collect::<Vec<_>>().join(" ");
+            if what == "PING" && rest.is_empty() {
+                rest = glib::real_time().to_string();
+            }
+            let body = if rest.is_empty() {
+                what.clone()
+            } else {
+                format!("{what} {rest}")
+            };
+            send(
+                state,
+                ClientCommand::Privmsg {
+                    target: target.into(),
+                    text: format!("\x01{body}\x01"),
+                },
+            );
+            sys(state, net, &cur, &format!("CTCP {what} sent to {target}"));
+        }
+        "nick" => match words.next() {
+            Some(n) => {
+                if state.borrow().connected(net) {
+                    send(state, ClientCommand::Nick(n.into()));
+                } else {
+                    let mut st = state.borrow_mut();
+                    match st.nets.get_mut(&net) {
+                        Some(ns) => ns.nick = n.into(),
+                        None => st.config.identity.nick = n.into(),
+                    }
+                    st.w.nick_button.set_label(n);
+                }
+            }
+            None => usage(state, ctx, "/nick <newnick>"),
+        },
+        "away" => {
+            let msg = if args.is_empty() {
+                identity(state, net).away_message
+            } else {
+                args.to_string()
+            };
+            raw(format!(
+                "AWAY :{}",
+                if msg.is_empty() { "Away" } else { &msg }
+            ));
+        }
+        "back" => {
+            if let Some(n) = state.borrow_mut().nets.get_mut(&net) {
+                n.auto_away = false;
+            }
+            raw("AWAY".into());
+        }
+        "topic" => {
+            let (chan, text) = match words.clone().next() {
+                Some(w) if is_channel(w) => (w.to_string(), args[w.len()..].trim().to_string()),
+                _ => (cur.clone(), args.to_string()),
+            };
+            if text.is_empty() {
+                raw(format!("TOPIC {chan}"))
+            } else {
+                raw(format!("TOPIC {chan} :{text}"))
+            }
+        }
+        "mode" => {
+            if args.is_empty() {
+                return raw(format!("MODE {cur}"));
+            }
+            let first = words.clone().next().unwrap_or("");
+            if first.starts_with(['+', '-']) {
+                raw(format!("MODE {cur} {args}"))
+            } else {
+                raw(format!("MODE {args}"))
+            }
+        }
+        "umode" => {
+            let me = state.borrow().nick(net);
+            raw(format!("MODE {me} {args}"));
+        }
+        "op" => member_mode(state, ctx, '+', 'o', args),
+        "deop" => member_mode(state, ctx, '-', 'o', args),
+        "voice" => member_mode(state, ctx, '+', 'v', args),
+        "devoice" => member_mode(state, ctx, '-', 'v', args),
+        "hop" => member_mode(state, ctx, '+', 'h', args),
+        "dehop" => member_mode(state, ctx, '-', 'h', args),
+        "kick" | "k" => {
+            let Some(nick) = words.next() else {
+                return usage(state, ctx, "/kick <nick> [reason]");
+            };
+            let reason = words.collect::<Vec<_>>().join(" ");
+            raw(format!(
+                "KICK {cur} {nick} :{}",
+                if reason.is_empty() { nick } else { &reason }
+            ));
+        }
+        "ban" | "b" => {
+            let Some(target) = words.next() else {
+                return raw(format!("MODE {cur} +b"));
+            };
+            let mask = if target.contains(['!', '@', '*']) {
+                target.to_string()
+            } else {
+                format!("{target}!*@*")
+            };
+            raw(format!("MODE {cur} +b {mask}"));
+        }
+        "unban" => {
+            let Some(mask) = words.next() else {
+                return usage(state, ctx, "/unban <mask>");
+            };
+            raw(format!("MODE {cur} -b {mask}"));
+        }
+        "kickban" | "kb" => {
+            let Some(nick) = words.next() else {
+                return usage(state, ctx, "/kickban <nick> [reason]");
+            };
+            let reason = words.collect::<Vec<_>>().join(" ");
+            raw(format!("MODE {cur} +b {nick}!*@*"));
+            raw(format!(
+                "KICK {cur} {nick} :{}",
+                if reason.is_empty() { "Banned" } else { &reason }
+            ));
+        }
+        "invite" => {
+            let Some(nick) = words.next() else {
+                return usage(state, ctx, "/invite <nick> [#channel]");
+            };
+            let ch = words.next().map(String::from).unwrap_or(cur.clone());
+            raw(format!("INVITE {nick} {ch}"));
+        }
+        "whois" | "wi" => {
+            let Some(nick) = words.next() else {
+                return usage(state, ctx, "/whois <nick>");
+            };
+            // "nick nick" asks the user's own server for idle time too.
+            raw(format!("WHOIS {nick} {nick}"));
+        }
+        "whowas" => {
+            let Some(nick) = words.next() else {
+                return usage(state, ctx, "/whowas <nick>");
+            };
+            raw(format!("WHOWAS {nick}"));
+        }
+        "who" => raw(format!("WHO {}", if args.is_empty() { &cur } else { args })),
+        "names" => raw(format!(
+            "NAMES {}",
+            if args.is_empty() { &cur } else { args }
+        )),
+        "list" => raw(format!("LIST {args}").trim_end().to_string()),
+        "ignore" => {
+            if args.is_empty() {
+                let list = state.borrow().config.behavior.ignore.clone();
+                if list.is_empty() {
+                    sys(state, net, &cur, "Ignore list is empty.");
+                }
+                for m in list {
+                    sys(state, net, &cur, &format!("  ignoring {m}"));
+                }
+                return;
+            }
+            let mut cfg = state.borrow().config.clone();
+            for m in args.split_whitespace() {
+                if !cfg
+                    .behavior
+                    .ignore
+                    .iter()
+                    .any(|x| x.eq_ignore_ascii_case(m))
+                {
+                    cfg.behavior.ignore.push(m.to_string());
+                }
+            }
+            super::window::apply_config(state, engine, cfg);
+            sys(state, net, &cur, &format!("Now ignoring {args}"));
+        }
+        "unignore" => {
+            let mut cfg = state.borrow().config.clone();
+            let before = cfg.behavior.ignore.len();
+            cfg.behavior
+                .ignore
+                .retain(|x| !args.split_whitespace().any(|m| x.eq_ignore_ascii_case(m)));
+            if cfg.behavior.ignore.len() == before {
+                return sys_err(state, net, &cur, &format!("{args} was not ignored"));
+            }
+            super::window::apply_config(state, engine, cfg);
+            sys(state, net, &cur, &format!("No longer ignoring {args}"));
+        }
+        "quit" => {
+            let reason = if args.is_empty() {
+                identity(state, net).quit_message
+            } else {
+                args.into()
+            };
+            send(state, ClientCommand::Quit(Some(reason)));
+        }
+        "raw" | "quote" => raw(args.into()),
+        "close" => {
+            let kind = state.borrow().buffer(net, &cur).map(|b| (b.kind, b.joined));
+            match kind {
+                Some((BufKind::Status, _)) => close_network(state, net),
+                Some((BufKind::Channel, true)) => {
+                    send(
+                        state,
+                        ClientCommand::Part {
+                            channel: cur.clone(),
+                            reason: None,
+                        },
+                    );
+                    remove_buffer(state, net, &cur);
+                }
+                _ => remove_buffer(state, net, &cur),
+            }
+        }
+        "clear" => {
+            if let Some(b) = state.borrow().buffer(net, &cur) {
+                b.text.set_text("");
+            }
+        }
+        "say" => say(state, engine, ctx, args),
+        "copy" => {
+            if let Some(d) = gtk::gdk::Display::default() {
+                d.clipboard().set_text(args);
+            }
+        }
+        "openurl" | "url" => {
+            if args.is_empty() {
+                return usage(state, ctx, "/openurl <url>");
+            }
+            open_url(state, args);
+        }
+        "prefs" | "preferences" | "settings" => open_preferences(state, engine),
+        "editnet" | "netsettings" => {
+            let name = if args.is_empty() {
+                state.borrow().net_name(net)
+            } else {
+                args.to_string()
+            };
+            let (window, cfg) = {
+                let st = state.borrow();
+                (st.w.window.clone(), st.config.clone())
+            };
+            let (st2, eng2) = (state.clone(), engine.clone());
+            super::prefs::present_network(&window, &cfg, &name, move |c| {
+                super::window::apply_config(&st2, &eng2, c)
+            });
+        }
+        "rb" | "ruby" => {
+            let out = match engine.borrow().as_ref() {
+                Some(eng) => {
+                    set_script_context(state, eng, net, &cur);
+                    eng.eval(args)
+                }
+                None => "Ruby scripting is disabled".into(),
+            };
+            print(
+                state,
+                net,
+                &cur,
+                &[
+                    Part::T("rb»", "script"),
+                    Part::Tab,
+                    Part::T(args, ""),
+                    Part::T("  ⇒ ", "script"),
+                    Part::T(&out, "script"),
+                ],
+                false,
+            );
+        }
+        "load" => {
+            let path = std::path::PathBuf::from(expand_home(args));
+            let ok = engine
+                .borrow_mut()
+                .as_mut()
+                .map(|e| e.load_file(&path))
+                .unwrap_or(false);
+            if ok {
+                sys(state, net, &cur, &format!("Loaded {}", path.display()));
+            }
+        }
+        "scripts" => {
+            let list: Vec<String> = engine
+                .borrow()
+                .as_ref()
+                .map(|e| e.loaded().iter().map(|p| p.display().to_string()).collect())
+                .unwrap_or_default();
+            if list.is_empty() {
+                sys(state, net, &cur, "No scripts loaded.");
+            }
+            for s in list {
+                sys(state, net, &cur, &format!("  {s}"));
+            }
+        }
+        "reload" => reload_scripts(state, engine),
+        other => {
+            // Script-defined command?
+            let handled = match engine.borrow().as_ref() {
+                Some(eng) => {
+                    set_script_context(state, eng, net, &cur);
+                    eng.run_command(other, args)
+                }
+                None => false,
+            };
+            if !handled {
+                // HexChat behaviour: unknown commands are sent raw.
+                let line = if args.is_empty() {
+                    other.to_uppercase()
+                } else {
+                    format!("{} {args}", other.to_uppercase())
+                };
+                raw(line);
+            }
+        }
+    }
+}
+
+/// Identity for a network slot (global settings + that network's overrides).
+fn identity(state: &Shared, net: NetId) -> crate::config::Identity {
+    let st = state.borrow();
+    let name = st.net_name(net);
+    match st.config.network(&name) {
+        Some(n) => st.config.identity_for(n),
+        None => st.config.identity.clone(),
+    }
+}
+
+/// Apply input-related settings (emoji button) to the entry.
+pub(super) fn apply_entry_settings(state: &Shared) {
+    let st = state.borrow();
+    st.w.emoji_button
+        .set_visible(st.config.behavior.show_emoji_button);
+}
+
+/// Allocate a new network slot id.
+fn new_slot(state: &Shared) -> Option<NetId> {
+    let mut st = state.borrow_mut();
+    let id = st.next_net;
+    st.next_net += 1;
+    Some(id)
+}
+
+fn expand_home(p: &str) -> String {
+    match p.strip_prefix("~/") {
+        Some(rest) => dirs::home_dir()
+            .map(|h| h.join(rest).display().to_string())
+            .unwrap_or_else(|| p.into()),
+        None => p.into(),
+    }
+}
+
+pub(super) fn reload_scripts(state: &Shared, engine: &Engine) {
+    // MRI can't be re-initialised in-process, so clear handlers/commands and
+    // re-evaluate the script directory.
+    let dir = state.borrow().config.scripts_dir();
+    let mut guard = engine.borrow_mut();
+    let Some(eng) = guard.as_mut() else {
+        sys_err(state, GLOBAL, STATUS, "Ruby scripting is disabled");
+        return;
+    };
+    eng.eval("Zchat.instance_variable_get(:@handlers).clear; Zchat.instance_variable_get(:@commands).clear; nil");
+    let n = eng.load_dir(&dir);
+    drop(guard);
+    sys(
+        state,
+        GLOBAL,
+        STATUS,
+        &format!("Reloaded {n} script(s) from {}", dir.display()),
+    );
+}

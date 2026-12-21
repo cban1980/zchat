@@ -1,0 +1,47 @@
+[package]
+name = "zchat"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+description = "An XChat/HexChat-like IRC client with Ruby scripting, written in Rust with a GTK4 UI"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/cban1980/zchat"
+readme = "README.md"
+authors = ["cban1980"]
+default-run = "zchat"
+
+[dependencies]
+# GUI
+gtk = { package = "gtk4", version = "0.9", features = ["v4_12"] }
+adw = { package = "libadwaita", version = "0.7", features = ["v1_6"] }
+glib = "0.20"
+pango = { version = "0.20", features = ["v1_50"] }
+
+# Async networking for the IRC core
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros"] }
+tokio-rustls = "0.26"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+rustls-pemfile = "2"
+sha2 = "0.10"
+encoding_rs = "0.8"
+async-channel = "2"
+
+# Ruby scripting (embedded MRI)
+magnus = { version = "0.7", features = ["embed"] }
+
+# Misc
+anyhow = "1"
+log = "0.4"
+env_logger = "0.11"
+dirs = "5"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+once_cell = "1"
+
+# Tray (StatusNotifierItem over D-Bus, pure Rust)
+ksni = { version = "0.3", features = ["blocking"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
