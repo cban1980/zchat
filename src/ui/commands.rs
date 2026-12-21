@@ -102,7 +102,7 @@ pub(super) const BUILTIN_HELP: &[(&str, &str)] = &[
     ("/prefs", "open Preferences"),
     ("/core", "bouncer core settings and server setup"),
     (
-        "/autoop [add|del|list]",
+        "/autoop [list|add|del] [#chan]",
         "auto-op/voice list for this network",
     ),
     (
@@ -1022,105 +1022,7 @@ pub(super) fn run_command(state: &Shared, engine: &Engine, ctx: &Ctx, cmd: &str,
             };
             send(state, ClientCommand::Quit(Some(reason)));
         }
-        "autoop" | "aop" => {
-            let name = state.borrow().net_name(net);
-            let mut cfg = state.borrow().config.clone();
-            let Some(n) = cfg.network_mut(&name) else {
-                return sys_err(
-                    state,
-                    net,
-                    &cur,
-                    "/autoop works in a configured network's buffers.",
-                );
-            };
-            let mut w = args.split_whitespace();
-            match w.next().unwrap_or("list") {
-                "list" => {
-                    if n.auto_modes.is_empty() {
-                        sys(state, net, &cur, &format!("Auto-op list for {name} is empty — /autoop add <mask> [o|h|v] [#chan,…]"));
-                    }
-                    for (i, e) in n.auto_modes.iter().enumerate() {
-                        let chans = if e.channels.is_empty() {
-                            "all channels".to_string()
-                        } else {
-                            e.channels.join(", ")
-                        };
-                        sys(
-                            state,
-                            net,
-                            &cur,
-                            &format!("{}. +{} {}  ({chans})", i + 1, e.mode, e.mask),
-                        );
-                    }
-                }
-                "add" => {
-                    let Some(mask) = w.next() else {
-                        return usage(
-                            state,
-                            &Ctx {
-                                net,
-                                buffer: cur.clone(),
-                            },
-                            "/autoop add <nick-or-mask> [o|h|v] [#chan,…]",
-                        );
-                    };
-                    let mut mode = "o".to_string();
-                    let mut channels = Vec::new();
-                    for a in w {
-                        if matches!(a.trim_start_matches('+'), "o" | "h" | "v") {
-                            mode = a.trim_start_matches('+').to_string();
-                        } else {
-                            channels
-                                .extend(a.split(',').filter(|c| !c.is_empty()).map(String::from));
-                        }
-                    }
-                    n.auto_modes.push(crate::config::AutoMode {
-                        mask: mask.to_string(),
-                        channels,
-                        mode: mode.clone(),
-                    });
-                    super::window::apply_config(state, engine, cfg);
-                    sys(
-                        state,
-                        net,
-                        &cur,
-                        &format!("Added +{mode} {mask} to the auto-op list for {name}."),
-                    );
-                }
-                "del" | "remove" | "rm" => {
-                    let Some(what) = w.next() else {
-                        return usage(
-                            state,
-                            &Ctx {
-                                net,
-                                buffer: cur.clone(),
-                            },
-                            "/autoop del <number|mask>",
-                        );
-                    };
-                    let before = n.auto_modes.len();
-                    match what.parse::<usize>() {
-                        Ok(i) if i >= 1 && i <= before => {
-                            n.auto_modes.remove(i - 1);
-                        }
-                        _ => n.auto_modes.retain(|e| !e.mask.eq_ignore_ascii_case(what)),
-                    }
-                    if n.auto_modes.len() == before {
-                        return sys_err(state, net, &cur, "No such entry — /autoop list");
-                    }
-                    super::window::apply_config(state, engine, cfg);
-                    sys(state, net, &cur, "Removed from the auto-op list.");
-                }
-                _ => usage(
-                    state,
-                    &Ctx {
-                        net,
-                        buffer: cur.clone(),
-                    },
-                    "/autoop [list | add <mask> [o|h|v] [#chan,…] | del <n|mask>]",
-                ),
-            }
-        }
+        "autoop" | "aop" => autoop_command(state, engine, net, &cur, args),
         "detach" => {
             if state.borrow().remote {
                 let app = state.borrow().app.clone();
@@ -1359,5 +1261,95 @@ fn buffer_command(state: &Shared, ctx: &Ctx, args: &str) {
                 None => usage(state, ctx, "/buffer <number|name>: no such buffer"),
             }
         }
+    }
+}
+
+/// `/autoop` — per-channel auto-op/voice lists. The channel defaults to the
+/// current channel buffer; elsewhere it must be given.
+///   /autoop [list] [#chan]                 (in a non-channel buffer: every channel)
+///   /autoop add <nick|mask> [o|h|v] [#chan]
+///   /autoop del <number|mask> [#chan]
+fn autoop_command(state: &Shared, engine: &Engine, net: NetId, cur: &str, args: &str) {
+    let ctx = Ctx { net, buffer: cur.to_string() };
+    let name = state.borrow().net_name(net);
+    let mut cfg = state.borrow().config.clone();
+    let Some(n) = cfg.network_mut(&name) else {
+        return sys_err(state, net, cur, "/autoop works in a configured network's buffers.");
+    };
+    let mut words: Vec<&str> = args.split_whitespace().collect();
+    let sub = if words.is_empty() { "list".to_string() } else { words.remove(0).to_lowercase() };
+    // A channel argument anywhere overrides the current buffer.
+    let chan_arg = words.iter().position(|w| is_channel(w)).map(|i| words.remove(i).to_string());
+    let channel = chan_arg.or_else(|| is_channel(cur).then(|| cur.to_string()));
+    let same = |e: &crate::config::AutoMode, c: &str| e.channel.trim().eq_ignore_ascii_case(c);
+    match sub.as_str() {
+        "list" | "ls" => {
+            let chans: Vec<String> = match &channel {
+                Some(c) => vec![c.clone()],
+                None => {
+                    let mut v: Vec<String> = n.auto_modes.iter().map(|e| e.channel.clone()).collect();
+                    v.sort_by_key(|c| c.to_lowercase());
+                    v.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+                    v
+                }
+            };
+            if chans.is_empty() {
+                sys(state, net, cur, &format!("No auto-op lists on {name} — in a channel: /autoop add <nick|mask> [o|h|v]"));
+            }
+            for c in chans {
+                let entries: Vec<_> = n.auto_modes.iter().filter(|e| same(e, &c)).collect();
+                if entries.is_empty() {
+                    sys(state, net, cur, &format!("Auto-op list for {c} is empty — /autoop add <nick|mask> [o|h|v]"));
+                    continue;
+                }
+                sys(state, net, cur, &format!("Auto-op list for {c}:"));
+                for (i, e) in entries.iter().enumerate() {
+                    sys(state, net, cur, &format!("  {}. +{} {}", i + 1, e.mode, e.mask));
+                }
+            }
+        }
+        "add" => {
+            let Some(c) = channel else {
+                return usage(state, &ctx, "/autoop add <nick|mask> [o|h|v] #channel (or run it in the channel)");
+            };
+            let mut mask = None;
+            let mut mode = "o".to_string();
+            for w in words {
+                let m = w.trim_start_matches('+');
+                if mask.is_some() && matches!(m, "o" | "h" | "v") {
+                    mode = m.to_string();
+                } else if mask.is_none() {
+                    mask = Some(w.to_string());
+                }
+            }
+            let Some(mask) = mask else {
+                return usage(state, &ctx, "/autoop add <nick|mask> [o|h|v] [#chan]");
+            };
+            // Replace an existing entry for the same mask in this channel.
+            n.auto_modes.retain(|e| !(same(e, &c) && e.mask.eq_ignore_ascii_case(&mask)));
+            n.auto_modes.push(crate::config::AutoMode { channel: c.clone(), mask: mask.clone(), mode: mode.clone() });
+            super::window::apply_config(state, engine, cfg);
+            sys(state, net, cur, &format!("Added +{mode} {mask} to the auto-op list for {c}."));
+        }
+        "del" | "remove" | "rm" => {
+            let Some(c) = channel else {
+                return usage(state, &ctx, "/autoop del <number|mask> #channel (or run it in the channel)");
+            };
+            let Some(what) = words.first().copied() else {
+                return usage(state, &ctx, "/autoop del <number|mask> [#chan]");
+            };
+            let idx: Vec<usize> = n.auto_modes.iter().enumerate().filter(|(_, e)| same(e, &c)).map(|(i, _)| i).collect();
+            let target = match what.parse::<usize>() {
+                Ok(i) if i >= 1 && i <= idx.len() => Some(idx[i - 1]),
+                _ => idx.iter().copied().find(|&i| n.auto_modes[i].mask.eq_ignore_ascii_case(what)),
+            };
+            let Some(t) = target else {
+                return sys_err(state, net, cur, &format!("No such entry in {c} — /autoop list"));
+            };
+            let e = n.auto_modes.remove(t);
+            super::window::apply_config(state, engine, cfg);
+            sys(state, net, cur, &format!("Removed +{} {} from the auto-op list for {c}.", e.mode, e.mask));
+        }
+        _ => usage(state, &ctx, "/autoop [list | add <mask> [o|h|v] | del <n|mask>] [#chan]"),
     }
 }
