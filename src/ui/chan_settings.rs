@@ -395,16 +395,20 @@ pub(super) fn open(state: &Shared, engine: &Engine, net: NetId, channel: &str, p
     let auto_group: Rc<RefCell<Option<adw::PreferencesGroup>>> = Default::default();
     let bans_group: Rc<RefCell<Option<adw::PreferencesGroup>>> = Default::default();
     let last: Rc<RefCell<Option<Snap>>> = Default::default();
+    // What the Members page currently shows (it may lag while hidden).
+    let members_shown: Rc<RefCell<Option<(Vec<(String, String)>, Vec<AutoMode>)>>> = Default::default();
 
     let refresh = {
         let (state, engine, h) = (state.clone(), engine.clone(), h.clone());
         let weak_dialog = dialog.downgrade();
         move || -> bool {
-            let Some(_dialog) = weak_dialog.upgrade() else { return false };
+            let Some(dialog) = weak_dialog.upgrade() else { return false };
             let Some(snap) = snapshot(&state, &h) else { return true };
             let prev = last.borrow().clone().unwrap_or_default();
             let first = last.borrow().is_none();
-            if !first && prev == snap {
+            let members_visible = dialog.visible_page_name().as_deref() == Some("members");
+            let members_stale = members_shown.borrow().as_ref() != Some(&(snap.members.clone(), snap.auto.clone()));
+            if !first && prev == snap && !(members_visible && members_stale) {
                 return true;
             }
 
@@ -426,8 +430,11 @@ pub(super) fn open(state: &Shared, engine: &Engine, net: NetId, channel: &str, p
             }
             op_note.set_visible(!snap.i_am_op);
 
-            // Members
-            if first || prev.members != snap.members || prev.auto != snap.auto {
+            // Members (only while visible: big channels change constantly).
+            let shown_now = (snap.members.clone(), snap.auto.clone());
+            let stale = members_shown.borrow().as_ref() != Some(&shown_now);
+            if stale && (members_visible || members_shown.borrow().is_none()) {
+                *members_shown.borrow_mut() = Some(shown_now);
                 if let Some(g) = members_group.borrow_mut().take() {
                     page_members.remove(&g);
                 }
