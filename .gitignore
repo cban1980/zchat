@@ -1,0 +1,11 @@
+/target/
+**/*.rs.bk
+*.toml.tmp
+*.log
+.env
+.idea/
+.vscode/
+*.swp
+/pkg/
+/src/zchat/
+*.pkg.tar.*

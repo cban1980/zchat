@@ -1,0 +1,47 @@
+# Maintainer: cban1980
+pkgname=zchat-git
+pkgver=0.1.0.r0.g0000000
+pkgrel=1
+pkgdesc='XChat-style IRC client in Rust (GTK4/libadwaita) with embedded Ruby scripting'
+arch=('x86_64' 'aarch64')
+url='https://github.com/cban1980/zchat'
+license=('GPL-2.0-or-later')
+depends=('gtk4' 'libadwaita' 'ruby')
+makedepends=('rust' 'cargo' 'clang' 'git')
+provides=('zchat')
+conflicts=('zchat')
+source=("git+https://github.com/cban1980/zchat.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd zchat
+  git describe --long --tags 2>/dev/null | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g' ||
+    printf '0.1.0.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+  cd zchat
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd zchat
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --release --frozen
+}
+
+package() {
+  cd zchat
+  install -Dm755 target/release/zchat "$pkgdir/usr/bin/zchat"
+  install -Dm644 data/io.github.cban1980.zchat.desktop \
+    "$pkgdir/usr/share/applications/io.github.cban1980.zchat.desktop"
+  install -Dm644 data/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/zchat/README.md"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  for s in scripts/*.rb; do
+    install -Dm644 "$s" "$pkgdir/usr/share/zchat/scripts/$(basename "$s")"
+  done
+}

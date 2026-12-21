@@ -1,0 +1,166 @@
+//! Plain-text channel/query logging.
+//!
+//! Each buffer gets its own file at `<dir>/<network>/<buffer>.log`. Files are
+//! opened lazily in append mode and kept open for the session. Logging is
+//! best-effort: failures are reported once per file via `log::warn!` and never
+//! propagate to the caller.
+
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufWriter, Write};
+use std::path::{Path, PathBuf};
+
+use crate::config::Logging;
+
+pub struct ChatLogger {
+    cfg: Logging,
+    /// Open log files, keyed by full path.
+    files: HashMap<PathBuf, BufWriter<File>>,
+    /// Paths that have already produced a warning (warn only once per file).
+    warned: HashSet<PathBuf>,
+}
+
+impl ChatLogger {
+    pub fn new(cfg: &Logging) -> ChatLogger {
+        ChatLogger {
+            cfg: cfg.clone(),
+            files: HashMap::new(),
+            warned: HashSet::new(),
+        }
+    }
+
+    /// Replace settings (e.g. after Preferences change); closes cached files.
+    pub fn set_config(&mut self, cfg: &Logging) {
+        // Dropping the writers flushes and closes them.
+        self.files.clear();
+        self.warned.clear();
+        self.cfg = cfg.clone();
+    }
+
+    /// Append one already-plain-text line for `buffer` on `network`. No-op if
+    /// disabled, or if buffer == "status" and !log_status_buffer.
+    pub fn log(&mut self, network: &str, buffer: &str, line: &str) {
+        if !self.cfg.enabled {
+            return;
+        }
+        if buffer == "status" && !self.cfg.log_status_buffer {
+            return;
+        }
+
+        let path = self.path_for(network, buffer);
+        let ts = timestamp(&self.cfg.timestamp_format);
+
+        if let Err(e) = self.write_line(&path, &ts, line) {
+            if self.warned.insert(path.clone()) {
+                log::warn!("chat log: cannot write {}: {e}", path.display());
+            }
+        }
+    }
+
+    fn path_for(&self, network: &str, buffer: &str) -> PathBuf {
+        self.cfg
+            .dir()
+            .join(sanitize(network))
+            .join(format!("{}.log", sanitize(buffer)))
+    }
+
+    fn write_line(&mut self, path: &Path, ts: &str, line: &str) -> io::Result<()> {
+        if !self.files.contains_key(path) {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let file = OpenOptions::new().append(true).create(true).open(path)?;
+            let mut w = BufWriter::new(file);
+            writeln!(w, "**** BEGIN LOGGING AT {ts}")?;
+            w.flush()?;
+            self.files.insert(path.to_path_buf(), w);
+        }
+
+        let w = self
+            .files
+            .get_mut(path)
+            .ok_or_else(|| io::Error::other("log file not cached"))?;
+        writeln!(w, "{ts} {line}")?;
+        w.flush()
+    }
+}
+
+/// Current local time formatted with `fmt`. Empty string if formatting fails.
+fn timestamp(fmt: &str) -> String {
+    glib::DateTime::now_local()
+        .ok()
+        .and_then(|dt| dt.format(fmt).ok())
+        .map(|s| s.to_string())
+        .unwrap_or_default()
+}
+
+/// Make a network or buffer name safe to use as a single path component.
+///
+/// Lowercases the name, replaces path separators, NUL, control characters and
+/// other filesystem-hostile characters with `_`, never leaves a `..` sequence,
+/// and never returns an empty string.
+fn sanitize(name: &str) -> String {
+    let mut out: String = name
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | '\0' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+
+    // Remove any ".." so a name can never climb out of its directory.
+    while out.contains("..") {
+        out = out.replace("..", "._");
+    }
+
+    if out.is_empty() {
+        out.push('_');
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize;
+
+    #[test]
+    fn lowercases_and_keeps_plain_names() {
+        assert_eq!(sanitize("#Rust"), "#rust");
+        assert_eq!(sanitize("Libera.Chat"), "libera.chat");
+        assert_eq!(sanitize("nick"), "nick");
+    }
+
+    #[test]
+    fn replaces_path_separators() {
+        assert_eq!(sanitize("#a/b"), "#a_b");
+        assert_eq!(sanitize("a\\b"), "a_b");
+    }
+
+    #[test]
+    fn replaces_nul_and_control_chars() {
+        assert_eq!(sanitize("a\0b"), "a_b");
+        assert_eq!(sanitize("a\nb\tc"), "a_b_c");
+    }
+
+    #[test]
+    fn replaces_other_unsafe_chars() {
+        assert_eq!(sanitize("a:b*c?d\"e<f>g|h"), "a_b_c_d_e_f_g_h");
+    }
+
+    #[test]
+    fn never_allows_parent_traversal() {
+        let s = sanitize("../../etc/passwd");
+        assert!(!s.contains(".."));
+        assert!(!s.contains('/'));
+        assert!(!sanitize("...").contains(".."));
+        assert!(!sanitize("a....b").contains(".."));
+        assert_eq!(sanitize(".."), "._");
+    }
+
+    #[test]
+    fn never_empty() {
+        assert_eq!(sanitize(""), "_");
+    }
+}

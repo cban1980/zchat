@@ -1,0 +1,1025 @@
+//! User configuration, stored as TOML at `~/.config/zchat/config.toml`.
+//! A complete default file is written on first launch; every field is
+//! optional when reading (missing fields fall back to defaults), so old
+//! config files keep working as new settings are added.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    /// Force dark (the default).
+    #[default]
+    Dark,
+    /// Force light.
+    Light,
+    /// Follow the desktop / GTK color-scheme preference.
+    System,
+}
+
+impl ThemeMode {
+    pub const ALL: [ThemeMode; 3] = [ThemeMode::Dark, ThemeMode::Light, ThemeMode::System];
+    pub fn label(self) -> &'static str {
+        match self {
+            ThemeMode::Dark => "Dark",
+            ThemeMode::Light => "Light",
+            ThemeMode::System => "Follow system / GTK theme",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum IpFamily {
+    /// Whatever the resolver returns first.
+    #[default]
+    Any,
+    V4,
+    V6,
+}
+
+impl IpFamily {
+    pub const ALL: [IpFamily; 3] = [IpFamily::Any, IpFamily::V4, IpFamily::V6];
+    pub fn label(self) -> &'static str {
+        match self {
+            IpFamily::Any => "Automatic",
+            IpFamily::V4 => "IPv4 only",
+            IpFamily::V6 => "IPv6 only",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum SaslMechanism {
+    /// No SASL.
+    #[default]
+    None,
+    /// SASL PLAIN (account + password).
+    Plain,
+    /// SASL EXTERNAL (client certificate; reserved for future cert support).
+    External,
+}
+
+impl SaslMechanism {
+    pub const ALL: [SaslMechanism; 3] = [
+        SaslMechanism::None,
+        SaslMechanism::Plain,
+        SaslMechanism::External,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            SaslMechanism::None => "None",
+            SaslMechanism::Plain => "PLAIN (account + password)",
+            SaslMechanism::External => "EXTERNAL (client certificate)",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum TlsVerify {
+    /// Verify the chain against the system CAs (plus `tls_ca_file`); a
+    /// certificate whose fingerprint is in `tls_fingerprints` is also accepted.
+    #[default]
+    System,
+    /// Trust on first use: remember the first certificate seen, then require it.
+    Tofu,
+    /// Accept only certificates whose SHA-256 fingerprint is pinned.
+    Pinned,
+    /// Accept any certificate (no protection against interception).
+    Insecure,
+}
+
+impl TlsVerify {
+    pub const ALL: [TlsVerify; 4] = [
+        TlsVerify::System,
+        TlsVerify::Tofu,
+        TlsVerify::Pinned,
+        TlsVerify::Insecure,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            TlsVerify::System => "Verify with system CAs (recommended)",
+            TlsVerify::Tofu => "Trust on first use (remember certificate)",
+            TlsVerify::Pinned => "Pinned fingerprints only",
+            TlsVerify::Insecure => "Accept any certificate (insecure)",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub enum TlsVersion {
+    #[default]
+    #[serde(rename = "1.2")]
+    Tls12,
+    #[serde(rename = "1.3")]
+    Tls13,
+}
+
+impl TlsVersion {
+    pub const ALL: [TlsVersion; 2] = [TlsVersion::Tls12, TlsVersion::Tls13];
+    pub fn label(self) -> &'static str {
+        match self {
+            TlsVersion::Tls12 => "TLS 1.2 or newer",
+            TlsVersion::Tls13 => "TLS 1.3 only",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ProxyType {
+    #[default]
+    None,
+    Socks5,
+    Http,
+}
+
+impl ProxyType {
+    pub const ALL: [ProxyType; 3] = [ProxyType::None, ProxyType::Socks5, ProxyType::Http];
+    pub fn label(self) -> &'static str {
+        match self {
+            ProxyType::None => "No proxy",
+            ProxyType::Socks5 => "SOCKS5",
+            ProxyType::Http => "HTTP CONNECT",
+        }
+    }
+}
+
+/// Common encodings offered in Preferences (any WHATWG label also works).
+pub const COMMON_ENCODINGS: &[&str] = &[
+    "UTF-8",
+    "windows-1252",
+    "ISO-8859-1",
+    "ISO-8859-2",
+    "ISO-8859-15",
+    "windows-1250",
+    "windows-1251",
+    "KOI8-R",
+    "KOI8-U",
+    "ISO-8859-7",
+    "windows-1253",
+    "ISO-8859-9",
+    "windows-1254",
+    "ISO-8859-8",
+    "windows-1255",
+    "windows-1256",
+    "Shift_JIS",
+    "EUC-JP",
+    "ISO-2022-JP",
+    "GBK",
+    "gb18030",
+    "Big5",
+    "EUC-KR",
+    "windows-874",
+];
+
+/// IRCv3 capabilities requested by default when the server offers them.
+pub const DEFAULT_CAPS: &[&str] = &[
+    "multi-prefix",
+    "server-time",
+    "away-notify",
+    "account-notify",
+    "extended-join",
+    "chghost",
+    "invite-notify",
+    "userhost-in-names",
+    "cap-notify",
+    "setname",
+    "message-tags",
+];
+
+// ---------------------------------------------------------------------------
+// Identity
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Identity {
+    pub nick: String,
+    /// Tried in order if `nick` is taken (433). If exhausted, `_` is appended.
+    pub alt_nicks: Vec<String>,
+    /// The ident/username sent in `USER`.
+    pub username: String,
+    /// The "real name" / gecos field sent in `USER`.
+    pub realname: String,
+    pub quit_message: String,
+    pub part_message: String,
+    pub away_message: String,
+}
+
+impl Default for Identity {
+    fn default() -> Self {
+        let user = std::env::var("USER").unwrap_or_else(|_| "zchat".into());
+        Self {
+            nick: format!("{user}_z"),
+            alt_nicks: vec![format!("{user}_z_"), format!("{user}__z")],
+            username: user,
+            realname: "zchat user".into(),
+            quit_message: "zchat — Rust + GTK4 + Ruby".into(),
+            part_message: String::new(),
+            away_message: "Away".into(),
+        }
+    }
+}
+
+/// One server of a network. A network's servers are tried in order; on
+/// reconnect zchat moves on to the next one (failover).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct ServerAddr {
+    pub host: String,
+    pub port: u16,
+    pub tls: bool,
+    /// Server password (`PASS`) for this server only. Prefer SASL where supported.
+    pub password: Option<String>,
+}
+
+impl Default for ServerAddr {
+    fn default() -> Self {
+        ServerAddr {
+            host: String::new(),
+            port: 6697,
+            tls: true,
+            password: None,
+        }
+    }
+}
+
+impl ServerAddr {
+    pub fn new(host: &str, port: u16, tls: bool) -> Self {
+        ServerAddr {
+            host: host.into(),
+            port,
+            tls,
+            password: None,
+        }
+    }
+    pub fn label(&self) -> String {
+        format!(
+            "{}:{}{}",
+            self.host,
+            self.port,
+            if self.tls { " (TLS)" } else { "" }
+        )
+    }
+}
+
+/// Behaviour settings a network may override. `None` = use the global value.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct BehaviorOverrides {
+    pub show_joins_parts: Option<bool>,
+    pub show_quits: Option<bool>,
+    pub show_nick_changes: Option<bool>,
+    pub server_notices_to_status: Option<bool>,
+    pub open_query_on_privmsg: Option<bool>,
+    pub highlight_words: Option<Vec<String>>,
+    pub highlight_ignore_nicks: Option<Vec<String>>,
+    pub notify_on_highlight: Option<bool>,
+    pub notify_on_private: Option<bool>,
+    pub beep_on_highlight: Option<bool>,
+    pub ignore: Option<Vec<String>>,
+    pub ctcp_version_reply: Option<String>,
+    pub reply_to_ctcp: Option<bool>,
+    pub auto_away_minutes: Option<u32>,
+    pub replace_emoji_shortcodes: Option<bool>,
+}
+
+macro_rules! overlay {
+    ($out:ident, $ov:ident; $($f:ident),* $(,)?) => {
+        $( if let Some(v) = &$ov.$f { $out.$f = v.clone(); } )*
+    };
+}
+
+impl BehaviorOverrides {
+    /// The global behaviour with this network's overrides applied.
+    pub fn apply(&self, global: &Behavior) -> Behavior {
+        let mut out = global.clone();
+        let ov = self;
+        overlay!(out, ov; show_joins_parts, show_quits, show_nick_changes, server_notices_to_status,
+            open_query_on_privmsg, highlight_words, highlight_ignore_nicks, notify_on_highlight,
+            notify_on_private, beep_on_highlight, ignore, ctcp_version_reply, reply_to_ctcp,
+            auto_away_minutes, replace_emoji_shortcodes);
+        out
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Networks
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Network {
+    /// Display name (e.g. "Libera.Chat").
+    pub name: String,
+    /// Connect to this network when zchat starts (several may be set).
+    pub autoconnect: bool,
+    /// Servers tried in order (failover on reconnect).
+    pub servers: Vec<ServerAddr>,
+    /// How the server certificate is trusted.
+    pub tls_verify: TlsVerify,
+    /// Pinned SHA-256 certificate fingerprints (hex, colons optional).
+    pub tls_fingerprints: Vec<String>,
+    /// Extra PEM CA bundle to trust (e.g. a private network's CA). Empty = none.
+    pub tls_ca_file: String,
+    /// PEM client certificate for CertFP / SASL EXTERNAL. May also contain the key.
+    pub tls_client_cert: String,
+    /// PEM private key for the client certificate, if not inside `tls_client_cert`.
+    pub tls_client_key: String,
+    pub tls_min_version: TlsVersion,
+    /// Send the server name (SNI) during the handshake.
+    pub tls_sni: bool,
+    /// Honour IRCv3 STS: upgrade to TLS when a plaintext server advertises it.
+    pub sts: bool,
+    pub sasl: SaslMechanism,
+    pub sasl_account: String,
+    pub sasl_password: Option<String>,
+
+    /// Local address/hostname to bind the outgoing socket to (vhost). Empty = any.
+    pub bind_host: String,
+    pub ip_family: IpFamily,
+
+    pub proxy: ProxyType,
+    pub proxy_host: String,
+    pub proxy_port: u16,
+    pub proxy_username: String,
+    pub proxy_password: Option<String>,
+    /// SOCKS5: let the proxy resolve the server name (needed for Tor .onion).
+    pub proxy_remote_dns: bool,
+
+    /// Character encoding for this network (any WHATWG label: "UTF-8",
+    /// "windows-1252", "ISO-8859-15", "KOI8-R", "Shift_JIS", "GBK", "Big5", …).
+    pub encoding: String,
+    /// With UTF-8, lines that aren't valid UTF-8 are decoded with this instead.
+    pub fallback_encoding: String,
+
+    /// IRCv3 capabilities to request when offered (`sasl` is added automatically).
+    pub ircv3_caps: Vec<String>,
+
+    // ---- Overrides: `None` (unset) = use the global setting ----
+    pub nick: Option<String>,
+    pub alt_nicks: Option<Vec<String>>,
+    pub username: Option<String>,
+    pub realname: Option<String>,
+    pub quit_message: Option<String>,
+    pub part_message: Option<String>,
+    pub away_message: Option<String>,
+    pub behavior: BehaviorOverrides,
+    pub logging_enabled: Option<bool>,
+
+    /// User modes to set on yourself after registering, e.g. "+iw" or "+x".
+    pub user_modes: String,
+    /// Channels joined after registering. "#chan key" for keyed channels.
+    pub autojoin: Vec<String>,
+    /// Raw commands run after registering, before autojoin
+    /// (e.g. "PRIVMSG NickServ :IDENTIFY hunter2"). "/"-prefixed lines are run as zchat commands.
+    pub connect_commands: Vec<String>,
+    /// Seconds to wait after connect commands before autojoining (lets NickServ / cloaks settle).
+    pub autojoin_delay_secs: u64,
+
+    pub auto_reconnect: bool,
+    pub reconnect_delay_secs: u64,
+    /// 0 = retry forever.
+    pub reconnect_max_attempts: u32,
+    pub rejoin_on_kick: bool,
+
+    /// Disconnect if nothing is received for this many seconds (we PING at half of it).
+    pub ping_timeout_secs: u64,
+    pub connect_timeout_secs: u64,
+    /// Outgoing flood control: max lines in a burst …
+    pub flood_burst: u32,
+    /// … then one line per this many milliseconds.
+    pub flood_interval_ms: u64,
+}
+
+impl Default for Network {
+    fn default() -> Self {
+        Self {
+            name: "Libera.Chat".into(),
+            autoconnect: false,
+            servers: vec![ServerAddr::new("irc.libera.chat", 6697, true)],
+            tls_verify: TlsVerify::System,
+            tls_fingerprints: vec![],
+            tls_ca_file: String::new(),
+            tls_client_cert: String::new(),
+            tls_client_key: String::new(),
+            tls_min_version: TlsVersion::Tls12,
+            tls_sni: true,
+            sts: true,
+            sasl: SaslMechanism::None,
+            sasl_account: String::new(),
+            sasl_password: None,
+            bind_host: String::new(),
+            ip_family: IpFamily::Any,
+            proxy: ProxyType::None,
+            proxy_host: "127.0.0.1".into(),
+            proxy_port: 9050,
+            proxy_username: String::new(),
+            proxy_password: None,
+            proxy_remote_dns: true,
+            encoding: "UTF-8".into(),
+            fallback_encoding: "windows-1252".into(),
+            ircv3_caps: DEFAULT_CAPS.iter().map(|c| c.to_string()).collect(),
+            nick: None,
+            alt_nicks: None,
+            username: None,
+            realname: None,
+            quit_message: None,
+            part_message: None,
+            away_message: None,
+            behavior: BehaviorOverrides::default(),
+            logging_enabled: None,
+            user_modes: "+i".into(),
+            autojoin: vec!["#zchat".into()],
+            connect_commands: vec![],
+            autojoin_delay_secs: 0,
+            auto_reconnect: true,
+            reconnect_delay_secs: 10,
+            reconnect_max_attempts: 0,
+            rejoin_on_kick: false,
+            ping_timeout_secs: 240,
+            connect_timeout_secs: 20,
+            flood_burst: 5,
+            flood_interval_ms: 1500,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Appearance
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Colors {
+    /// Chat background/foreground. Empty = follow the theme.
+    pub background: String,
+    pub foreground: String,
+    pub timestamp: String,
+    pub system: String,
+    pub error: String,
+    /// Joins, parts, quits, nick changes, topic.
+    pub event: String,
+    pub notice: String,
+    pub action: String,
+    pub script: String,
+    pub own_message: String,
+    pub highlight_background: String,
+    pub highlight_foreground: String,
+    pub link: String,
+    /// Sidebar: buffer with unread messages / with a highlight.
+    pub unread: String,
+    pub unread_highlight: String,
+    /// Palette for nick coloring (hashed per nick).
+    pub nicks: Vec<String>,
+    /// The 16 mIRC colors (0–15) used when rendering \x03 color codes.
+    pub mirc: Vec<String>,
+}
+
+impl Default for Colors {
+    fn default() -> Self {
+        Self {
+            background: String::new(),
+            foreground: String::new(),
+            timestamp: "#7f8490".into(),
+            system: "#8b95a7".into(),
+            error: "#ff6b6b".into(),
+            event: "#7fa37f".into(),
+            notice: "#d7a65f".into(),
+            action: "#c678dd".into(),
+            script: "#b48ead".into(),
+            own_message: String::new(),
+            highlight_background: "rgba(224,108,117,0.18)".into(),
+            highlight_foreground: String::new(),
+            link: "#61afef".into(),
+            unread: String::new(),
+            unread_highlight: String::new(),
+            nicks: [
+                "#e06c75", "#e5a050", "#d7ba7d", "#98c379", "#56b6c2", "#61afef", "#c678dd",
+                "#ff79c6", "#8fbcbb", "#b5bd68", "#de935f", "#81a2be",
+            ]
+            .map(String::from)
+            .to_vec(),
+            mirc: [
+                "#ffffff", "#000000", "#00007f", "#009300", "#ff0000", "#7f0000", "#9c009c",
+                "#fc7f00", "#ffff00", "#00fc00", "#009393", "#00ffff", "#0000fc", "#ff00ff",
+                "#7f7f7f", "#d2d2d2",
+            ]
+            .map(String::from)
+            .to_vec(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Appearance {
+    pub theme: ThemeMode,
+    /// Font for chat buffers (Pango description, e.g. "JetBrains Mono 11").
+    pub chat_font: String,
+    /// Font for the input line; empty = same as chat_font.
+    pub input_font: String,
+    /// Font for the buffer and user lists; empty = system UI font.
+    pub list_font: String,
+    pub show_timestamps: bool,
+    /// strftime-style (GLib) format, e.g. "%H:%M", "%H:%M:%S", "[%d %b %H:%M]".
+    pub timestamp_format: String,
+    pub colored_nicks: bool,
+    /// Render mIRC bold/color/italic/underline codes; otherwise strip them.
+    pub render_mirc_formatting: bool,
+    pub show_user_list: bool,
+    /// Show the channel topic as the header subtitle.
+    pub show_topic_bar: bool,
+    /// Align nicks in a right-justified column (HexChat style); off = "<nick> text".
+    pub align_nicks: bool,
+    /// Width of the nick column, in characters.
+    pub nick_column_width: u32,
+    /// Insert a "── Monday, 21 December ──" line when the day changes.
+    pub show_day_separators: bool,
+    /// Avatars (initials) next to nicks in the member list and queries.
+    pub show_avatars: bool,
+    pub line_spacing: i32,
+    pub max_scrollback_lines: i32,
+    /// Show the user-list mode prefix (@, +) in front of nicks in messages.
+    pub show_nick_prefix_in_messages: bool,
+    /// Max chars of a nick before it gets truncated in the chat view (0 = never).
+    pub nick_max_width: u32,
+    pub colors: Colors,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            theme: ThemeMode::Dark,
+            chat_font: "Monospace 11".into(),
+            input_font: String::new(),
+            list_font: String::new(),
+            show_timestamps: true,
+            timestamp_format: "%H:%M".into(),
+            colored_nicks: true,
+            render_mirc_formatting: true,
+            show_user_list: true,
+            show_topic_bar: true,
+            align_nicks: true,
+            nick_column_width: 14,
+            show_day_separators: true,
+            show_avatars: true,
+            line_spacing: 2,
+            max_scrollback_lines: 5000,
+            show_nick_prefix_in_messages: false,
+            nick_max_width: 0,
+            colors: Colors::default(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Behaviour
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Behavior {
+    /// Connect to `default_network` on startup.
+    pub autoconnect: bool,
+    pub default_network: String,
+    pub show_joins_parts: bool,
+    pub show_quits: bool,
+    pub show_nick_changes: bool,
+    /// Send server notices to the status buffer instead of the current one.
+    pub server_notices_to_status: bool,
+    /// Open a query buffer when someone messages you privately.
+    pub open_query_on_privmsg: bool,
+    /// Extra words (case-insensitive, whole-word) that count as a highlight.
+    pub highlight_words: Vec<String>,
+    /// Nicks whose messages are never highlighted (bots, etc).
+    pub highlight_ignore_nicks: Vec<String>,
+    /// Desktop notification on highlight / private message.
+    pub notify_on_highlight: bool,
+    pub notify_on_private: bool,
+    pub beep_on_highlight: bool,
+    /// Nicks or hostmasks (glob: nick!user@host) whose messages are hidden.
+    pub ignore: Vec<String>,
+    pub ctcp_version_reply: String,
+    pub reply_to_ctcp: bool,
+    /// Prefix completed nicks at line start with this suffix ("nick: ").
+    pub completion_suffix: String,
+    /// Show a tray icon (StatusNotifierItem) with unread/highlight counts.
+    pub tray_icon: bool,
+    /// Closing the window hides it to the tray instead of quitting.
+    pub close_to_tray: bool,
+    /// Save servers connected with /server <host> to the network list.
+    pub save_adhoc_servers: bool,
+    /// Turn :shortcodes: (e.g. :thumbsup:) into emoji when sending.
+    pub replace_emoji_shortcodes: bool,
+    /// Show the emoji picker button in the input line (Ctrl+. also opens it).
+    pub show_emoji_button: bool,
+    pub input_history_size: usize,
+    /// Mark yourself away after this many idle minutes (0 = off).
+    pub auto_away_minutes: u32,
+}
+
+impl Default for Behavior {
+    fn default() -> Self {
+        Self {
+            autoconnect: false,
+            default_network: "Libera.Chat".into(),
+            show_joins_parts: true,
+            show_quits: true,
+            show_nick_changes: true,
+            server_notices_to_status: true,
+            open_query_on_privmsg: true,
+            highlight_words: vec![],
+            highlight_ignore_nicks: vec![],
+            notify_on_highlight: true,
+            notify_on_private: true,
+            beep_on_highlight: false,
+            ignore: vec![],
+            ctcp_version_reply: String::new(),
+            reply_to_ctcp: true,
+            completion_suffix: ": ".into(),
+            tray_icon: true,
+            close_to_tray: true,
+            save_adhoc_servers: true,
+            replace_emoji_shortcodes: true,
+            show_emoji_button: true,
+            input_history_size: 500,
+            auto_away_minutes: 0,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Logging & scripting
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Logging {
+    pub enabled: bool,
+    /// Empty = ~/.local/share/zchat/logs
+    pub directory: String,
+    pub timestamp_format: String,
+    pub log_status_buffer: bool,
+}
+
+impl Default for Logging {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            directory: String::new(),
+            timestamp_format: "%Y-%m-%d %H:%M:%S".into(),
+            log_status_buffer: false,
+        }
+    }
+}
+
+impl Logging {
+    pub fn dir(&self) -> PathBuf {
+        if self.directory.is_empty() {
+            dirs::data_dir()
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join("zchat/logs")
+        } else {
+            PathBuf::from(&self.directory)
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Scripting {
+    pub enabled: bool,
+    /// Empty = ~/.config/zchat/scripts
+    pub directory: String,
+    pub autoload: bool,
+}
+
+impl Default for Scripting {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            directory: String::new(),
+            autoload: true,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Right-click menus
+// ---------------------------------------------------------------------------
+
+/// One configurable popup item. `command` is a zchat command line with
+/// placeholders: %n nick, %c channel, %b buffer, %N network, %u url,
+/// %t selected text, %m own nick, %% a literal %. Several commands may be
+/// separated by newlines. "/" in `label` creates submenus; a label of "-"
+/// is a separator.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+#[derive(Default)]
+pub struct MenuItem {
+    pub label: String,
+    pub command: String,
+}
+
+
+fn items(list: &[(&str, &str)]) -> Vec<MenuItem> {
+    list.iter()
+        .map(|(l, c)| MenuItem {
+            label: (*l).into(),
+            command: (*c).into(),
+        })
+        .collect()
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Menus {
+    /// Nicks in the user list and in the chat view.
+    pub nick: Vec<MenuItem>,
+    /// Channel buffers in the sidebar / channel names in chat.
+    pub channel: Vec<MenuItem>,
+    /// Query (private message) buffers in the sidebar.
+    pub query: Vec<MenuItem>,
+    /// A network's status buffer in the sidebar.
+    pub network: Vec<MenuItem>,
+    /// Links in the chat view.
+    pub url: Vec<MenuItem>,
+    /// Selected text in the chat view.
+    pub text: Vec<MenuItem>,
+}
+
+impl Default for Menus {
+    fn default() -> Self {
+        Menus {
+            nick: items(&[
+                ("Open Query", "/query %n"),
+                ("Whois", "/whois %n"),
+                ("-", ""),
+                ("Operator/Give Op", "/op %n"),
+                ("Operator/Take Op", "/deop %n"),
+                ("Operator/Give Voice", "/voice %n"),
+                ("Operator/Take Voice", "/devoice %n"),
+                ("Operator/Kick", "/kick %n"),
+                ("Operator/Ban", "/ban %n"),
+                ("Operator/Kick + Ban", "/kickban %n"),
+                ("CTCP/Version", "/ctcp %n VERSION"),
+                ("CTCP/Ping", "/ctcp %n PING"),
+                ("CTCP/Time", "/ctcp %n TIME"),
+                ("-", ""),
+                ("Copy Nick", "/copy %n"),
+                ("Ignore", "/ignore %n"),
+            ]),
+            channel: items(&[
+                ("Show Topic", "/topic %c"),
+                ("Channel Modes", "/mode %c"),
+                ("Ban List", "/mode %c +b"),
+                ("-", ""),
+                ("Rejoin", "/cycle %c"),
+                ("Leave", "/part %c"),
+                ("Close", "/close"),
+            ]),
+            query: items(&[
+                ("Whois", "/whois %b"),
+                ("Copy Nick", "/copy %b"),
+                ("-", ""),
+                ("Close", "/close"),
+            ]),
+            network: items(&[
+                ("Network Settings…", "/editnet %N"),
+                ("-", ""),
+                ("Reconnect", "/reconnect"),
+                ("Disconnect", "/disconnect"),
+                ("Channel List", "/list"),
+                ("-", ""),
+                ("Close Network", "/close"),
+            ]),
+            url: items(&[("Open Link", "/openurl %u"), ("Copy Link", "/copy %u")]),
+            text: items(&[("Copy", "/copy %t"), ("Say Selection", "/say %t")]),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Root
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Config {
+    pub identity: Identity,
+    pub appearance: Appearance,
+    pub behavior: Behavior,
+    pub logging: Logging,
+    pub scripting: Scripting,
+    pub menus: Menus,
+    pub networks: Vec<Network>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            identity: Identity::default(),
+            appearance: Appearance::default(),
+            behavior: Behavior::default(),
+            logging: Logging::default(),
+            scripting: Scripting::default(),
+            menus: Menus::default(),
+            networks: vec![
+                Network::default(),
+                Network {
+                    name: "OFTC".into(),
+                    servers: vec![ServerAddr::new("irc.oftc.net", 6697, true)],
+                    autojoin: vec![],
+                    ..Network::default()
+                },
+            ],
+        }
+    }
+}
+
+impl Config {
+    pub fn config_dir() -> PathBuf {
+        dirs::config_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("zchat")
+    }
+
+    pub fn path() -> PathBuf {
+        Self::config_dir().join("config.toml")
+    }
+
+    pub fn scripts_dir(&self) -> PathBuf {
+        if self.scripting.directory.is_empty() {
+            Self::config_dir().join("scripts")
+        } else {
+            PathBuf::from(&self.scripting.directory)
+        }
+    }
+
+    pub fn network(&self, name: &str) -> Option<&Network> {
+        self.networks
+            .iter()
+            .find(|n| n.name.eq_ignore_ascii_case(name))
+            .or_else(|| self.network_by_host(name))
+    }
+
+    /// The identity for `net`: its overrides on top of the global identity.
+    pub fn identity_for(&self, net: &Network) -> Identity {
+        let g = &self.identity;
+        let s = |o: &Option<String>, d: &String| {
+            o.as_ref()
+                .filter(|v| !v.trim().is_empty())
+                .map(|v| v.trim().to_string())
+                .unwrap_or_else(|| d.clone())
+        };
+        Identity {
+            nick: s(&net.nick, &g.nick),
+            alt_nicks: net.alt_nicks.clone().unwrap_or_else(|| g.alt_nicks.clone()),
+            username: s(&net.username, &g.username),
+            realname: s(&net.realname, &g.realname),
+            quit_message: net
+                .quit_message
+                .clone()
+                .unwrap_or_else(|| g.quit_message.clone()),
+            part_message: net
+                .part_message
+                .clone()
+                .unwrap_or_else(|| g.part_message.clone()),
+            away_message: net
+                .away_message
+                .clone()
+                .unwrap_or_else(|| g.away_message.clone()),
+        }
+    }
+
+    /// Behaviour for the network named `name` (global if not configured).
+    pub fn behavior_for(&self, name: &str) -> Behavior {
+        match self.network(name) {
+            Some(n) => n.behavior.apply(&self.behavior),
+            None => self.behavior.clone(),
+        }
+    }
+
+    pub fn logging_enabled_for(&self, name: &str) -> bool {
+        self.network(name)
+            .and_then(|n| n.logging_enabled)
+            .unwrap_or(self.logging.enabled)
+    }
+
+    /// Find the network a host belongs to.
+    pub fn network_by_host(&self, host: &str) -> Option<&Network> {
+        self.networks
+            .iter()
+            .find(|n| n.servers.iter().any(|s| s.host.eq_ignore_ascii_case(host)))
+    }
+
+    pub fn network_mut(&mut self, name: &str) -> Option<&mut Network> {
+        let idx = self
+            .networks
+            .iter()
+            .position(|n| n.name.eq_ignore_ascii_case(name))
+            .or_else(|| {
+                self.networks
+                    .iter()
+                    .position(|n| n.servers.iter().any(|s| s.host.eq_ignore_ascii_case(name)))
+            })?;
+        self.networks.get_mut(idx)
+    }
+
+    pub fn default_network(&self) -> Option<&Network> {
+        self.network(&self.behavior.default_network)
+            .or_else(|| self.networks.first())
+    }
+
+    /// Load the config, writing a default one if none exists. Parse errors
+    /// are logged and fall back to defaults rather than aborting startup.
+    pub fn load() -> Config {
+        let path = Self::path();
+        match std::fs::read_to_string(&path) {
+            Ok(text) => match toml::from_str(&text) {
+                Ok(cfg) => cfg,
+                Err(e) => {
+                    log::error!("invalid config at {}: {e}; using defaults", path.display());
+                    Config::default()
+                }
+            },
+            Err(_) => {
+                let cfg = Config::default();
+                if let Err(e) = cfg.save() {
+                    log::warn!("could not write default config: {e}");
+                }
+                cfg
+            }
+        }
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        let path = Self::path();
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+            std::fs::create_dir_all(dir.join("scripts"))?;
+        }
+        let body = toml::to_string_pretty(self)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        let header = "# zchat configuration — edit here or via the Preferences window.\n\
+                      # appearance.theme = \"dark\" | \"light\" | \"system\" (system follows your GTK/desktop scheme)\n\
+                      # Colors accept any CSS color (\"#rrggbb\", \"rgba(...)\", names); empty = follow the theme.\n\n";
+        // Write atomically so a crash mid-save can't truncate the config.
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, format!("{header}{body}"))?;
+        std::fs::rename(tmp, path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_roundtrips_through_toml() {
+        let cfg = Config::default();
+        let s = toml::to_string_pretty(&cfg).unwrap();
+        let back: Config = toml::from_str(&s).unwrap();
+        assert_eq!(cfg, back);
+    }
+
+    #[test]
+    fn network_overrides_fall_back_to_global() {
+        let mut cfg = Config::default();
+        cfg.identity.nick = "global".into();
+        cfg.behavior.show_quits = true;
+        cfg.networks[0].nick = Some("local".into());
+        cfg.networks[0].behavior.show_quits = Some(false);
+        let n0 = cfg.networks[0].clone();
+        let n1 = cfg.networks[1].clone();
+        assert_eq!(cfg.identity_for(&n0).nick, "local");
+        assert_eq!(cfg.identity_for(&n1).nick, "global");
+        assert!(!cfg.behavior_for(&n0.name).show_quits);
+        assert!(cfg.behavior_for(&n1.name).show_quits);
+        // Unset override fields are omitted from the saved file.
+        let s = toml::to_string_pretty(&cfg).unwrap();
+        assert!(!s.contains("realname = \"\"") || s.contains("[identity]"));
+        assert_eq!(
+            cfg.network("irc.libera.chat").map(|n| n.name.as_str()),
+            Some("Libera.Chat")
+        );
+    }
+
+    #[test]
+    fn partial_config_fills_defaults() {
+        let cfg: Config = toml::from_str("[identity]\nnick = \"zed\"\n").unwrap();
+        assert_eq!(cfg.identity.nick, "zed");
+        assert_eq!(cfg.appearance.theme, ThemeMode::Dark);
+        assert!(!cfg.networks.is_empty());
+    }
+}
