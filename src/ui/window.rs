@@ -158,6 +158,8 @@ pub(super) struct State {
     /// A coalesced buffer-list/status redraw is queued.
     pub layout_pending: bool,
     pub last_tray: Option<TrayState>,
+    /// Mode queries zchat sent itself ("net/target"); their replies are silent.
+    pub quiet_modes: std::collections::HashSet<String>,
     pub next_order: u64,
 }
 
@@ -259,6 +261,7 @@ pub fn build(
         layout_dirty: false,
         layout_pending: false,
         last_tray: None,
+        quiet_modes: Default::default(),
         next_order: 1,
     }));
 
@@ -1771,6 +1774,16 @@ fn merge_modes(cur: &str, change: &str) -> String {
     }
 }
 
+/// Remember that zchat itself asked for `target`'s modes, so the reply
+/// only updates the status bar instead of being printed.
+pub(super) fn quiet_query(state: &Shared, net: NetId, target: &str) {
+    state.borrow_mut().quiet_modes.insert(format!("{net}/{}", target.to_lowercase()));
+}
+
+fn take_quiet(state: &Shared, net: NetId, target: &str) -> bool {
+    state.borrow_mut().quiet_modes.remove(&format!("{net}/{}", target.to_lowercase()))
+}
+
 fn track_chan_modes(state: &Shared, net: NetId, chan: &str, modes: &str) {
     if let Some(b) = state.borrow_mut().buffer_mut(net, chan) {
         b.modes = merge_modes(&b.modes, modes);
@@ -2273,6 +2286,7 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
             let mine = who.eq_ignore_ascii_case(&me);
             if mine && !replaying {
                 // Ask for channel modes (RPL_CHANNELMODEIS 324) for the status bar.
+                quiet_query(state, net, &channel);
                 send_to(state, net, ClientCommand::Raw(format!("MODE {channel}")));
             }
             // Auto-op list (the core does this itself in bouncer mode).
@@ -2607,6 +2621,10 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                         ns.usermodes = merge_modes("", text.trim());
                     }
                     super::layout::schedule(state);
+                    let me = state.borrow().nick(net);
+                    if !take_quiet(state, net, &me) {
+                        sys(state, net, STATUS, &format!("Your user modes: {}", text.trim()));
+                    }
                 }
                 324 => {
                     // "<channel> <modes> [params…]"
@@ -2616,6 +2634,11 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                             b.modes = merge_modes("", modes);
                         }
                         super::layout::schedule(state);
+                        if !take_quiet(state, net, chan) {
+                            let line = text.splitn(2, ' ').nth(1).unwrap_or("").trim().to_string();
+                            let target = if state.borrow().buffer(net, chan).is_some() { chan.to_string() } else { current_name(state) };
+                            ev_line(state, net, &target, "•", &format!("Modes for {chan}: {line}"));
+                        }
                     }
                 }
                 _ => {
@@ -2748,6 +2771,16 @@ fn core_replay_done(state: &Shared) {
             }
         }
         update_dot(state, n.id);
+        if n.connected {
+            // Modes aren't part of the core's snapshot: ask the server (via
+            // the core) so the status bar can show them.
+            quiet_query(state, n.id, &n.nick);
+            send_to(state, n.id, ClientCommand::Raw(format!("MODE {}", n.nick)));
+            for c in n.channels.iter().filter(|c| c.joined) {
+                quiet_query(state, n.id, &c.name);
+                send_to(state, n.id, ClientCommand::Raw(format!("MODE {}", c.name)));
+            }
+        }
     }
     let up = w.nets.iter().filter(|n| n.connected).count();
     sys(
