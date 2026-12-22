@@ -160,6 +160,7 @@ impl Isupport {
 
     /// Is `mode` a list mode (ban/except/invex…) or membership mode, i.e. not
     /// a plain channel setting worth showing in "+ntk"?
+    #[cfg(feature = "gui")]
     fn is_setting(&self, mode: char) -> bool {
         self.prefix_symbol(mode).is_none() && !self.chanmodes[0].contains(mode)
     }
@@ -196,6 +197,7 @@ impl Isupport {
 
     /// Apply a mode change to a channel's settings string ("+nt" → "+knt"),
     /// ignoring list and membership modes. Parameters are dropped.
+    #[cfg(feature = "gui")]
     pub fn merge_modes(&self, cur: &str, change: &str) -> String {
         let mut set: Vec<char> = cur.chars().filter(|c| c.is_ascii_alphabetic()).collect();
         for m in self.parse_modes(change) {
@@ -300,6 +302,7 @@ mod tests {
         assert_eq!(j.monitor, Some(0));
     }
 
+    #[cfg(feature = "gui")]
     #[test]
     fn mode_params_follow_chanmodes() {
         let i = libera();

@@ -37,6 +37,7 @@ impl ChatLogger {
     }
 
     /// Replace settings (e.g. after Preferences change); closes cached files.
+    #[cfg(feature = "gui")]
     pub fn set_config(&mut self, cfg: &Logging) {
         // Dropping the writers flushes and closes them.
         self.files.clear();
