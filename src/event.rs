@@ -305,7 +305,10 @@ pub enum AppEvent {
         buffer: Option<String>,
         text: String,
     },
-    /// A Ruby script asked to run a zchat `/command` in a buffer.
+    /// A local Ruby script asked to run a zchat `/command` in a buffer.
+    /// Never (de)serialized, so it can't arrive over the core protocol:
+    /// only scripts running in this process produce it.
+    #[serde(skip)]
     ScriptCommand {
         buffer: Option<String>,
         line: String,
