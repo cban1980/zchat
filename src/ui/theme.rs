@@ -520,7 +520,7 @@ pub fn remove_css(id: &str) -> bool {
 }
 
 /// Ids of script CSS blocks.
-pub fn css_ids() -> Vec<String> {
+fn css_ids() -> Vec<String> {
     with(|c| c.script_css.iter().map(|(i, _)| i.clone()).collect())
 }
 

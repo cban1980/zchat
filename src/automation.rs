@@ -23,7 +23,7 @@ pub fn mentions(text: &str, word: &str) -> bool {
 }
 
 /// Case-insensitive glob (`*`, `?`) match.
-pub fn glob_match(pattern: &str, text: &str) -> bool {
+fn glob_match(pattern: &str, text: &str) -> bool {
     let p: Vec<char> = pattern.to_lowercase().chars().collect();
     let t: Vec<char> = text.to_lowercase().chars().collect();
     let (mut pi, mut ti, mut star, mut mark) = (0usize, 0usize, None::<usize>, 0usize);
@@ -50,7 +50,7 @@ pub fn glob_match(pattern: &str, text: &str) -> bool {
 }
 
 /// Does `pattern` (a nick glob, or a `nick!user@host` glob) match?
-pub fn mask_matches(pattern: &str, nick: &str, mask: &str) -> bool {
+fn mask_matches(pattern: &str, nick: &str, mask: &str) -> bool {
     let p = pattern.trim();
     if p.is_empty() {
         return false;

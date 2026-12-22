@@ -40,14 +40,14 @@ pub fn data_dir() -> PathBuf {
         .join("zchat-core")
 }
 
-pub fn config_path() -> PathBuf {
+fn config_path() -> PathBuf {
     dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("zchat-core")
         .join("config.toml")
 }
 
-pub fn socket_path() -> PathBuf {
+fn socket_path() -> PathBuf {
     data_dir().join("core.sock")
 }
 
@@ -947,7 +947,7 @@ impl Core {
 }
 
 /// Minimal `/command` parser for connect commands run by the core.
-pub fn parse_command(line: &str) -> Option<ClientCommand> {
+fn parse_command(line: &str) -> Option<ClientCommand> {
     let line = line.trim().trim_start_matches('/');
     let (cmd, args) = line.split_once(' ').unwrap_or((line, ""));
     let args = args.trim();

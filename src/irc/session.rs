@@ -1331,7 +1331,7 @@ fn fallback_nick(nick: &str, n: u32) -> String {
 
 /// Split an autojoin entry ("#a,#b key1" or "#chan key") into channels
 /// with their keys.
-pub fn parse_join(entry: &str) -> Vec<(String, Option<String>)> {
+fn parse_join(entry: &str) -> Vec<(String, Option<String>)> {
     let mut words = entry.split_whitespace();
     let chans = words.next().unwrap_or("");
     let keys: Vec<&str> = words
@@ -1388,7 +1388,7 @@ fn pack(items: &[String], sep: &str, budget: usize) -> Vec<String> {
 
 /// Combine channels into as few JOIN lines as fit (keyed channels first, as
 /// keys pair up positionally), honouring the server's JOIN target limit.
-pub fn join_lines(chans: &[(String, Option<String>)], max_targets: usize) -> Vec<String> {
+fn join_lines(chans: &[(String, Option<String>)], max_targets: usize) -> Vec<String> {
     let mut sorted: Vec<&(String, Option<String>)> = chans.iter().collect();
     sorted.sort_by_key(|(_, k)| k.is_none());
     let max = if max_targets == 0 {

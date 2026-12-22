@@ -838,7 +838,7 @@ impl Default for Appearance {
 impl Appearance {
     /// Configs from before themes had every color written out; turn the old
     /// defaults back into "follow the theme" and select zchat Dark.
-    pub fn migrate_to_themes(&mut self) {
+    fn migrate_to_themes(&mut self) {
         if self.theme_name.trim().is_empty() {
             self.colors.strip_legacy_defaults();
             self.theme_name = "zchat-dark".into();
@@ -1156,7 +1156,7 @@ impl Default for CoreLink {
 
 impl CoreLink {
     /// `user@host` (or just `host`), for display.
-    pub fn destination(&self) -> String {
+    fn destination(&self) -> String {
         if self.user.trim().is_empty() {
             self.host.trim().to_string()
         } else {

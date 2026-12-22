@@ -126,7 +126,7 @@ pub(super) fn numeric(cx: &Cx, ev: AppEvent) {
 }
 
 /// Format a WHOIS/WHOWAS numeric (text = params after our nick + trailing).
-pub(super) fn whois_line(code: u16, text: &str) -> Option<String> {
+fn whois_line(code: u16, text: &str) -> Option<String> {
     const WHOIS: &[u16] = &[
         276, 301, 307, 310, 311, 312, 313, 314, 317, 318, 319, 320, 330, 335, 338, 369, 378, 379,
         671,

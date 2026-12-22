@@ -150,7 +150,7 @@ impl Isupport {
     }
 
     /// Does channel mode `mode` take a parameter when set (`adding`) / unset?
-    pub fn takes_param(&self, mode: char, adding: bool) -> bool {
+    fn takes_param(&self, mode: char, adding: bool) -> bool {
         if self.prefix_symbol(mode).is_some() {
             return true;
         }
@@ -160,7 +160,7 @@ impl Isupport {
 
     /// Is `mode` a list mode (ban/except/invex…) or membership mode, i.e. not
     /// a plain channel setting worth showing in "+ntk"?
-    pub fn is_setting(&self, mode: char) -> bool {
+    fn is_setting(&self, mode: char) -> bool {
         self.prefix_symbol(mode).is_none() && !self.chanmodes[0].contains(mode)
     }
 
