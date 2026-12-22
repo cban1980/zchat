@@ -212,3 +212,65 @@ pub(in crate::ui) fn resolve_script_target(
         _ => (net, STATUS.into()),
     }
 }
+
+pub(super) fn script(cx: &Cx, ev: AppEvent) {
+    let Cx { state, net, .. } = *cx;
+    let AppEvent::Script { buffer, text } = ev else {
+        return;
+    };
+    let (n, target) = resolve_script_target(state, net, buffer);
+    print(
+        state,
+        n,
+        &target,
+        &[
+            Part::T("rb", "script"),
+            Part::Tab,
+            Part::Body(&text, "script"),
+        ],
+        false,
+    );
+}
+
+pub(super) fn script_command(cx: &Cx, ev: AppEvent) {
+    let Cx {
+        state, engine, net, ..
+    } = *cx;
+    let AppEvent::ScriptCommand { buffer, line } = ev else {
+        return;
+    };
+    let (n, target) = resolve_script_target(state, net, buffer);
+    crate::ui::commands::handle_input(
+        state,
+        engine,
+        &Ctx {
+            net: n,
+            buffer: target,
+        },
+        &line,
+    );
+}
+
+/// Connect commands run here only when IRC runs here: the core runs its
+/// own, and must never run commands (e.g. /rb) in the client.
+pub(super) fn run_command(cx: &Cx, ev: AppEvent) {
+    let Cx {
+        state, engine, net, ..
+    } = *cx;
+    let AppEvent::RunCommand(line) = ev else {
+        return;
+    };
+    if state.borrow().remote {
+        log::warn!("ignored a command from the core: {line}");
+        return;
+    }
+    crate::ui::commands::handle_input(
+        state,
+        engine,
+        &Ctx {
+            net,
+            buffer: STATUS.into(),
+        },
+        &format!("/{line}"),
+    )
+}
