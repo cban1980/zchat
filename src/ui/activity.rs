@@ -129,7 +129,11 @@ pub(super) fn place_marker(b: &mut Buffer) {
     if text.char_count() > 0 {
         super::window::newline(&text, &mut iter);
     }
-    text.insert_with_tags_by_name(&mut iter, "──────────  new messages  ──────────", &["readmarker"]);
+    text.insert_with_tags_by_name(
+        &mut iter,
+        "──────────  new messages  ──────────",
+        &["readmarker"],
+    );
     let end = text.create_mark(None, &text.end_iter(), true);
     b.marker = Some((start, end));
 }
@@ -165,7 +169,9 @@ pub(super) fn scroll_to_marker(state: &Shared) -> bool {
 /// The window lost or got focus: lines arriving while it's in the
 /// background go below a read marker in the current buffer too.
 pub(super) fn window_focus_changed(state: &Shared, active: bool) {
-    let Ok(mut st) = state.try_borrow_mut() else { return };
+    let Ok(mut st) = state.try_borrow_mut() else {
+        return;
+    };
     let cur = st.current.clone();
     if let Some(b) = st.buffers.get_mut(&cur) {
         b.marker_pending = !active;
@@ -179,7 +185,9 @@ pub(super) fn window_focus_changed(state: &Shared, active: bool) {
 /// Remember that `nick` spoke in `buffer` (and reveal their hidden join).
 pub(super) fn spoke(state: &Shared, net: NetId, buffer: &str, nick: &str) {
     let mut st = state.borrow_mut();
-    let Some(b) = st.buffer_mut(net, buffer) else { return };
+    let Some(b) = st.buffer_mut(net, buffer) else {
+        return;
+    };
     if b.kind != BufKind::Channel {
         return;
     }
@@ -187,7 +195,8 @@ pub(super) fn spoke(state: &Shared, net: NetId, buffer: &str, nick: &str) {
     b.spoke.insert(k.clone(), zchat::util::now());
     // Unmask lines hidden for this nick (their join, nick change).
     let table = b.text.tag_table();
-    let (Some(tag), Some(filtered)) = (table.lookup(&format!("sf:{k}")), table.lookup("filtered")) else {
+    let (Some(tag), Some(filtered)) = (table.lookup(&format!("sf:{k}")), table.lookup("filtered"))
+    else {
         return;
     };
     let text = b.text.clone();
@@ -230,7 +239,11 @@ pub(super) fn smart_filtered(st: &State, net: NetId, chan: &str, nick: &str) -> 
 pub(super) fn apply_filter_visibility(st: &State) {
     for b in st.buffers.values() {
         if let Some(t) = b.text.tag_table().lookup("filtered") {
-            t.set_invisible(st.config.interface.smart_filter_for(&st.net_name(b.net), &b.name));
+            t.set_invisible(
+                st.config
+                    .interface
+                    .smart_filter_for(&st.net_name(b.net), &b.name),
+            );
         }
     }
 }
@@ -249,7 +262,9 @@ pub(super) fn netsplit_servers(reason: &str) -> Option<String> {
         let parts: Vec<&str> = h.split('.').collect();
         parts.len() >= 2
             && parts.iter().all(|p| {
-                !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '*')
+                !p.is_empty()
+                    && p.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '*')
             })
     };
     (host(a) && host(b) && a != b).then(|| format!("{a} ↮ {b}"))
@@ -259,7 +274,9 @@ pub(super) fn netsplit_servers(reason: &str) -> Option<String> {
 pub(super) fn split_quit(state: &Shared, net: NetId, who: &str, servers: &str, chans: &[String]) {
     let first = {
         let mut st = state.borrow_mut();
-        st.act.split_nicks.insert((net, who.to_lowercase()), zchat::util::now());
+        st.act
+            .split_nicks
+            .insert((net, who.to_lowercase()), zchat::util::now());
         let p = st.act.splits.entry(net).or_default();
         let first = p.chans.is_empty();
         p.servers = servers.to_string();
@@ -292,7 +309,10 @@ pub(super) fn netjoin(state: &Shared, net: NetId, who: &str, chan: &str) -> bool
         }
         let p = st.act.joins.entry(net).or_default();
         let first = p.chans.is_empty();
-        p.chans.entry(chan.to_string()).or_default().push(who.to_string());
+        p.chans
+            .entry(chan.to_string())
+            .or_default()
+            .push(who.to_string());
         first
     };
     if first {
@@ -307,7 +327,11 @@ fn flush_later(state: &Shared, net: NetId, split: bool) {
         let Some(state) = weak.upgrade() else { return };
         let p = {
             let mut st = state.borrow_mut();
-            if split { st.act.splits.remove(&net) } else { st.act.joins.remove(&net) }
+            if split {
+                st.act.splits.remove(&net)
+            } else {
+                st.act.joins.remove(&net)
+            }
         };
         let Some(p) = p else { return };
         for (chan, mut nicks) in p.chans {
@@ -330,13 +354,21 @@ fn flush_later(state: &Shared, net: NetId, split: bool) {
                 &state,
                 net,
                 &chan,
-                &[Part::T(if split { "⇹" } else { "⇄" }, "event"), Part::Tab, Part::T(&line, "event")],
+                &[
+                    Part::T(if split { "⇹" } else { "⇄" }, "event"),
+                    Part::Tab,
+                    Part::T(&line, "event"),
+                ],
                 false,
             );
         }
         if !split {
             // Those who came back are no longer "split".
-            state.borrow_mut().act.split_nicks.retain(|_, t| zchat::util::now() - *t < 30 * 60);
+            state
+                .borrow_mut()
+                .act
+                .split_nicks
+                .retain(|_, t| zchat::util::now() - *t < 30 * 60);
         }
     });
 }
@@ -361,7 +393,10 @@ pub(super) fn compile_highlights(state: &Shared) {
                 state,
                 GLOBAL,
                 STATUS,
-                &format!("Highlight pattern {p:?} is not a valid regex: {}", e.message()),
+                &format!(
+                    "Highlight pattern {p:?} is not a valid regex: {}",
+                    e.message()
+                ),
             ),
         }
     }
@@ -369,11 +404,21 @@ pub(super) fn compile_highlights(state: &Shared) {
 }
 
 /// Highlight check: nick, highlight words and the highlight regexes.
-pub(super) fn is_highlight(state: &Shared, bh: &Behavior, me: &str, from: &str, text: &str) -> bool {
+pub(super) fn is_highlight(
+    state: &Shared,
+    bh: &Behavior,
+    me: &str,
+    from: &str,
+    text: &str,
+) -> bool {
     if zchat::automation::is_highlight(bh, me, from, text) {
         return true;
     }
-    if bh.highlight_ignore_nicks.iter().any(|n| n.trim().eq_ignore_ascii_case(from)) {
+    if bh
+        .highlight_ignore_nicks
+        .iter()
+        .any(|n| n.trim().eq_ignore_ascii_case(from))
+    {
         return false;
     }
     let st = state.borrow();
@@ -381,10 +426,10 @@ pub(super) fn is_highlight(state: &Shared, bh: &Behavior, me: &str, from: &str, 
         return false;
     }
     let plain = glib::GString::from(zchat::format::strip(text));
-    st.act
-        .hl_regex
-        .iter()
-        .any(|r| r.match_(plain.as_gstr(), glib::RegexMatchFlags::empty()).is_some())
+    st.act.hl_regex.iter().any(|r| {
+        r.match_(plain.as_gstr(), glib::RegexMatchFlags::empty())
+            .is_some()
+    })
 }
 
 /// Play the notification sound (if enabled): `sound_file` via
@@ -397,7 +442,12 @@ pub(super) fn play_sound(i: &Interface) {
     let candidates: Vec<(&str, Vec<String>)> = if file.is_empty() {
         vec![(
             "canberra-gtk-play",
-            vec!["-i".into(), "message-new-instant".into(), "-d".into(), "zchat".into()],
+            vec![
+                "-i".into(),
+                "message-new-instant".into(),
+                "-d".into(),
+                "zchat".into(),
+            ],
         )]
     } else {
         let f = zchat::config::expand_tilde(file);

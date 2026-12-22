@@ -214,7 +214,8 @@ pub(super) fn wire(state: &Shared, engine: &Engine) {
             // each line first.
             for l in multiline_safe(&line) {
                 let info = [("network", state.borrow().net_name(ctx.net))];
-                if let Some(l) = crate::scripting::modify("input", ctx.net, &ctx.buffer, &l, &info) {
+                if let Some(l) = crate::scripting::modify("input", ctx.net, &ctx.buffer, &l, &info)
+                {
                     if !l.is_empty() {
                         handle_input(&state, &engine, &ctx, &l);
                     }
@@ -307,7 +308,12 @@ pub(super) fn wire(state: &Shared, engine: &Engine) {
 /// with "/" escaped as "//" (sent as text). Empty lines are dropped.
 pub(super) fn multiline_safe(text: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for (i, l) in text.lines().map(|l| l.trim_end_matches('\r')).filter(|l| !l.trim().is_empty()).enumerate() {
+    for (i, l) in text
+        .lines()
+        .map(|l| l.trim_end_matches('\r'))
+        .filter(|l| !l.trim().is_empty())
+        .enumerate()
+    {
         if i > 0 && l.starts_with('/') && !l.starts_with("//") {
             out.push(format!("/{l}"));
         } else {
@@ -320,14 +326,30 @@ pub(super) fn multiline_safe(text: &str) -> Vec<String> {
 /// Commands a script may run while attached to a core (the core can send
 /// script events too): nothing that loads or evaluates code.
 pub(super) fn safe_from_core(line: &str) -> bool {
-    let Some(rest) = line.trim_start().strip_prefix('/') else { return true };
+    let Some(rest) = line.trim_start().strip_prefix('/') else {
+        return true;
+    };
     if rest.starts_with('/') {
         return true;
     }
     let cmd = rest.split_whitespace().next().unwrap_or("").to_lowercase();
     !matches!(
         cmd.as_str(),
-        "rb" | "ruby" | "load" | "reload" | "script" | "scripts" | "alias" | "unalias" | "core" | "bouncer" | "trustcert" | "server" | "newserver" | "prefs" | "preferences" | "settings"
+        "rb" | "ruby"
+            | "load"
+            | "reload"
+            | "script"
+            | "scripts"
+            | "alias"
+            | "unalias"
+            | "core"
+            | "bouncer"
+            | "trustcert"
+            | "server"
+            | "newserver"
+            | "prefs"
+            | "preferences"
+            | "settings"
     )
 }
 
@@ -403,7 +425,10 @@ fn complete_nick(state: &Shared, entry: &gtk::Entry) {
         }
         candidates.dedup();
         // Scripts may add, drop or reorder candidates.
-        let (net, buf) = st.cur().map(|b| (b.net, b.name.clone())).unwrap_or((GLOBAL, STATUS.into()));
+        let (net, buf) = st
+            .cur()
+            .map(|b| (b.net, b.name.clone()))
+            .unwrap_or((GLOBAL, STATUS.into()));
         drop(st);
         let word = text[start..byte_cursor].to_string();
         candidates = crate::scripting::complete(net, &buf, &word, candidates);
@@ -580,7 +605,9 @@ pub(super) fn run_command(state: &Shared, engine: &Engine, ctx: &Ctx, cmd: &str,
                     }
                 }
             }
-            if let Some(aliases) = Some(state.borrow().config.interface.aliases.clone()).filter(|a| !a.is_empty()) {
+            if let Some(aliases) =
+                Some(state.borrow().config.interface.aliases.clone()).filter(|a| !a.is_empty())
+            {
                 sys(state, net, &cur, "Aliases:");
                 for (n, b) in aliases {
                     sys(state, net, &cur, &format!("  /{n:<45} {b}"));
@@ -1126,7 +1153,14 @@ pub(super) fn run_command(state: &Shared, engine: &Engine, ctx: &Ctx, cmd: &str,
                 }
             }
             if !is_channel(&chan) {
-                return usage(state, &Ctx { net, buffer: cur.clone() }, "/chanset [#channel] [members|autoop|bans] — run it in a channel or name one");
+                return usage(
+                    state,
+                    &Ctx {
+                        net,
+                        buffer: cur.clone(),
+                    },
+                    "/chanset [#channel] [members|autoop|bans] — run it in a channel or name one",
+                );
             }
             super::chan_settings::open(state, engine, net, &chan, page);
         }
@@ -1233,7 +1267,16 @@ pub(super) fn run_command(state: &Shared, engine: &Engine, ctx: &Ctx, cmd: &str,
             };
             match res {
                 Ok(()) => sys(state, net, &cur, &format!("Loaded {}", path.display())),
-                Err(e) => sys_err(state, net, &cur, &format!("Could not load {}: {}", path.display(), e.lines().next().unwrap_or(""))),
+                Err(e) => sys_err(
+                    state,
+                    net,
+                    &cur,
+                    &format!(
+                        "Could not load {}: {}",
+                        path.display(),
+                        e.lines().next().unwrap_or("")
+                    ),
+                ),
             }
         }
         "scripts" => super::scripts_ui::present(state, engine),
@@ -1300,7 +1343,10 @@ pub(super) fn reload_scripts(state: &Shared, engine: &Engine) {
     // their on_unload hooks) and load the directory again.
     let (dir, disabled) = {
         let st = state.borrow();
-        (st.config.scripts_dir(), st.config.scripting.disabled.clone())
+        (
+            st.config.scripts_dir(),
+            st.config.scripting.disabled.clone(),
+        )
     };
     let mut guard = engine.borrow_mut();
     let Some(eng) = guard.as_mut() else {
@@ -1361,7 +1407,11 @@ fn buffer_command(state: &Shared, ctx: &Ctx, args: &str) {
             super::layout::update_status(state);
         }
         ("notify", lvl) => notify_level(state, ctx, lvl.unwrap_or("")),
-        ("", _) => usage(state, ctx, "/buffer <number|name> | /buffer move <number> | /buffer notify [all|highlights|mute]"),
+        ("", _) => usage(
+            state,
+            ctx,
+            "/buffer <number|name> | /buffer move <number> | /buffer notify [all|highlights|mute]",
+        ),
         (target, _) => {
             let st = state.borrow();
             let found = match target.parse::<usize>() {
@@ -1369,8 +1419,18 @@ fn buffer_command(state: &Shared, ctx: &Ctx, args: &str) {
                 Err(_) => {
                     let t = target.to_lowercase();
                     keys.iter()
-                        .find(|k| st.buffers.get(*k).is_some_and(|b| b.name.to_lowercase() == t))
-                        .or_else(|| keys.iter().find(|k| st.buffers.get(*k).is_some_and(|b| b.name.to_lowercase().contains(&t))))
+                        .find(|k| {
+                            st.buffers
+                                .get(*k)
+                                .is_some_and(|b| b.name.to_lowercase() == t)
+                        })
+                        .or_else(|| {
+                            keys.iter().find(|k| {
+                                st.buffers
+                                    .get(*k)
+                                    .is_some_and(|b| b.name.to_lowercase().contains(&t))
+                            })
+                        })
                         .cloned()
                 }
             };
@@ -1387,23 +1447,46 @@ fn buffer_command(state: &Shared, ctx: &Ctx, args: &str) {
 fn notify_level(state: &Shared, ctx: &Ctx, arg: &str) {
     use zchat::interface::NotifyLevel;
     if ctx.net == GLOBAL {
-        return sys_err(state, ctx.net, &ctx.buffer, "Notification levels apply to network buffers.");
+        return sys_err(
+            state,
+            ctx.net,
+            &ctx.buffer,
+            "Notification levels apply to network buffers.",
+        );
     }
     let cur = super::activity::level(&state.borrow(), ctx.net, &ctx.buffer);
     if arg.trim().is_empty() {
-        return sys(state, ctx.net, &ctx.buffer, &format!("Notifications here: {} (all | highlights | mute)", cur.label()));
+        return sys(
+            state,
+            ctx.net,
+            &ctx.buffer,
+            &format!(
+                "Notifications here: {} (all | highlights | mute)",
+                cur.label()
+            ),
+        );
     }
     let Some(lvl) = NotifyLevel::parse(arg) else {
         return usage(state, ctx, "/buffer notify [all|highlights|mute]");
     };
     super::activity::set_level(state, ctx.net, &ctx.buffer, lvl);
-    sys(state, ctx.net, &ctx.buffer, &format!("Notifications here: {}", lvl.label()));
+    sys(
+        state,
+        ctx.net,
+        &ctx.buffer,
+        &format!("Notifications here: {}", lvl.label()),
+    );
 }
 
 /// `/filter [on|off|default|toggle]`: this buffer's smart filter.
 fn filter_command(state: &Shared, ctx: &Ctx, arg: &str) {
     if !is_channel(&ctx.buffer) {
-        return sys_err(state, ctx.net, &ctx.buffer, "The smart filter works in channels.");
+        return sys_err(
+            state,
+            ctx.net,
+            &ctx.buffer,
+            "The smart filter works in channels.",
+        );
     }
     let network = state.borrow().net_name(ctx.net);
     let (now, global) = {
@@ -1422,11 +1505,17 @@ fn filter_command(state: &Shared, ctx: &Ctx, arg: &str) {
         let mut st = state.borrow_mut();
         // Same as the global setting: no per-buffer entry needed.
         let value = set.filter(|v| *v != global);
-        st.config.interface.update_buffer(&network, &ctx.buffer, |p| p.smart_filter = value);
+        st.config
+            .interface
+            .update_buffer(&network, &ctx.buffer, |p| p.smart_filter = value);
         st.layout_dirty = true;
         super::activity::apply_filter_visibility(&st);
     }
-    let on = state.borrow().config.interface.smart_filter_for(&network, &ctx.buffer);
+    let on = state
+        .borrow()
+        .config
+        .interface
+        .smart_filter_for(&network, &ctx.buffer);
     let minutes = state.borrow().config.interface.smart_filter_minutes;
     sys(
         state,
@@ -1435,7 +1524,10 @@ fn filter_command(state: &Shared, ctx: &Ctx, arg: &str) {
         &if on {
             format!("Smart filter on in {}: joins, parts and quits of people who haven't spoken in {minutes} min are hidden.", ctx.buffer)
         } else {
-            format!("Smart filter off in {}: all joins, parts and quits are shown.", ctx.buffer)
+            format!(
+                "Smart filter off in {}: all joins, parts and quits are shown.",
+                ctx.buffer
+            )
         },
     );
 }
@@ -1446,16 +1538,31 @@ fn filter_command(state: &Shared, ctx: &Ctx, arg: &str) {
 ///   /autoop add <nick|mask> [o|h|v] [#chan]
 ///   /autoop del <number|mask> [#chan]
 fn autoop_command(state: &Shared, engine: &Engine, net: NetId, cur: &str, args: &str) {
-    let ctx = Ctx { net, buffer: cur.to_string() };
+    let ctx = Ctx {
+        net,
+        buffer: cur.to_string(),
+    };
     let name = state.borrow().net_name(net);
     let mut cfg = state.borrow().config.clone();
     let Some(n) = cfg.network_mut(&name) else {
-        return sys_err(state, net, cur, "/autoop works in a configured network's buffers.");
+        return sys_err(
+            state,
+            net,
+            cur,
+            "/autoop works in a configured network's buffers.",
+        );
     };
     let mut words: Vec<&str> = args.split_whitespace().collect();
-    let sub = if words.is_empty() { "list".to_string() } else { words.remove(0).to_lowercase() };
+    let sub = if words.is_empty() {
+        "list".to_string()
+    } else {
+        words.remove(0).to_lowercase()
+    };
     // A channel argument anywhere overrides the current buffer.
-    let chan_arg = words.iter().position(|w| is_channel(w)).map(|i| words.remove(i).to_string());
+    let chan_arg = words
+        .iter()
+        .position(|w| is_channel(w))
+        .map(|i| words.remove(i).to_string());
     let channel = chan_arg.or_else(|| is_channel(cur).then(|| cur.to_string()));
     let same = |e: &crate::config::AutoMode, c: &str| e.channel.trim().eq_ignore_ascii_case(c);
     match sub.as_str() {
@@ -1463,7 +1570,8 @@ fn autoop_command(state: &Shared, engine: &Engine, net: NetId, cur: &str, args: 
             let chans: Vec<String> = match &channel {
                 Some(c) => vec![c.clone()],
                 None => {
-                    let mut v: Vec<String> = n.auto_modes.iter().map(|e| e.channel.clone()).collect();
+                    let mut v: Vec<String> =
+                        n.auto_modes.iter().map(|e| e.channel.clone()).collect();
                     v.sort_by_key(|c| c.to_lowercase());
                     v.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
                     v
@@ -1475,18 +1583,32 @@ fn autoop_command(state: &Shared, engine: &Engine, net: NetId, cur: &str, args: 
             for c in chans {
                 let entries: Vec<_> = n.auto_modes.iter().filter(|e| same(e, &c)).collect();
                 if entries.is_empty() {
-                    sys(state, net, cur, &format!("Auto-op list for {c} is empty — /autoop add <nick|mask> [o|h|v]"));
+                    sys(
+                        state,
+                        net,
+                        cur,
+                        &format!("Auto-op list for {c} is empty — /autoop add <nick|mask> [o|h|v]"),
+                    );
                     continue;
                 }
                 sys(state, net, cur, &format!("Auto-op list for {c}:"));
                 for (i, e) in entries.iter().enumerate() {
-                    sys(state, net, cur, &format!("  {}. +{} {}", i + 1, e.mode, e.mask));
+                    sys(
+                        state,
+                        net,
+                        cur,
+                        &format!("  {}. +{} {}", i + 1, e.mode, e.mask),
+                    );
                 }
             }
         }
         "add" => {
             let Some(c) = channel else {
-                return usage(state, &ctx, "/autoop add <nick|mask> [o|h|v] #channel (or run it in the channel)");
+                return usage(
+                    state,
+                    &ctx,
+                    "/autoop add <nick|mask> [o|h|v] #channel (or run it in the channel)",
+                );
             };
             let mut mask = None;
             let mut mode = "o".to_string();
@@ -1502,31 +1624,71 @@ fn autoop_command(state: &Shared, engine: &Engine, net: NetId, cur: &str, args: 
                 return usage(state, &ctx, "/autoop add <nick|mask> [o|h|v] [#chan]");
             };
             // Replace an existing entry for the same mask in this channel.
-            n.auto_modes.retain(|e| !(same(e, &c) && e.mask.eq_ignore_ascii_case(&mask)));
-            n.auto_modes.push(crate::config::AutoMode { channel: c.clone(), mask: mask.clone(), mode: mode.clone() });
+            n.auto_modes
+                .retain(|e| !(same(e, &c) && e.mask.eq_ignore_ascii_case(&mask)));
+            n.auto_modes.push(crate::config::AutoMode {
+                channel: c.clone(),
+                mask: mask.clone(),
+                mode: mode.clone(),
+            });
             super::window::apply_config(state, engine, cfg);
-            sys(state, net, cur, &format!("Added +{mode} {mask} to the auto-op list for {c}."));
+            sys(
+                state,
+                net,
+                cur,
+                &format!("Added +{mode} {mask} to the auto-op list for {c}."),
+            );
         }
         "del" | "remove" | "rm" => {
             let Some(c) = channel else {
-                return usage(state, &ctx, "/autoop del <number|mask> #channel (or run it in the channel)");
+                return usage(
+                    state,
+                    &ctx,
+                    "/autoop del <number|mask> #channel (or run it in the channel)",
+                );
             };
             let Some(what) = words.first().copied() else {
                 return usage(state, &ctx, "/autoop del <number|mask> [#chan]");
             };
-            let idx: Vec<usize> = n.auto_modes.iter().enumerate().filter(|(_, e)| same(e, &c)).map(|(i, _)| i).collect();
+            let idx: Vec<usize> = n
+                .auto_modes
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| same(e, &c))
+                .map(|(i, _)| i)
+                .collect();
             let target = match what.parse::<usize>() {
                 Ok(i) if i >= 1 && i <= idx.len() => Some(idx[i - 1]),
-                _ => idx.iter().copied().find(|&i| n.auto_modes[i].mask.eq_ignore_ascii_case(what)),
+                _ => idx
+                    .iter()
+                    .copied()
+                    .find(|&i| n.auto_modes[i].mask.eq_ignore_ascii_case(what)),
             };
             let Some(t) = target else {
-                return sys_err(state, net, cur, &format!("No such entry in {c} — /autoop list"));
+                return sys_err(
+                    state,
+                    net,
+                    cur,
+                    &format!("No such entry in {c} — /autoop list"),
+                );
             };
             let e = n.auto_modes.remove(t);
             super::window::apply_config(state, engine, cfg);
-            sys(state, net, cur, &format!("Removed +{} {} from the auto-op list for {c}.", e.mode, e.mask));
+            sys(
+                state,
+                net,
+                cur,
+                &format!(
+                    "Removed +{} {} from the auto-op list for {c}.",
+                    e.mode, e.mask
+                ),
+            );
         }
-        _ => usage(state, &ctx, "/autoop [list | add <mask> [o|h|v] | del <n|mask>] [#chan]"),
+        _ => usage(
+            state,
+            &ctx,
+            "/autoop [list | add <mask> [o|h|v] | del <n|mask>] [#chan]",
+        ),
     }
 }
 
@@ -1536,7 +1698,10 @@ mod tests {
 
     #[test]
     fn pasted_commands_become_text() {
-        assert_eq!(multiline_safe("/me hi\n/rb system('x')\n\nok"), vec!["/me hi", "//rb system('x')", "ok"]);
+        assert_eq!(
+            multiline_safe("/me hi\n/rb system('x')\n\nok"),
+            vec!["/me hi", "//rb system('x')", "ok"]
+        );
         assert_eq!(multiline_safe("a\n//b"), vec!["a", "//b"]);
     }
 

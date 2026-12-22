@@ -157,9 +157,24 @@ pub(super) fn interface_page(cfg: &Cfg) -> adw::PreferencesPage {
         "Joins, parts and quits",
         Some("Networks can override these in the Network List"),
     );
-    events.add(&switch_row(cfg, "Show joins and parts", None, g!(behavior.show_joins_parts)));
-    events.add(&switch_row(cfg, "Show quits", None, g!(behavior.show_quits)));
-    events.add(&switch_row(cfg, "Show nick changes", None, g!(behavior.show_nick_changes)));
+    events.add(&switch_row(
+        cfg,
+        "Show joins and parts",
+        None,
+        g!(behavior.show_joins_parts),
+    ));
+    events.add(&switch_row(
+        cfg,
+        "Show quits",
+        None,
+        g!(behavior.show_quits),
+    ));
+    events.add(&switch_row(
+        cfg,
+        "Show nick changes",
+        None,
+        g!(behavior.show_nick_changes),
+    ));
     let smart = switch_row(
         cfg,
         "Smart filter",
@@ -189,7 +204,12 @@ pub(super) fn interface_page(cfg: &Cfg) -> adw::PreferencesPage {
         "Buffer list",
         Some("Drag the dividers in the main window to resize the lists"),
     );
-    let show_bufs = switch_row(cfg, "Show buffer list", None, g!(appearance.layout.show_buflist));
+    let show_bufs = switch_row(
+        cfg,
+        "Show buffer list",
+        None,
+        g!(appearance.layout.show_buflist),
+    );
     bufs.add(&show_bufs);
     let rows: Vec<gtk::Widget> = vec![
         combo_row(
@@ -255,12 +275,30 @@ pub(super) fn interface_page(cfg: &Cfg) -> adw::PreferencesPage {
     page.add(&bufs);
 
     // ---- Nick list ----
-    let nl = group("Nick list", Some("Shown in channels; away users are greyed out"));
+    let nl = group(
+        "Nick list",
+        Some("Shown in channels; away users are greyed out"),
+    );
     let show_nl = switch_row(cfg, "Show nick list", None, g!(appearance.show_user_list));
     nl.add(&show_nl);
     for r in [
-        combo_row(cfg, "Position", None, SIDES, side_label, g!(appearance.layout.nicklist_position)).upcast::<gtk::Widget>(),
-        spin_row(cfg, "Width", Some("Pixels"), (80.0, 800.0, 10.0), g!(appearance.layout.nicklist_width)).upcast(),
+        combo_row(
+            cfg,
+            "Position",
+            None,
+            SIDES,
+            side_label,
+            g!(appearance.layout.nicklist_position),
+        )
+        .upcast::<gtk::Widget>(),
+        spin_row(
+            cfg,
+            "Width",
+            Some("Pixels"),
+            (80.0, 800.0, 10.0),
+            g!(appearance.layout.nicklist_width),
+        )
+        .upcast(),
     ] {
         depends(&show_nl, &r);
         nl.add(&r);
@@ -275,7 +313,12 @@ pub(super) fn interface_page(cfg: &Cfg) -> adw::PreferencesPage {
         Some("The channel topic as the window subtitle"),
         g!(appearance.show_topic_bar),
     ));
-    let show_bar = switch_row(cfg, "Show status bar", None, g!(appearance.layout.show_status_bar));
+    let show_bar = switch_row(
+        cfg,
+        "Show status bar",
+        None,
+        g!(appearance.layout.show_status_bar),
+    );
     let bar_fmt = text_row(
         cfg,
         "Status bar format",
@@ -420,9 +463,22 @@ pub(super) fn notifications_page(cfg: &Cfg) -> adw::PreferencesPage {
     }));
     page.add(&rx);
 
-    let desk = group("Desktop notifications", Some("Clicking one opens its buffer"));
-    desk.add(&switch_row(cfg, "On highlights", None, g!(behavior.notify_on_highlight)));
-    desk.add(&switch_row(cfg, "On private messages", None, g!(behavior.notify_on_private)));
+    let desk = group(
+        "Desktop notifications",
+        Some("Clicking one opens its buffer"),
+    );
+    desk.add(&switch_row(
+        cfg,
+        "On highlights",
+        None,
+        g!(behavior.notify_on_highlight),
+    ));
+    desk.add(&switch_row(
+        cfg,
+        "On private messages",
+        None,
+        g!(behavior.notify_on_private),
+    ));
     desk.add(&switch_row(
         cfg,
         "Also while zchat is focused",
@@ -438,7 +494,12 @@ pub(super) fn notifications_page(cfg: &Cfg) -> adw::PreferencesPage {
     page.add(&desk);
 
     let sound = group("Sound", None);
-    sound.add(&switch_row(cfg, "Beep", Some("The system bell on highlights"), g!(behavior.beep_on_highlight)));
+    sound.add(&switch_row(
+        cfg,
+        "Beep",
+        Some("The system bell on highlights"),
+        g!(behavior.beep_on_highlight),
+    ));
     let play = switch_row(
         cfg,
         "Play a sound",

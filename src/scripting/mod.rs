@@ -902,7 +902,9 @@ mod tests {
     }
 
     fn run_ruby_suite(file: &str) {
-        let spec = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/scripting").join(file);
+        let spec = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src/scripting")
+            .join(file);
         let out = match std::process::Command::new("ruby").arg(&spec).output() {
             Ok(o) => o,
             Err(_) => return, // no ruby installed: nothing to run

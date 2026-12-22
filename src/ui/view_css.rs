@@ -28,7 +28,11 @@ pub(super) fn apply(cfg: &Config) {
     let zoom = cfg.interface.zoom_percent.clamp(50, 300);
     if zoom != 100 {
         let fd = gtk::pango::FontDescription::from_string(&cfg.appearance.chat_font);
-        let base = if fd.size() > 0 { fd.size() as f64 / gtk::pango::SCALE as f64 } else { 11.0 };
+        let base = if fd.size() > 0 {
+            fd.size() as f64 / gtk::pango::SCALE as f64
+        } else {
+            11.0
+        };
         css.push_str(&format!(
             ".chat-view {{ font-size: {:.1}pt; }}\n",
             base * f64::from(zoom) / 100.0
