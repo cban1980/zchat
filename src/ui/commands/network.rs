@@ -284,3 +284,86 @@ pub(super) fn raw(r: &Run) {
     let raw = |l: String| send_to(state, net, ClientCommand::Raw(l));
     raw(args.into());
 }
+
+/// `/notify [list]`, `/notify [add] <nick…>`, `/notify del <nick…>`: this
+/// network's notify list (MONITOR, or ISON where the server lacks it).
+pub(super) fn notify(r: &Run) {
+    let Run {
+        state,
+        engine,
+        ctx,
+        args,
+        ..
+    } = *r;
+    let (net, cur) = (ctx.net, ctx.buffer.as_str());
+    let name = state.borrow().net_name(net);
+    let mut cfg = state.borrow().config.clone();
+    let Some(network) = cfg.network_mut(&name) else {
+        return sys_err(
+            state,
+            net,
+            cur,
+            "The notify list belongs to a configured network — run /notify in one.",
+        );
+    };
+    let mut words = args.split_whitespace();
+    let (op, nicks): (&str, Vec<String>) = match words.clone().next() {
+        None | Some("list") => ("list", Vec::new()),
+        Some(w @ ("add" | "del" | "remove" | "rm")) => {
+            words.next();
+            (
+                if w == "add" { "add" } else { "del" },
+                words.map(String::from).collect(),
+            )
+        }
+        Some(_) => ("add", words.map(String::from).collect()),
+    };
+    if op == "list" {
+        let list = network.notify.clone();
+        if list.is_empty() {
+            return sys(state, net, cur, "Notify list is empty. /notify add <nick>");
+        }
+        let st = state.borrow();
+        let info = st.nets.get(&net).map(|n| &n.info);
+        for n in list {
+            let mark = match info {
+                Some(i) if i.is_online(&n) => "online",
+                _ => "offline",
+            };
+            sys(state, net, cur, &format!("  {n} ({mark})"));
+        }
+        return;
+    }
+    if nicks.is_empty() {
+        return usage(state, ctx, "/notify [list] | /notify [add|del] <nick…>");
+    }
+    let has = |list: &[String], n: &str| list.iter().any(|o| o.eq_ignore_ascii_case(n));
+    let (add, remove): (Vec<String>, Vec<String>) = if op == "add" {
+        let add: Vec<String> = nicks
+            .into_iter()
+            .filter(|n| !has(&network.notify, n))
+            .collect();
+        network.notify.extend(add.iter().cloned());
+        (add, Vec::new())
+    } else {
+        let remove: Vec<String> = nicks
+            .into_iter()
+            .filter(|n| has(&network.notify, n))
+            .collect();
+        network.notify.retain(|o| !has(&remove, o));
+        (Vec::new(), remove)
+    };
+    if add.is_empty() && remove.is_empty() {
+        return sys(state, net, cur, "Notify list unchanged.");
+    }
+    let msg = if add.is_empty() {
+        format!("Removed from the notify list: {}", remove.join(", "))
+    } else {
+        format!("Added to the notify list: {}", add.join(", "))
+    };
+    crate::ui::window::apply_config(state, engine, cfg);
+    if state.borrow().connected(net) {
+        send_to(state, net, ClientCommand::Monitor { add, remove });
+    }
+    sys(state, net, cur, &msg);
+}
