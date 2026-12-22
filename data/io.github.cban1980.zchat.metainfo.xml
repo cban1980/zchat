@@ -56,6 +56,11 @@
     <content_attribute id="social-chat">intense</content_attribute>
   </content_rating>
   <releases>
+    <release version="0.2.1" date="2026-12-22">
+      <description>
+        <p>Fixes Ruby scripting crashing on Ruby 4.0 (seen on Alpine) and being off on Fedora when Ruby's json library was not installed. The tray icon works inside the Flatpak. New packages: openSUSE, Alpine, Void and a Flatpak bundle.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-22">
       <description>
         <p>Themes with a gallery and live reload, a full Ruby scripting API with a Script Manager and an optional external Ruby (3.0 or newer), a bouncer setup assistant that works with an SSH key or a password, IRCv3 support (chat history, MONITOR, echo-message, batches), a read marker, search, a channel list browser, aliases and many security fixes.</p>
