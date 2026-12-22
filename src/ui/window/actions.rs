@@ -1,0 +1,216 @@
+//! Window actions (`win.*`) and opening files/links.
+
+use gtk::{gio, glib};
+
+use crate::event::ClientCommand;
+
+use super::*;
+
+pub(in crate::ui) fn wire_window_actions(state: &Shared, engine: &Engine) {
+    let (window, app) = {
+        let st = state.borrow();
+        (st.w.window.clone(), st.app.clone())
+    };
+    let add = |name: &str, f: Box<dyn Fn()>| {
+        let action = gio::SimpleAction::new(name, None);
+        action.connect_activate(move |_, _| f());
+        window.add_action(&action);
+    };
+    {
+        let state = state.clone();
+        add(
+            "connect-default",
+            Box::new(move || {
+                let name = state
+                    .borrow()
+                    .config
+                    .default_network()
+                    .map(|n| n.name.clone());
+                match name {
+                    Some(n) => {
+                        connect_network(&state, &n, false);
+                    }
+                    None => sys_err(
+                        &state,
+                        GLOBAL,
+                        STATUS,
+                        "No networks configured — add one in the Network List.",
+                    ),
+                }
+            }),
+        );
+    }
+    {
+        let state = state.clone();
+        let action = gio::SimpleAction::new("connect-network", Some(glib::VariantTy::STRING));
+        action.connect_activate(move |_, param| {
+            if let Some(name) = param.and_then(|p| p.get::<String>()) {
+                connect_network(&state, &name, false);
+            }
+        });
+        window.add_action(&action);
+    }
+    {
+        let state = state.clone();
+        add(
+            "disconnect",
+            Box::new(move || {
+                let net = state.borrow().current_ctx().net;
+                send_to(&state, net, ClientCommand::Disconnect);
+            }),
+        );
+    }
+    {
+        let state = state.clone();
+        let engine = engine.clone();
+        add(
+            "preferences",
+            Box::new(move || open_preferences(&state, &engine)),
+        );
+    }
+    {
+        let state = state.clone();
+        let engine = engine.clone();
+        add(
+            "network-list",
+            Box::new(move || open_preferences_page(&state, &engine, "networks")),
+        );
+    }
+    {
+        let state = state.clone();
+        let engine = engine.clone();
+        add(
+            "core-setup",
+            Box::new(move || crate::ui::core_setup::present(&state, &engine)),
+        );
+    }
+    {
+        let state = state.clone();
+        add("mark-all-read", Box::new(move || mark_all_read(&state)));
+    }
+    {
+        let state = state.clone();
+        add(
+            "jump-activity",
+            Box::new(move || crate::ui::input::jump_to_activity(&state)),
+        );
+    }
+    {
+        let state = state.clone();
+        add(
+            "find",
+            Box::new(move || crate::ui::search::find(&state, "")),
+        );
+    }
+    {
+        let state = state.clone();
+        add("urls", Box::new(move || crate::ui::urls::open(&state)));
+    }
+    {
+        let state = state.clone();
+        add(
+            "channel-list",
+            Box::new(move || {
+                let net = state.borrow().current_ctx().net;
+                crate::ui::chanlist::open(&state, net, "");
+            }),
+        );
+    }
+    {
+        // Clicking a desktop notification opens its buffer.
+        let state = state.clone();
+        let action = gio::SimpleAction::new("open-buffer", Some(glib::VariantTy::STRING));
+        action.connect_activate(move |_, param| {
+            let window = state.borrow().w.window.clone();
+            window.present();
+            if let Some(k) = param.and_then(|p| p.get::<String>()) {
+                switch_to_key(&state, &k);
+            }
+        });
+        app.add_action(&action);
+    }
+    app.set_accels_for_action("win.preferences", &["<Control>comma"]);
+    app.set_accels_for_action("win.network-list", &["<Control><Shift>s"]);
+    app.set_accels_for_action("win.mark-all-read", &["<Control><Shift>a"]);
+    {
+        let state = state.clone();
+        let engine = engine.clone();
+        add(
+            "show-help",
+            Box::new(move || {
+                let ctx = state.borrow().current_ctx();
+                crate::ui::commands::handle_input(&state, &engine, &ctx, "/help");
+            }),
+        );
+    }
+    {
+        let state = state.clone();
+        let engine = engine.clone();
+        add(
+            "scripts",
+            Box::new(move || crate::ui::scripts_ui::present(&state, &engine)),
+        );
+    }
+    {
+        let state = state.clone();
+        let engine = engine.clone();
+        add(
+            "reload-scripts",
+            Box::new(move || crate::ui::commands::reload_scripts(&state, &engine)),
+        );
+    }
+    {
+        let state = state.clone();
+        add(
+            "open-scripts",
+            Box::new(move || {
+                let dir = state.borrow().config.scripts_dir();
+                open_folder(&state, &dir);
+            }),
+        );
+    }
+    {
+        let state = state.clone();
+        add(
+            "open-logs",
+            Box::new(move || {
+                let dir = state.borrow().config.logging.dir();
+                open_folder(&state, &dir);
+            }),
+        );
+    }
+    {
+        let window = window.clone();
+        add(
+            "about",
+            Box::new(move || {
+                let about = adw::AboutDialog::builder()
+                    .application_name("zchat")
+                    .application_icon("io.github.cban1980.zchat")
+                    .version(env!("ZCHAT_VERSION"))
+                    .comments("An XChat-style IRC client in Rust, scriptable with Ruby.")
+                    .license_type(gtk::License::Gpl20)
+                    .website("https://github.com/cban1980/zchat")
+                    .build();
+                about.present(Some(&window));
+            }),
+        );
+    }
+}
+
+fn open_folder(state: &Shared, dir: &std::path::Path) {
+    let _ = std::fs::create_dir_all(dir);
+    let window = state.borrow().w.window.clone();
+    let launcher = gtk::FileLauncher::new(Some(&gio::File::for_path(dir)));
+    launcher.launch(Some(&window), None::<&gio::Cancellable>, |_| {});
+}
+
+pub(in crate::ui) fn open_url(state: &Shared, url: &str) {
+    let full = if url.starts_with("www.") {
+        format!("https://{url}")
+    } else {
+        url.to_string()
+    };
+    let window = state.borrow().w.window.clone();
+    gtk::UriLauncher::new(&full).launch(Some(&window), None::<&gio::Cancellable>, |_| {});
+}

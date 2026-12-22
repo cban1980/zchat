@@ -3,7 +3,7 @@
 //! assistant, the `zchat --setup-core` CLI, and the hooks that surface the
 //! link's state in the main window (failure toasts, "update core").
 //!
-//! The settings page lives in [`super::prefs_bouncer`].
+//! The settings page lives in [`crate::ui::prefs::bouncer`].
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -15,7 +15,7 @@ use gtk::{gio, glib};
 
 use super::window::{apply_config, Engine, Shared};
 use crate::config::{Config, CoreAuth, CoreLink};
-use zchat::sshauth::{self, Session};
+use crate::sshauth::{self, Session};
 
 // ---------------------------------------------------------------------------
 // Progress log
@@ -615,7 +615,7 @@ pub(super) fn present(state: &Shared, engine: &Engine) {
     let cfg = Rc::new(RefCell::new(cfg));
     let dialog = adw::PreferencesDialog::new();
     dialog.set_title("Bouncer");
-    let (page, open_wizard) = super::prefs_bouncer::build(&dialog, &cfg);
+    let (page, open_wizard) = crate::ui::prefs::bouncer::build(&dialog, &cfg);
     dialog.add(&page);
     {
         let (state, engine, cfg) = (state.clone(), engine.clone(), cfg.clone());
@@ -661,7 +661,7 @@ pub(super) fn on_status(state: &Shared, connected: bool, message: &str) {
 
 /// Hook for `AppEvent::CoreWelcome`: offer to update a core whose version
 /// differs from this zchat's.
-pub(super) fn on_welcome(state: &Shared, w: &zchat::core::proto::Welcome) {
+pub(super) fn on_welcome(state: &Shared, w: &crate::core::proto::Welcome) {
     let mine = env!("CARGO_PKG_VERSION");
     if w.core_version == mine {
         return;

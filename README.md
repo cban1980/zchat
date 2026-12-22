@@ -86,7 +86,7 @@ Each `[[networks]]` entry supports:
 - **Auth:** `sasl` (`none` / `plain` / `external`), `sasl_account`, `sasl_password`, `allow_plaintext_sasl` (SASL PLAIN is refused on connections without TLS unless this is set). On plaintext connections zchat waits for the server's CAP reply before sending the server password, so an STS upgrade happens first; an STS port seen over plaintext is used for that session only and saved once a TLS connection confirms the policy
 - **TLS / proxy / binding / encoding:** see the sections below
 - **IRCv3:** `ircv3_caps` (capabilities requested when offered; `sasl` is added automatically, and so are `batch`, `server-time`, `message-tags`, `echo-message` and `cap-notify`; a `"-name"` entry turns one off), `chathistory` (fetch recent channel history on join where the server supports CHATHISTORY, default on), `chathistory_lines` (default 100)
-- **Notify list:** `notify` (nicks to watch; zchat uses MONITOR, or polls with ISON on servers without it, and prints/notifies when they come online or leave)
+- **Notify list:** `notify` (nicks to watch, also edited with `/notify`; zchat uses MONITOR, or polls with ISON on servers without it, and prints/notifies when they come online or leave)
 - **After connect:** `user_modes` (e.g. `+iw`), `connect_commands` (raw lines, or `/`-prefixed zchat commands), `autojoin_delay_secs`, `autojoin` (`"#chan key"` for keyed channels)
 - **Reliability:** `auto_reconnect`, `reconnect_delay_secs` (doubles on each failed attempt, up to 5 minutes), `reconnect_max_attempts` (0 = forever), `rejoin_on_kick`, `ping_timeout_secs`, `connect_timeout_secs`
 - **Flood control:** `flood_burst`, `flood_interval_ms`
@@ -194,7 +194,7 @@ The window layout follows WeeChat; everything else (commands, keys, how messages
 - **Buffer list:** numbered buffers, channels and queries indented under their network (`buflist_grouping = "tree"`) or one flat list. Sort by `number` (opening order, change it with `/buffer move <n>`; the order is saved), `name` or `activity`.
 - **Row format** (`buflist_format`, WeeChat style only): `${number}`, `${indent}`, `${nick_prefix}` (your mode in the channel), `${name}`, `${short_name}`, `${network}`, `${type}`, `${hotlist}`. Default: `${number}${indent}${nick_prefix}${name} ${hotlist}`.
 - **Activity colours:** buffer names and counts are coloured by level — low (joins, parts…), message, private and highlight (`hotlist_*` colours).
-- **Status bar** above the input (`show_status_bar`, `status_format`): `${time}`, `${network}`, `${nick}`, `${usermodes}`, `${number}`, `${buffer}`, `${modes}`, `${users}`, `${away}`, `${lag}` (server lag, shown once it reaches 0.5 s), `${hotlist}` (an `[Act: 3,5]` list of buffers with activity). Default: `[${time}] [${network}/${nick}${usermodes}] ${number}:${buffer}${modes}${users}${away} ${hotlist}`.
+- **Status bar** above the input (`show_status_bar`, `status_format`): `${time}`, `${network}`, `${nick}`, `${usermodes}`, `${number}`, `${buffer}`, `${modes}`, `${users}`, `${away}`, `${lag}` (" lag 1.2s", shown once server lag reaches 0.5 s), `${hotlist}` (an `[Act: 3,5]` list of buffers with activity). Default: `[${time}] [${network}/${nick}${usermodes}] ${number}:${buffer}${modes}${users}${away}${lag} ${hotlist}`.
 - **Panes:** drag the dividers to resize the buffer list and the nick list; widths are saved (`buflist_width`, `nicklist_width`). Each can go left or right (`buflist_position`, `nicklist_position`) and be hidden with the header buttons. The nick list only shows in channels.
 - **Style:** `style = "weechat"` (default) gives compact, text-only, numbered lists in the chat font; `"modern"` uses icons, avatars and badges.
 - The channel topic is the header subtitle (`show_topic_bar`); nicks are right-aligned in a column (`align_nicks`, `nick_column_width`, `nick_max_width`); day separators (`show_day_separators`).
@@ -439,6 +439,7 @@ Type `/help` in the app for the list. Anything not recognized as a built-in or s
 | `/buffer notify [all\|highlights\|mute]`, `/mute`, `/unmute` | Per-buffer notification level |
 | `/filter [on\|off\|default]` | Smart join/part filter for this buffer |
 | `/alias [name [commands]]`, `/unalias <name>` | Your own commands: `$1`…`$9`, `$2-`, `$*`, `$nick`, `$chan`, `$network`; `;` separates commands |
+| `/notify [list\|add\|del] [nick…]` | This network's notify list (MONITOR, ISON fallback); `/notify nick` adds |
 | `/ignore [mask]`, `/unignore <mask>` | Manage the ignore list |
 | `/quit [reason]` | Quit IRC |
 | `/raw <line>` (`/quote`) | Send a raw IRC line |

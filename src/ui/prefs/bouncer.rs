@@ -13,9 +13,9 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
-use super::core_setup::{self, format_address, parse_address, work, LogView, RemoteInfo};
 use crate::config::{Config, CoreAuth, CoreLink};
-use zchat::sshauth::{self, Session};
+use crate::sshauth::{self, Session};
+use crate::ui::core_setup::{self, format_address, parse_address, work, LogView, RemoteInfo};
 
 type Cfg = Rc<RefCell<Config>>;
 type SharedSession = Rc<RefCell<Option<Arc<Session>>>>;
@@ -28,7 +28,7 @@ pub fn page(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> adw::PreferencesPage 
 }
 
 /// The page, plus a function that opens the setup assistant.
-pub(super) fn build(
+pub(in crate::ui) fn build(
     dialog: &adw::PreferencesDialog,
     cfg: &Cfg,
 ) -> (adw::PreferencesPage, Rc<dyn Fn()>) {
@@ -368,7 +368,7 @@ pub(super) fn build(
     let offer_restart = {
         let (dialog, restart_pending) = (dialog.clone(), restart_pending.clone());
         Rc::new(move |on: bool| {
-            if on == zchat::core::link::status().active {
+            if on == crate::core::link::status().active {
                 return;
             }
             let (d, rp) = (dialog.clone(), restart_pending.clone());
@@ -402,7 +402,7 @@ pub(super) fn build(
             let link = cfg.borrow().core.clone();
             // In bouncer mode the in-memory networks are the core's own;
             // the local profile is the one on disk.
-            let profile = if zchat::core::link::status().active {
+            let profile = if crate::core::link::status().active {
                 Config::load()
             } else {
                 cfg.borrow().clone()
@@ -428,7 +428,7 @@ pub(super) fn build(
     let tick = {
         let (here, reconnect, detach) = (here.clone(), reconnect.clone(), detach.clone());
         move || {
-            let s = zchat::core::link::status();
+            let s = crate::core::link::status();
             reconnect.set_visible(s.active && !s.attached);
             detach.set_visible(s.active && s.attached);
             here.set_subtitle(&if !s.active {
@@ -459,7 +459,7 @@ pub(super) fn build(
             glib::ControlFlow::Continue
         });
     }
-    reconnect.connect_clicked(|_| zchat::core::link::retry_now());
+    reconnect.connect_clicked(|_| crate::core::link::retry_now());
     detach_btn.connect_clicked(|_| {
         if let Some(app) = gio::Application::default() {
             app.quit();

@@ -315,4 +315,26 @@ mod tests {
         assert_eq!(variant_name(&AppEvent::ReplayDone), "ReplayDone");
         assert_eq!(variant_name(&AppEvent::Lag { ms: 1 }), "Lag");
     }
+
+    #[test]
+    fn script_commands_never_cross_the_core_protocol() {
+        let ok = serde_json::to_string(&FromCore::Event {
+            net: 1,
+            ts: 0,
+            ev: AppEvent::Error("x".into()),
+        })
+        .unwrap();
+        assert!(serde_json::from_str::<FromCore>(&ok).is_ok());
+        let bad = ok.replace(
+            r#"{"Error":"x"}"#,
+            r#"{"ScriptCommand":{"buffer":null,"line":"/rb 1"}}"#,
+        );
+        assert_ne!(bad, ok);
+        assert!(serde_json::from_str::<FromCore>(&bad).is_err());
+        let ev = AppEvent::ScriptCommand {
+            buffer: None,
+            line: "/rb 1".into(),
+        };
+        assert!(serde_json::to_string(&ev).is_err());
+    }
 }

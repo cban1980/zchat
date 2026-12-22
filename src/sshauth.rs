@@ -27,7 +27,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{expand_tilde, Config, CoreAuth, CoreLink};
+use crate::config::{Config, CoreAuth, CoreLink};
+use crate::util::expand_tilde;
 
 // ---------------------------------------------------------------------------
 // Askpass
@@ -84,9 +85,6 @@ impl PromptKind {
         } else {
             PromptKind::Other
         }
-    }
-    pub fn is_secret(self) -> bool {
-        !matches!(self, PromptKind::HostKey | PromptKind::Confirm)
     }
 }
 
@@ -966,7 +964,6 @@ mod tests {
             PromptKind::of("Verification code: ", None),
             PromptKind::Other
         );
-        assert!(!PromptKind::HostKey.is_secret());
     }
 
     #[test]

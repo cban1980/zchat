@@ -101,11 +101,20 @@ pub(super) fn expand(template: &str, ctx: &MenuCtx, me: &str, network: &str) -> 
 /// `%n` must be a nick and `%c` a channel name (no spaces, commas or
 /// control characters) — they come from the server and end up in commands.
 fn check_placeholders(template: &str, ctx: &MenuCtx) -> Result<(), String> {
-    let word_ok = |s: &str| !s.is_empty() && !s.chars().any(|c| c.is_whitespace() || c.is_control() || c == ',');
+    let word_ok = |s: &str| {
+        !s.is_empty()
+            && !s
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control() || c == ',')
+    };
     if template.contains("%n") && !word_ok(&ctx.nick) {
         return Err(format!("Not a valid nick: {:?}", ctx.nick));
     }
-    let chan = if ctx.channel.is_empty() { &ctx.buffer } else { &ctx.channel };
+    let chan = if ctx.channel.is_empty() {
+        &ctx.buffer
+    } else {
+        &ctx.channel
+    };
     if template.contains("%c") && !word_ok(chan) {
         return Err(format!("Not a valid channel name: {chan:?}"));
     }
@@ -190,7 +199,7 @@ pub(super) fn show(
         _ => false,
     };
     if own_buffer && ctx.net != super::window::GLOBAL {
-        use zchat::interface::NotifyLevel;
+        use crate::interface::NotifyLevel;
         let (cur, filter) = {
             let st = state.borrow();
             let network = st.net_name(ctx.net);
@@ -202,10 +211,17 @@ pub(super) fn show(
         entries.push((String::new(), None));
         for l in NotifyLevel::ALL {
             let mark = if l == cur { "✓ " } else { "    " };
-            entries.push((format!("Notifications/{mark}{}", l.label()), Some(format!("b:/buffer notify {}", l.name()))));
+            entries.push((
+                format!("Notifications/{mark}{}", l.label()),
+                Some(format!("b:/buffer notify {}", l.name())),
+            ));
         }
         if ctx.kind == "channel" {
-            let label = if filter { "Show All Joins and Parts" } else { "Hide Joins of Quiet Users" };
+            let label = if filter {
+                "Show All Joins and Parts"
+            } else {
+                "Hide Joins of Quiet Users"
+            };
             let cmd = if filter { "/filter off" } else { "/filter on" };
             entries.push((label.into(), Some(format!("b:{cmd}"))));
         }
@@ -273,7 +289,10 @@ fn activate(state: &Shared, engine: &Engine, target: &str) {
         }
         // Split the template, not the expanded text: a multi-line selection
         // must not turn into several commands or messages.
-        let flat = MenuCtx { text: ctx.text.split_whitespace().collect::<Vec<_>>().join(" "), ..ctx.clone() };
+        let flat = MenuCtx {
+            text: ctx.text.split_whitespace().collect::<Vec<_>>().join(" "),
+            ..ctx.clone()
+        };
         for line in template.lines().map(str::trim).filter(|l| !l.is_empty()) {
             if let Some(rest) = line.strip_prefix("/copy ") {
                 // /copy gets the selection as it is, line breaks included.
@@ -536,9 +555,26 @@ pub(super) fn wire(state: &Shared, engine: &Engine) {
             let ctx = ctx.or_else(|| {
                 let kind = state.borrow().buffer(c.net, &c.buffer).map(|b| b.kind)?;
                 Some(match kind {
-                    BufKind::Channel => MenuCtx { kind: "channel", net: c.net, channel: c.buffer.clone(), buffer: c.buffer.clone(), ..Default::default() },
-                    BufKind::Query => MenuCtx { kind: "query", net: c.net, nick: c.buffer.clone(), buffer: c.buffer.clone(), ..Default::default() },
-                    BufKind::Status if c.net != super::window::GLOBAL => MenuCtx { kind: "network", net: c.net, buffer: STATUS.into(), ..Default::default() },
+                    BufKind::Channel => MenuCtx {
+                        kind: "channel",
+                        net: c.net,
+                        channel: c.buffer.clone(),
+                        buffer: c.buffer.clone(),
+                        ..Default::default()
+                    },
+                    BufKind::Query => MenuCtx {
+                        kind: "query",
+                        net: c.net,
+                        nick: c.buffer.clone(),
+                        buffer: c.buffer.clone(),
+                        ..Default::default()
+                    },
+                    BufKind::Status if c.net != super::window::GLOBAL => MenuCtx {
+                        kind: "network",
+                        net: c.net,
+                        buffer: STATUS.into(),
+                        ..Default::default()
+                    },
                     BufKind::Status => return None,
                 })
             });
@@ -578,7 +614,12 @@ mod tests {
 
     #[test]
     fn placeholder_validation() {
-        let mut ctx = MenuCtx { kind: "nick", buffer: "#rust".into(), nick: "bob".into(), ..Default::default() };
+        let mut ctx = MenuCtx {
+            kind: "nick",
+            buffer: "#rust".into(),
+            nick: "bob".into(),
+            ..Default::default()
+        };
         assert!(check_placeholders("/kick %n", &ctx).is_ok());
         ctx.nick = "* o".into();
         assert!(check_placeholders("/autoop add %n o %c", &ctx).is_err());
