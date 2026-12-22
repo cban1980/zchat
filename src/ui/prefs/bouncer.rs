@@ -13,8 +13,8 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
-use super::core_setup::{self, format_address, parse_address, work, LogView, RemoteInfo};
 use crate::config::{Config, CoreAuth, CoreLink};
+use crate::ui::core_setup::{self, format_address, parse_address, work, LogView, RemoteInfo};
 use zchat::sshauth::{self, Session};
 
 type Cfg = Rc<RefCell<Config>>;
@@ -28,7 +28,7 @@ pub fn page(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> adw::PreferencesPage 
 }
 
 /// The page, plus a function that opens the setup assistant.
-pub(super) fn build(
+pub(in crate::ui) fn build(
     dialog: &adw::PreferencesDialog,
     cfg: &Cfg,
 ) -> (adw::PreferencesPage, Rc<dyn Fn()>) {

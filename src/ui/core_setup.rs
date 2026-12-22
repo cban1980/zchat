@@ -3,7 +3,7 @@
 //! assistant, the `zchat --setup-core` CLI, and the hooks that surface the
 //! link's state in the main window (failure toasts, "update core").
 //!
-//! The settings page lives in [`super::prefs_bouncer`].
+//! The settings page lives in [`crate::ui::prefs::bouncer`].
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -615,7 +615,7 @@ pub(super) fn present(state: &Shared, engine: &Engine) {
     let cfg = Rc::new(RefCell::new(cfg));
     let dialog = adw::PreferencesDialog::new();
     dialog.set_title("Bouncer");
-    let (page, open_wizard) = super::prefs_bouncer::build(&dialog, &cfg);
+    let (page, open_wizard) = crate::ui::prefs::bouncer::build(&dialog, &cfg);
     dialog.add(&page);
     {
         let (state, engine, cfg) = (state.clone(), engine.clone(), cfg.clone());

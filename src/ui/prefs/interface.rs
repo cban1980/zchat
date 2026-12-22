@@ -23,7 +23,7 @@ fn depends(on: &adw::SwitchRow, row: &impl IsA<gtk::Widget>) {
         .build();
 }
 
-pub(super) fn interface_page(cfg: &Cfg) -> adw::PreferencesPage {
+pub(in crate::ui) fn interface_page(cfg: &Cfg) -> adw::PreferencesPage {
     let page = page("Interface", "preferences-desktop-display-symbolic");
 
     // ---- Chat view ----
@@ -426,7 +426,7 @@ pub(super) fn interface_page(cfg: &Cfg) -> adw::PreferencesPage {
     page
 }
 
-pub(super) fn notifications_page(cfg: &Cfg) -> adw::PreferencesPage {
+pub(in crate::ui) fn notifications_page(cfg: &Cfg) -> adw::PreferencesPage {
     let page = page("Notifications", "preferences-system-notifications-symbolic");
 
     let hl = group(
