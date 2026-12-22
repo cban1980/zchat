@@ -7,7 +7,7 @@
 //! * **netsplit / netjoin collapsing** into one line per channel,
 //! * **highlight regexes**, notification **sounds**, and away-state of nicks.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use gtk::glib;
 use gtk::prelude::*;
@@ -15,7 +15,7 @@ use gtk::prelude::*;
 use super::window::{print, BufKind, Buffer, Part, Shared, State, GLOBAL, STATUS};
 use crate::config::Behavior;
 use crate::event::NetId;
-use zchat::interface::{Interface, NotifyLevel};
+use crate::interface::{Interface, NotifyLevel};
 
 /// Lines of a netsplit or netjoin waiting to be printed as one.
 #[derive(Default)]
@@ -27,8 +27,6 @@ struct Pending {
 
 #[derive(Default)]
 pub(super) struct Activity {
-    /// (net, lowercase nick) of users known to be away (away-notify / WHO).
-    pub away: HashSet<(NetId, String)>,
     splits: HashMap<NetId, Pending>,
     joins: HashMap<NetId, Pending>,
     /// (net, lowercase nick) → when they left in a netsplit.
@@ -42,19 +40,7 @@ pub(super) struct Activity {
 }
 
 impl Activity {
-    pub fn is_away(&self, net: NetId, nick: &str) -> bool {
-        self.away.contains(&(net, nick.to_lowercase()))
-    }
-    pub fn set_away(&mut self, net: NetId, nick: &str, away: bool) {
-        let k = (net, nick.to_lowercase());
-        if away {
-            self.away.insert(k);
-        } else {
-            self.away.remove(&k);
-        }
-    }
     pub fn forget_net(&mut self, net: NetId) {
-        self.away.retain(|(n, _)| *n != net);
         self.split_nicks.retain(|(n, _), _| *n != net);
     }
 }
@@ -103,7 +89,7 @@ pub(super) fn may_open_query(state: &Shared, net: NetId, from: &str) -> bool {
     if st.buffer(net, from).is_some() || st.replay_ts.is_some() {
         return true;
     }
-    let now = zchat::util::now();
+    let now = crate::util::now();
     let q = &mut st.act.new_queries;
     while q.front().is_some_and(|t| now - t >= 60) {
         q.pop_front();
@@ -129,7 +115,11 @@ pub(super) fn place_marker(b: &mut Buffer) {
     if text.char_count() > 0 {
         super::window::newline(&text, &mut iter);
     }
-    text.insert_with_tags_by_name(&mut iter, "──────────  new messages  ──────────", &["readmarker"]);
+    text.insert_with_tags_by_name(
+        &mut iter,
+        "──────────  new messages  ──────────",
+        &["readmarker"],
+    );
     let end = text.create_mark(None, &text.end_iter(), true);
     b.marker = Some((start, end));
 }
@@ -165,7 +155,9 @@ pub(super) fn scroll_to_marker(state: &Shared) -> bool {
 /// The window lost or got focus: lines arriving while it's in the
 /// background go below a read marker in the current buffer too.
 pub(super) fn window_focus_changed(state: &Shared, active: bool) {
-    let Ok(mut st) = state.try_borrow_mut() else { return };
+    let Ok(mut st) = state.try_borrow_mut() else {
+        return;
+    };
     let cur = st.current.clone();
     if let Some(b) = st.buffers.get_mut(&cur) {
         b.marker_pending = !active;
@@ -179,15 +171,18 @@ pub(super) fn window_focus_changed(state: &Shared, active: bool) {
 /// Remember that `nick` spoke in `buffer` (and reveal their hidden join).
 pub(super) fn spoke(state: &Shared, net: NetId, buffer: &str, nick: &str) {
     let mut st = state.borrow_mut();
-    let Some(b) = st.buffer_mut(net, buffer) else { return };
+    let Some(b) = st.buffer_mut(net, buffer) else {
+        return;
+    };
     if b.kind != BufKind::Channel {
         return;
     }
     let k = nick.to_lowercase();
-    b.spoke.insert(k.clone(), zchat::util::now());
+    b.spoke.insert(k.clone(), crate::util::now());
     // Unmask lines hidden for this nick (their join, nick change).
     let table = b.text.tag_table();
-    let (Some(tag), Some(filtered)) = (table.lookup(&format!("sf:{k}")), table.lookup("filtered")) else {
+    let (Some(tag), Some(filtered)) = (table.lookup(&format!("sf:{k}")), table.lookup("filtered"))
+    else {
         return;
     };
     let text = b.text.clone();
@@ -210,7 +205,7 @@ pub(super) fn spoke(state: &Shared, net: NetId, buffer: &str, nick: &str) {
 
 /// Should a join/part/quit/nick line for `nick` in `chan` be hidden?
 pub(super) fn smart_filtered(st: &State, net: NetId, chan: &str, nick: &str) -> bool {
-    if net == GLOBAL || !zchat::irc::is_channel(chan) {
+    if net == GLOBAL || !crate::irc::is_channel(chan) {
         return false;
     }
     let i = &st.config.interface;
@@ -223,14 +218,18 @@ pub(super) fn smart_filtered(st: &State, net: NetId, chan: &str, nick: &str) -> 
     let window = i64::from(i.smart_filter_minutes.max(1)) * 60;
     !st.buffer(net, chan)
         .and_then(|b| b.spoke.get(&nick.to_lowercase()))
-        .is_some_and(|t| zchat::util::now() - t <= window)
+        .is_some_and(|t| crate::util::now() - t <= window)
 }
 
 /// Show or hide already-filtered lines per the buffers' current settings.
 pub(super) fn apply_filter_visibility(st: &State) {
     for b in st.buffers.values() {
         if let Some(t) = b.text.tag_table().lookup("filtered") {
-            t.set_invisible(st.config.interface.smart_filter_for(&st.net_name(b.net), &b.name));
+            t.set_invisible(
+                st.config
+                    .interface
+                    .smart_filter_for(&st.net_name(b.net), &b.name),
+            );
         }
     }
 }
@@ -249,7 +248,9 @@ pub(super) fn netsplit_servers(reason: &str) -> Option<String> {
         let parts: Vec<&str> = h.split('.').collect();
         parts.len() >= 2
             && parts.iter().all(|p| {
-                !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '*')
+                !p.is_empty()
+                    && p.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '*')
             })
     };
     (host(a) && host(b) && a != b).then(|| format!("{a} ↮ {b}"))
@@ -259,7 +260,9 @@ pub(super) fn netsplit_servers(reason: &str) -> Option<String> {
 pub(super) fn split_quit(state: &Shared, net: NetId, who: &str, servers: &str, chans: &[String]) {
     let first = {
         let mut st = state.borrow_mut();
-        st.act.split_nicks.insert((net, who.to_lowercase()), zchat::util::now());
+        st.act
+            .split_nicks
+            .insert((net, who.to_lowercase()), crate::util::now());
         let p = st.act.splits.entry(net).or_default();
         let first = p.chans.is_empty();
         p.servers = servers.to_string();
@@ -286,13 +289,16 @@ pub(super) fn netjoin(state: &Shared, net: NetId, who: &str, chan: &str) -> bool
             .act
             .split_nicks
             .get(&k)
-            .is_some_and(|t| zchat::util::now() - t < 30 * 60);
+            .is_some_and(|t| crate::util::now() - t < 30 * 60);
         if !recent {
             return false;
         }
         let p = st.act.joins.entry(net).or_default();
         let first = p.chans.is_empty();
-        p.chans.entry(chan.to_string()).or_default().push(who.to_string());
+        p.chans
+            .entry(chan.to_string())
+            .or_default()
+            .push(who.to_string());
         first
     };
     if first {
@@ -307,7 +313,11 @@ fn flush_later(state: &Shared, net: NetId, split: bool) {
         let Some(state) = weak.upgrade() else { return };
         let p = {
             let mut st = state.borrow_mut();
-            if split { st.act.splits.remove(&net) } else { st.act.joins.remove(&net) }
+            if split {
+                st.act.splits.remove(&net)
+            } else {
+                st.act.joins.remove(&net)
+            }
         };
         let Some(p) = p else { return };
         for (chan, mut nicks) in p.chans {
@@ -330,13 +340,21 @@ fn flush_later(state: &Shared, net: NetId, split: bool) {
                 &state,
                 net,
                 &chan,
-                &[Part::T(if split { "⇹" } else { "⇄" }, "event"), Part::Tab, Part::T(&line, "event")],
+                &[
+                    Part::T(if split { "⇹" } else { "⇄" }, "event"),
+                    Part::Tab,
+                    Part::T(&line, "event"),
+                ],
                 false,
             );
         }
         if !split {
             // Those who came back are no longer "split".
-            state.borrow_mut().act.split_nicks.retain(|_, t| zchat::util::now() - *t < 30 * 60);
+            state
+                .borrow_mut()
+                .act
+                .split_nicks
+                .retain(|_, t| crate::util::now() - *t < 30 * 60);
         }
     });
 }
@@ -361,7 +379,10 @@ pub(super) fn compile_highlights(state: &Shared) {
                 state,
                 GLOBAL,
                 STATUS,
-                &format!("Highlight pattern {p:?} is not a valid regex: {}", e.message()),
+                &format!(
+                    "Highlight pattern {p:?} is not a valid regex: {}",
+                    e.message()
+                ),
             ),
         }
     }
@@ -369,22 +390,32 @@ pub(super) fn compile_highlights(state: &Shared) {
 }
 
 /// Highlight check: nick, highlight words and the highlight regexes.
-pub(super) fn is_highlight(state: &Shared, bh: &Behavior, me: &str, from: &str, text: &str) -> bool {
-    if zchat::automation::is_highlight(bh, me, from, text) {
+pub(super) fn is_highlight(
+    state: &Shared,
+    bh: &Behavior,
+    me: &str,
+    from: &str,
+    text: &str,
+) -> bool {
+    if crate::automation::is_highlight(bh, me, from, text) {
         return true;
     }
-    if bh.highlight_ignore_nicks.iter().any(|n| n.trim().eq_ignore_ascii_case(from)) {
+    if bh
+        .highlight_ignore_nicks
+        .iter()
+        .any(|n| n.trim().eq_ignore_ascii_case(from))
+    {
         return false;
     }
     let st = state.borrow();
     if st.act.hl_regex.is_empty() {
         return false;
     }
-    let plain = glib::GString::from(zchat::format::strip(text));
-    st.act
-        .hl_regex
-        .iter()
-        .any(|r| r.match_(plain.as_gstr(), glib::RegexMatchFlags::empty()).is_some())
+    let plain = glib::GString::from(crate::format::strip(text));
+    st.act.hl_regex.iter().any(|r| {
+        r.match_(plain.as_gstr(), glib::RegexMatchFlags::empty())
+            .is_some()
+    })
 }
 
 /// Play the notification sound (if enabled): `sound_file` via
@@ -397,10 +428,15 @@ pub(super) fn play_sound(i: &Interface) {
     let candidates: Vec<(&str, Vec<String>)> = if file.is_empty() {
         vec![(
             "canberra-gtk-play",
-            vec!["-i".into(), "message-new-instant".into(), "-d".into(), "zchat".into()],
+            vec![
+                "-i".into(),
+                "message-new-instant".into(),
+                "-d".into(),
+                "zchat".into(),
+            ],
         )]
     } else {
-        let f = zchat::config::expand_tilde(file);
+        let f = crate::util::expand_tilde(file);
         vec![
             ("pw-play", vec![f.clone()]),
             ("paplay", vec![f.clone()]),

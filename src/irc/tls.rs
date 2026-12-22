@@ -171,12 +171,7 @@ impl ServerCertVerifier for ZVerifier {
 }
 
 fn expand(p: &str) -> String {
-    match p.trim().strip_prefix("~/") {
-        Some(rest) => dirs::home_dir()
-            .map(|h| h.join(rest).display().to_string())
-            .unwrap_or_else(|| p.into()),
-        None => p.trim().to_string(),
-    }
+    crate::util::expand_tilde(p.trim())
 }
 
 fn load_certs(path: &str) -> Result<Vec<CertificateDer<'static>>> {

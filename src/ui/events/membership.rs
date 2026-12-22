@@ -1,0 +1,420 @@
+//! Who is where: joins, parts, kicks, quits, nick changes, topics, NAMES.
+
+use crate::event::{AppEvent, ClientCommand};
+use crate::format;
+use crate::irc::members;
+
+use super::*;
+
+pub(super) fn join(cx: &Cx, ev: AppEvent) {
+    let Cx {
+        state,
+        net,
+        eaten,
+        replaying,
+        ref me,
+        ref bh,
+        ..
+    } = *cx;
+    let AppEvent::Join { who, channel, mask } = ev else {
+        return;
+    };
+    ensure_buffer(state, net, &channel, BufKind::Channel);
+    if let Some((_, uh)) = mask.split_once('!') {
+        if let Some(ns) = state.borrow_mut().nets.get_mut(&net) {
+            ns.hosts.insert(who.to_lowercase(), uh.to_string());
+        }
+    }
+    let mine = who.eq_ignore_ascii_case(me);
+    if mine && !replaying {
+        // Ask for channel modes (RPL_CHANNELMODEIS 324) for the status bar.
+        quiet_query(state, net, &channel);
+        send_to(state, net, ClientCommand::Raw(format!("MODE {channel}")));
+    }
+    // Auto-op list (the core does this itself in bouncer mode).
+    if !mine && !replaying && !state.borrow().remote {
+        let (netcfg, my_prefix) = {
+            let st = state.borrow();
+            let my = st
+                .buffer(net, &channel)
+                .and_then(|b| b.users.get(&me.to_lowercase()).cloned())
+                .unwrap_or_default();
+            (
+                st.config.network(&st.net_name(net)).cloned(),
+                members::prefix(&my).to_string(),
+            )
+        };
+        if let Some(m) =
+            netcfg.and_then(|n| crate::automation::auto_mode_for(&n, &channel, &who, &mask))
+        {
+            if crate::automation::can_set(&my_prefix, m) {
+                send_to(
+                    state,
+                    net,
+                    ClientCommand::Raw(format!("MODE {channel} +{m} {who}")),
+                );
+            }
+        }
+    }
+    if let Some(b) = state.borrow_mut().buffer_mut(net, &channel) {
+        if mine {
+            b.joined = true;
+            b.users.clear();
+        }
+        b.users.insert(who.to_lowercase(), who.clone());
+    }
+    if mine && !replaying {
+        switch_to(state, net, &channel);
+    }
+    let netjoin = !mine && !replaying && crate::ui::activity::netjoin(state, net, &who, &channel);
+    if !eaten && !netjoin && (mine || bh.show_joins_parts) {
+        let hide = crate::ui::activity::smart_filtered(&state.borrow(), net, &channel, &who);
+        ev_line_ex(
+            state,
+            net,
+            &channel,
+            "→",
+            &format!("{who} joined {channel}"),
+            hide.then_some(who.as_str()),
+        );
+    }
+    refresh_if_current(state, net, &channel);
+}
+
+pub(super) fn part(cx: &Cx, ev: AppEvent) {
+    let Cx {
+        state,
+        net,
+        eaten,
+        ref me,
+        ref bh,
+        ..
+    } = *cx;
+    let AppEvent::Part {
+        who,
+        channel,
+        reason,
+    } = ev
+    else {
+        return;
+    };
+    if who.eq_ignore_ascii_case(me) {
+        remove_buffer(state, net, &channel);
+        return;
+    }
+    if let Some(b) = state.borrow_mut().buffer_mut(net, &channel) {
+        b.users.remove(&who.to_lowercase());
+    }
+    forget_host_if_gone(state, net, &who);
+    if !eaten && bh.show_joins_parts {
+        let r = reason
+            .filter(|r| !r.is_empty())
+            .map(|r| format!(" ({r})"))
+            .unwrap_or_default();
+        let hide = crate::ui::activity::smart_filtered(&state.borrow(), net, &channel, &who);
+        ev_line_ex(
+            state,
+            net,
+            &channel,
+            "←",
+            &format!("{who} left{r}"),
+            hide.then_some(""),
+        );
+    }
+    refresh_if_current(state, net, &channel);
+}
+
+pub(super) fn kick(cx: &Cx, ev: AppEvent) {
+    let Cx {
+        state,
+        net,
+        eaten,
+        ref me,
+        ref bh,
+        ..
+    } = *cx;
+    let AppEvent::Kick {
+        channel,
+        who,
+        by,
+        reason,
+    } = ev
+    else {
+        return;
+    };
+    let r = reason
+        .filter(|r| !r.is_empty())
+        .map(|r| format!(" ({r})"))
+        .unwrap_or_default();
+    if who.eq_ignore_ascii_case(me) {
+        if let Some(b) = state.borrow_mut().buffer_mut(net, &channel) {
+            b.joined = false;
+            b.users.clear();
+        }
+        print(
+            state,
+            net,
+            &channel,
+            &[
+                Part::T("!", "err"),
+                Part::Tab,
+                Part::T(&format!("You were kicked from {channel} by {by}{r}"), "err"),
+            ],
+            true,
+        );
+        notify(
+            state,
+            bh,
+            (net, &channel),
+            &format!("Kicked from {channel}"),
+            &format!("by {by}{r}"),
+            false,
+        );
+    } else {
+        if let Some(b) = state.borrow_mut().buffer_mut(net, &channel) {
+            b.users.remove(&who.to_lowercase());
+        }
+        if !eaten {
+            ev_line(state, net, &channel, "←", &format!("{by} kicked {who}{r}"));
+        }
+    }
+    refresh_if_current(state, net, &channel);
+}
+
+pub(super) fn quit(cx: &Cx, ev: AppEvent) {
+    let Cx {
+        state,
+        net,
+        eaten,
+        ref bh,
+        ..
+    } = *cx;
+    let AppEvent::Quit { who, reason } = ev else {
+        return;
+    };
+    let k = who.to_lowercase();
+    let chans: Vec<String> = state
+        .borrow()
+        .buffers
+        .values()
+        .filter(|b| b.net == net && b.users.contains_key(&k))
+        .map(|b| b.name.clone())
+        .collect();
+    let split = reason
+        .as_deref()
+        .filter(|_| state.borrow().config.interface.collapse_netsplits)
+        .and_then(crate::ui::activity::netsplit_servers);
+    for ch in &chans {
+        let hide = crate::ui::activity::smart_filtered(&state.borrow(), net, ch, &who);
+        if let Some(b) = state.borrow_mut().buffer_mut(net, ch) {
+            b.users.remove(&k);
+        }
+        if !eaten && bh.show_quits && split.is_none() {
+            let r = reason
+                .clone()
+                .filter(|r| !r.is_empty())
+                .map(|r| format!(" ({r})"))
+                .unwrap_or_default();
+            ev_line_ex(
+                state,
+                net,
+                ch,
+                "←",
+                &format!("{who} quit{r}"),
+                hide.then_some(""),
+            );
+        }
+    }
+    if let Some(servers) = split.filter(|_| !eaten && bh.show_quits) {
+        crate::ui::activity::split_quit(state, net, &who, &servers, &chans);
+    }
+    forget_host_if_gone(state, net, &who);
+    refresh_users_soon(state);
+}
+
+pub(super) fn nick_change(cx: &Cx, ev: AppEvent) {
+    let Cx {
+        state,
+        net,
+        eaten,
+        ref me,
+        ref bh,
+        ..
+    } = *cx;
+    let AppEvent::NickChange { old, new } = ev else {
+        return;
+    };
+    let ko = old.to_lowercase();
+    if old.eq_ignore_ascii_case(me) {
+        if let Some(n) = state.borrow_mut().nets.get_mut(&net) {
+            n.nick = new.clone();
+        }
+        update_nick_button(state);
+    }
+    let chans: Vec<String> = state
+        .borrow()
+        .buffers
+        .values()
+        .filter(|b| b.net == net && b.users.contains_key(&ko))
+        .map(|b| b.name.clone())
+        .collect();
+    if let Some(ns) = state.borrow_mut().nets.get_mut(&net) {
+        if let Some(h) = ns.hosts.remove(&ko) {
+            ns.hosts.insert(new.to_lowercase(), h);
+        }
+    }
+    for ch in &chans {
+        if let Some(b) = state.borrow_mut().buffer_mut(net, ch) {
+            members::rename(members::DEFAULT_PREFIXES, &mut b.users, &old, &new);
+        }
+        if !eaten && (bh.show_nick_changes || old.eq_ignore_ascii_case(me)) {
+            let hide = crate::ui::activity::smart_filtered(&state.borrow(), net, ch, &old);
+            if let Some(b) = state.borrow_mut().buffer_mut(net, ch) {
+                if let Some(t) = b.spoke.remove(&ko) {
+                    b.spoke.insert(new.to_lowercase(), t);
+                }
+            }
+            ev_line_ex(
+                state,
+                net,
+                ch,
+                "•",
+                &format!("{old} is now known as {new}"),
+                hide.then_some(new.as_str()),
+            );
+        }
+    }
+    let old_key = bkey(net, &old);
+    if state
+        .borrow()
+        .buffers
+        .get(&old_key)
+        .is_some_and(|b| b.kind == BufKind::Query)
+    {
+        let mut st = state.borrow_mut();
+        if let Some(mut b) = st.buffers.remove(&old_key) {
+            let nk = bkey(net, &new);
+            b.name = new.clone();
+            b.label.set_text(&new);
+            b.row.set_widget_name(&nk);
+            if st.current == old_key {
+                st.current = nk.clone();
+            }
+            st.buffers.insert(nk, b);
+        }
+    }
+    refresh_users_soon(state);
+}
+
+pub(super) fn topic(cx: &Cx, ev: AppEvent) {
+    let Cx {
+        state, net, eaten, ..
+    } = *cx;
+    let AppEvent::Topic { channel, topic } = ev else {
+        return;
+    };
+    ensure_buffer(state, net, &channel, BufKind::Channel);
+    let plain = format::strip(&topic);
+    let is_cur = {
+        let mut st = state.borrow_mut();
+        if let Some(b) = st.buffer_mut(net, &channel) {
+            b.topic = plain.clone();
+        }
+        st.current == bkey(net, &channel)
+    };
+    if is_cur {
+        let key = state.borrow().current.clone();
+        switch_to_key(state, &key);
+    }
+    if !eaten {
+        print(
+            state,
+            net,
+            &channel,
+            &[
+                Part::T("•", "event"),
+                Part::Tab,
+                Part::T("Topic: ", "event"),
+                Part::Body(&topic, ""),
+            ],
+            false,
+        );
+    }
+}
+
+pub(super) fn names(cx: &Cx, ev: AppEvent) {
+    let Cx { state, net, .. } = *cx;
+    let AppEvent::Names { channel, names } = ev else {
+        return;
+    };
+    ensure_buffer(state, net, &channel, BufKind::Channel);
+    if let Some(b) = state.borrow_mut().buffer_mut(net, &channel) {
+        members::add_names(members::DEFAULT_PREFIXES, &mut b.users, &names);
+    }
+    refresh_if_current(state, net, &channel);
+}
+
+pub(super) fn user_state(cx: &Cx, ev: AppEvent) {
+    let Cx {
+        state,
+        net,
+        away_changed,
+        ..
+    } = *cx;
+    let AppEvent::UserState { nick, userhost, .. } = ev else {
+        return;
+    };
+    if let Some(uh) = userhost {
+        if let Some(ns) = state.borrow_mut().nets.get_mut(&net) {
+            ns.hosts.insert(nick.to_lowercase(), uh);
+        }
+    }
+    if away_changed {
+        refresh_users_soon(state);
+    }
+}
+
+pub(super) fn netsplit(cx: &Cx, ev: AppEvent) {
+    let Cx {
+        state,
+        net,
+        eaten,
+        ref bh,
+        ..
+    } = *cx;
+    let AppEvent::Netsplit { servers, nicks } = ev else {
+        return;
+    };
+    let keys: Vec<String> = nicks.iter().map(|n| n.to_lowercase()).collect();
+    let chans: Vec<(String, Vec<String>)> = {
+        let mut st = state.borrow_mut();
+        st.buffers
+            .values_mut()
+            .filter(|b| b.net == net)
+            .filter_map(|b| {
+                let gone: Vec<String> = keys
+                    .iter()
+                    .filter_map(|k| b.users.remove(k))
+                    .map(|u| strip_prefix(&u).to_string())
+                    .collect();
+                (!gone.is_empty()).then(|| (b.name.clone(), gone))
+            })
+            .collect()
+    };
+    if !eaten && bh.show_quits {
+        for (ch, gone) in &chans {
+            ev_line(
+                state,
+                net,
+                ch,
+                "⇹",
+                &format!(
+                    "Netsplit {servers}: {} quit ({})",
+                    gone.len(),
+                    gone.join(", ")
+                ),
+            );
+        }
+    }
+    refresh_users(state);
+}

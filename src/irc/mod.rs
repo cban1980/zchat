@@ -1,6 +1,7 @@
 pub mod client;
 pub mod codec;
 pub mod isupport;
+pub mod members;
 pub mod message;
 pub mod netinfo;
 pub mod proxy;
