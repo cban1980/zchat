@@ -70,7 +70,10 @@ fn load_session(body: &str) -> Vec<SavedNet> {
         .or_else(|_| {
             serde_json::from_str::<Vec<ConnectParams>>(body).map(|v| {
                 v.into_iter()
-                    .map(|params| SavedNet { params, channels: Vec::new() })
+                    .map(|params| SavedNet {
+                        params,
+                        channels: Vec::new(),
+                    })
                     .collect()
             })
         })
@@ -519,9 +522,14 @@ impl Core {
                 self.nick_monitored.remove(&net);
                 return;
             }
-            AppEvent::Monitor { nick, online: false } => {
+            AppEvent::Monitor {
+                nick,
+                online: false,
+            } => {
                 if self.nick_monitored.contains(&net)
-                    && self.nick_wanted(net).is_some_and(|w| w.eq_ignore_ascii_case(nick))
+                    && self
+                        .nick_wanted(net)
+                        .is_some_and(|w| w.eq_ignore_ascii_case(nick))
                 {
                     self.send_irc(net, ClientCommand::Nick(nick.clone()));
                 }
@@ -1072,7 +1080,11 @@ pub async fn serve() -> Result<()> {
             });
         }
     }
-    for SavedNet { params: mut p, channels } in restore {
+    for SavedNet {
+        params: mut p,
+        channels,
+    } in restore
+    {
         // Pick up edits made to the network since it was saved.
         if let Some(n) = core.config.network(&p.network.name) {
             let idx = p.server_index;

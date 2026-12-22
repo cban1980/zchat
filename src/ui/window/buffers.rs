@@ -355,8 +355,13 @@ pub(in crate::ui) fn refresh_users(state: &Shared) {
     let a = &st.config.appearance;
     let colors = theme::colors();
 
-    let groups: [(&str, std::ops::RangeInclusive<u8>); 3] =
-        [("Operators", 0..=2), ("Voiced", 3..=4), ("Users", 5..=5)];
+    // Ranks: ~ & @ = 0..=2, % = 3, + = 4, none = 5.
+    let groups: [(&str, std::ops::RangeInclusive<u8>); 4] = [
+        ("Operators", 0..=2),
+        ("Half-ops", 3..=3),
+        ("Voiced", 4..=4),
+        ("Users", 5..=5),
+    ];
     for (title, ranks) in groups {
         let members: Vec<&&String> = users.iter().filter(|u| ranks.contains(&rank(u))).collect();
         if members.is_empty() {
