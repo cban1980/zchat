@@ -211,6 +211,16 @@ pub(in crate::ui) fn open_url(state: &Shared, url: &str) {
     } else {
         url.to_string()
     };
+    // Only web, mail and IRC links: a file:// or custom-scheme URL from a
+    // script or a chat line could open local files or launch handlers.
+    let scheme = full.split_once(':').map(|t| t.0.to_ascii_lowercase());
+    if !matches!(
+        scheme.as_deref(),
+        Some("http" | "https" | "ftp" | "mailto" | "irc" | "ircs")
+    ) {
+        log::warn!("not opening {full}: only http(s), ftp, mailto and irc(s) links are opened");
+        return;
+    }
     let window = state.borrow().w.window.clone();
     gtk::UriLauncher::new(&full).launch(Some(&window), None::<&gio::Cancellable>, |_| {});
 }

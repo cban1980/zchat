@@ -34,19 +34,14 @@ jobs:
           - arch: armv7
             triple: armv7-unknown-linux-musleabihf
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Toolchain
         run: |
           rustup toolchain install stable --profile minimal --target ${{ matrix.triple }}
           rustup default stable
           clang --version
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: core-${{ matrix.triple }}-${{ hashFiles('Cargo.lock') }}
+      # No build cache in release builds: a poisoned cache must not reach
+      # published artefacts.
       - name: Build
         run: CARGO_FLAGS=--locked packaging/build-cores.sh ${{ matrix.arch }}
       - name: Smoke test (qemu for ARM)
@@ -57,7 +52,7 @@ jobs:
             *) run= ;;
           esac
           $run target/cores/zchat-core-${{ matrix.arch }} version
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: core-${{ matrix.arch }}
           path: target/cores/zchat-core-${{ matrix.arch }}
@@ -69,16 +64,17 @@ jobs:
     runs-on: ubuntu-latest
     # libadwaita >= 1.6; the client links this distro's GTK/Ruby, so the
     # tarball targets current Arch-based systems. Other distros: packaging/.
-    container: archlinux:latest
+    # Pinned by digest so a release build is reproducible; bump deliberately.
+    container: archlinux@sha256:ff915a70e9b20e35d4bd0b596df4d5955ad252c3df03b9fcc8f71890ea5ae334
     steps:
       - name: Dependencies
         run: pacman -Syu --noconfirm --needed base-devel git rust gtk4 libadwaita ruby clang pkgconf
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
       - name: Mark checkout safe for git (build.rs reads the commit)
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: core-*
           path: target/cores
@@ -91,8 +87,8 @@ jobs:
         run: |
           chmod +x target/cores/*
           make dist CORE_ARCHES="x86_64 aarch64 armv7"
-          ./target/dist/*/bin/zchat --version
-      - uses: actions/upload-artifact@v4
+          for z in target/dist/*/bin/zchat; do "$z" --version; done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dist-linux-x86_64
           path: target/dist/*.tar.gz
@@ -103,12 +99,12 @@ jobs:
     needs: cores
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: core-*
           path: out
           merge-multiple: true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dist-cores
           path: out/*
@@ -120,15 +116,15 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: dist-*
           path: dist
           merge-multiple: true
       - name: Checksums
         working-directory: dist
-        run: sha256sum * | tee SHA256SUMS
-      - uses: softprops/action-gh-release@v2
+        run: sha256sum -- * | tee SHA256SUMS
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: dist/*
           generate_release_notes: true
