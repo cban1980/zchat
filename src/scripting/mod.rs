@@ -206,3 +206,30 @@ fn dispatch_call(m: &RModule, ruby: &Ruby, event: &str, hash: RHash) -> bool {
     m.funcall::<_, _, bool>("__dispatch", (ruby.to_symbol(event), hash))
         .unwrap_or(false)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Boots the embedded VM against whatever libruby this was built with
+    /// (CI runs it with several distro Rubies) and loads the bundled examples.
+    /// The VM can only be initialised once per process, so this is one test.
+    #[test]
+    fn ruby_vm_boots_and_loads_examples() {
+        let mut engine = ScriptEngine::new().expect("prelude");
+        assert!(engine.ruby_version().starts_with("ruby "));
+        assert_eq!(engine.eval("1 + 1"), "2");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts");
+        let n = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .path()
+                    .extension()
+                    .is_some_and(|x| x == "rb")
+            })
+            .count();
+        assert_eq!(engine.load_dir(&dir), n);
+    }
+}

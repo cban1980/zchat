@@ -49,7 +49,7 @@ encoding_rs = "0.8"
 async-channel = "2"
 
 # Ruby scripting (embedded MRI)
-magnus = { version = "0.7", features = ["embed"], optional = true }
+magnus = { version = "0.9", features = ["embed"], optional = true }
 
 # Misc
 anyhow = "1"
