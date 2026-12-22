@@ -188,13 +188,8 @@ fn load_certs(path: &str) -> Result<Vec<CertificateDer<'static>>> {
 
 fn load_key(path: &str) -> Result<PrivateKeyDer<'static>> {
     let path = expand(path);
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Ok(m) = std::fs::metadata(&path) {
-            if m.permissions().mode() & 0o077 != 0 {
-                log::warn!("{path}: private key is readable by other users (chmod 600 it)");
-            }
-        }
+    if std::fs::metadata(&path).is_ok_and(|m| crate::platform::readable_by_others(&m)) {
+        log::warn!("{path}: private key is readable by other users (chmod 600 it)");
     }
     let mut rd = BufReader::new(File::open(&path).with_context(|| format!("opening {path}"))?);
     rustls_pemfile::private_key(&mut rd)

@@ -7,6 +7,9 @@
 //!
 //! They talk over two `async_channel` queues (see [`event`]).
 
+// No console window behind the GUI on Windows (release builds).
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 // Shared with the headless core (see lib.rs); re-exported so `crate::config`
 // etc. keep working inside the GUI modules.
 pub(crate) use zchat::{
@@ -24,6 +27,7 @@ pub static RESTART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 
 const APP_ID: &str = "io.github.cban1980.zchat";
 
+#[cfg(unix)]
 mod libc_sig {
     pub const SIGHUP: i32 = 1;
     pub const SIGINT: i32 = 2;
@@ -124,6 +128,7 @@ fn main() -> gtk::glib::ExitCode {
             ui::window::build(app, config.clone(), cmd_tx.clone(), rx);
             // Embedded Ruby installs its own SIGTERM/SIGINT handlers, which
             // would only fire inside Ruby code; quit cleanly instead.
+            #[cfg(unix)]
             for sig in [libc_sig::SIGTERM, libc_sig::SIGINT, libc_sig::SIGHUP] {
                 let app = app.clone();
                 gtk::glib::unix_signal_add_local(sig, move || {
@@ -139,9 +144,17 @@ fn main() -> gtk::glib::ExitCode {
     crate::sshauth::stop_server();
     if RESTART.load(std::sync::atomic::Ordering::SeqCst) {
         if let Ok(exe) = std::env::current_exe() {
-            use std::os::unix::process::CommandExt;
-            let err = std::process::Command::new(exe).exec();
-            log::error!("restart failed: {err}");
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::CommandExt;
+                let err = std::process::Command::new(exe).exec();
+                log::error!("restart failed: {err}");
+            }
+            // No exec(): start a new instance and let this one end.
+            #[cfg(not(unix))]
+            if let Err(e) = std::process::Command::new(exe).spawn() {
+                log::error!("restart failed: {e}");
+            }
         }
     }
     code

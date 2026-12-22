@@ -1,10 +1,12 @@
 //! `zchat-core` — headless zchat bouncer. See `zchat::core`.
 //!
 //! ```text
-//! zchat-core serve          run the daemon (what the systemd service runs)
+//! zchat-core serve          run the daemon (what the service runs)
 //! zchat-core attach         bridge stdin/stdout to the running daemon (used over SSH)
 //! zchat-core status         show whether the core runs and what it's connected to
-//! zchat-core install        install + start the systemd user service, enable lingering
+//! zchat-core install        keep it running: systemd user unit / LaunchAgent / @reboot crontab / logon task
+//! zchat-core start|stop|restart  control it through whatever `install` set up
+//! zchat-core log [N]        last N lines of its log (journal or core.log)
 //! zchat-core import-config  read a zchat config.toml on stdin; adopt its identity + networks
 //! zchat-core version
 //! ```
@@ -29,6 +31,13 @@ fn main() {
         "attach" => rt().block_on(server::attach()),
         "status" => rt().block_on(server::status()),
         "install" => server::install(),
+        "start" | "stop" | "restart" => zchat::core::service::control(&cmd),
+        "log" => zchat::core::service::print_log(
+            std::env::args()
+                .nth(2)
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(200),
+        ),
         "import-config" => server::import_config(),
         "version" | "--version" | "-V" => {
             println!(
@@ -39,7 +48,7 @@ fn main() {
             Ok(())
         }
         _ => {
-            eprintln!("usage: zchat-core serve|attach|status|install|import-config|version");
+            eprintln!("usage: zchat-core serve|attach|status|install|start|stop|restart|log [N]|import-config|version");
             std::process::exit(if cmd == "help" || cmd == "--help" {
                 0
             } else {

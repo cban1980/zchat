@@ -184,6 +184,10 @@ fn core_target(uname_m: &str) -> Option<(&'static str, &'static str)> {
         "aarch64" | "arm64" => ("aarch64", "aarch64-unknown-linux-musl"),
         // armv8l: 32-bit userland on a 64-bit ARM kernel.
         "armv7l" | "armv7" | "armv8l" => ("armv7", "armv7-unknown-linux-musleabihf"),
+        "riscv64" => ("riscv64", "riscv64gc-unknown-linux-musl"),
+        "ppc64le" => ("ppc64le", "powerpc64le-unknown-linux-musl"),
+        "loongarch64" => ("loongarch64", "loongarch64-unknown-linux-musl"),
+        "s390x" => ("s390x", "s390x-unknown-linux-gnu"),
         _ => return None,
     })
 }
@@ -234,7 +238,7 @@ fn no_build_message(arch: &str) -> String {
             "No zchat-core build for {arch} found. Install zchat's package or release tarball (they ship static cores for x86_64, aarch64 and armv7 in lib/zchat), or build one with packaging/build-cores.sh (or cargo build --release --target {triple} --no-default-features --bin zchat-core) and set ZCHAT_CORE_BINARY to it."
         ),
         None => format!(
-            "zchat has no core build for {arch} servers (supported: x86_64, aarch64, armv7). Build zchat-core on the server or cross-compile it, and set ZCHAT_CORE_BINARY to it."
+            "zchat has no core build for {arch} servers (supported: x86_64, aarch64, armv7, riscv64, ppc64le, loongarch64, s390x). Build zchat-core on the server or cross-compile it, and set ZCHAT_CORE_BINARY to it."
         ),
     }
 }
@@ -270,6 +274,10 @@ pub(super) fn shipped_version(arch: &str) -> Option<String> {
 #[derive(Clone, Debug, Default)]
 pub(super) struct RemoteInfo {
     pub arch: String,
+    /// `uname -s`: Linux, FreeBSD, OpenBSD, NetBSD, Darwin, SunOS, …
+    pub os: String,
+    /// A `zchat-core` on the server's PATH (e.g. from its package manager).
+    pub packaged: Option<String>,
     pub user: String,
     /// Installed core version.
     pub version: Option<String>,
@@ -314,7 +322,7 @@ fn parse_remote_info(out: &[String]) -> RemoteInfo {
             s.push(clean(l));
         }
     }
-    sec.resize(6, vec![]);
+    sec.resize(8, vec![]);
     let kv = |k: &str| {
         sec[3]
             .iter()
@@ -331,6 +339,15 @@ fn parse_remote_info(out: &[String]) -> RemoteInfo {
         since: kv("ActiveEnterTimestamp"),
         linger: sec[4].first().map(|l| l.trim() == "yes"),
         user: sec[5].first().cloned().unwrap_or_default().trim().into(),
+        // Older probes had no OS section: those only ever set up Linux.
+        os: sec[6]
+            .first()
+            .map(|l| l.trim().to_string())
+            .unwrap_or_else(|| "Linux".into()),
+        packaged: sec[7]
+            .first()
+            .map(|l| l.trim().to_string())
+            .filter(|l| l.starts_with('/')),
     }
 }
 
@@ -341,7 +358,8 @@ pub(super) fn remote_info(sess: &Session) -> Result<RemoteInfo, String> {
         "p={p}; uname -m; echo @@; [ -x \"$p\" ] && \"$p\" version 2>&1; echo @@; \
          [ -x \"$p\" ] && \"$p\" status 2>&1; echo @@; \
          systemctl --user show zchat-core.service -p ActiveState -p ActiveEnterTimestamp 2>/dev/null; echo @@; \
-         loginctl show-user \"$(id -un)\" -p Linger --value 2>/dev/null; echo @@; id -un; true"
+         loginctl show-user \"$(id -un)\" -p Linger --value 2>/dev/null; echo @@; id -un; echo @@; \
+         uname -s; echo @@; command -v zchat-core 2>/dev/null; true"
     );
     let o = sess.run(&script, None);
     if !o.ok {
@@ -378,6 +396,51 @@ fn upload(sess: &Session, arch: &str, log: &Logger) -> bool {
     o.ok
 }
 
+/// Get a core to the configured path on the server. Linux servers get the
+/// static (musl) build uploaded. Other systems (BSDs, macOS, illumos) can't
+/// run those: use the one their package manager installed, linked to the
+/// configured path so attaching works unchanged.
+pub(super) fn put_core(sess: &Session, info: &RemoteInfo, log: &Logger) -> bool {
+    if info.os.is_empty() || info.os == "Linux" {
+        return upload(sess, &info.arch, log);
+    }
+    let Some(pkg) = &info.packaged else {
+        if let Some(v) = &info.version {
+            // Installed by hand at the configured path.
+            log.line(format!("using the zchat-core {v} already on the server"));
+            return true;
+        }
+        log.err(format!(
+            "The server runs {}, and zchat only carries Linux builds of zchat-core. Install it there first, then run this again: {}",
+            info.os,
+            package_hint(&info.os)
+        ));
+        return false;
+    };
+    let p = sess.link.remote_bin();
+    log.step(format!("Using the server's own zchat-core ({pkg})…"));
+    let cmd = format!(
+        "set -e; t={}; [ \"$t\" = {p} ] || {{ mkdir -p \"$(dirname {p})\"; ln -sf \"$t\" {p}; }}; {p} version",
+        crate::config::shell_quote(pkg)
+    );
+    let o = sess.run(&cmd, None);
+    log.output(&o);
+    o.ok
+}
+
+/// How to install zchat-core on a server that isn't Linux (`uname -s`).
+pub(super) fn package_hint(os: &str) -> &'static str {
+    match os {
+        "FreeBSD" => "pkg install zchat-core (or the net-im/zchat port without GUI)",
+        "OpenBSD" => "pkg_add zchat (no_gui flavor) or build net/zchat from packaging/openbsd",
+        "NetBSD" => "pkgin install zchat (pkgsrc chat/zchat without the gui option)",
+        "DragonFly" => "pkg install zchat-core (DPorts)",
+        "Darwin" => "brew install zchat-core (formula in packaging/macos)",
+        "SunOS" => "build it with cargo build --release --no-default-features --bin zchat-core",
+        _ => "build it there with cargo build --release --no-default-features --bin zchat-core and put it on the PATH",
+    }
+}
+
 /// Install + (re)start the systemd user service. Returns success and, when
 /// lingering could not be enabled, the command an admin must run.
 fn install_service(sess: &Session, log: &Logger) -> (bool, Option<String>) {
@@ -394,7 +457,7 @@ fn install_service(sess: &Session, log: &Logger) -> (bool, Option<String>) {
 /// Upload + install in one go (also "update core").
 pub(super) fn install_core(sess: &Session, log: &Logger) -> Result<Option<String>, String> {
     let info = remote_info(sess)?;
-    if !upload(sess, &info.arch, log) {
+    if !put_core(sess, &info, log) {
         return Err("upload failed".into());
     }
     match install_service(sess, log) {
@@ -420,8 +483,12 @@ fn import_profile(sess: &Session, profile: &Config, log: &Logger) -> bool {
     log.output(&o);
     if o.ok {
         // The core reads its config at startup.
+        // `restart` exists since cores learnt other service managers.
         sess.run(
-            "systemctl --user try-restart zchat-core.service 2>/dev/null; true",
+            &format!(
+                "{} restart >/dev/null 2>&1 || systemctl --user try-restart zchat-core.service 2>/dev/null; true",
+                sess.link.remote_bin()
+            ),
             None,
         );
     }
@@ -528,7 +595,7 @@ pub fn cli(config: &Config, test_only: bool, copy: bool) -> bool {
             info.version.as_deref().unwrap_or("not installed")
         ));
         if !test_only {
-            if !upload(&sess, &info.arch, &log) {
+            if !put_core(&sess, &info, &log) {
                 return false;
             }
             if copy && !import_profile(&sess, &profile, &log) {
@@ -1726,7 +1793,12 @@ mod tests {
         );
         assert_eq!(core_target("armv8l").unwrap().0, "armv7");
         assert!(core_target("armv6l").is_none());
-        assert!(core_target("riscv64").is_none());
+        assert_eq!(
+            core_target("riscv64").unwrap().1,
+            "riscv64gc-unknown-linux-musl"
+        );
+        assert_eq!(core_target("ppc64le").unwrap().0, "ppc64le");
+        assert!(core_target("mips").is_none());
         assert!(no_build_message("armv6l").contains("no core build"));
     }
 
@@ -1808,5 +1880,23 @@ mod tests {
         assert_eq!(i.version, None);
         assert!(!i.running);
         assert_eq!(i.user, "u");
+        assert_eq!(i.os, "Linux");
+        assert_eq!(i.packaged, None);
+        // A FreeBSD server with a packaged core.
+        let i = parse_remote_info(&[
+            "amd64".into(),
+            "@@".into(),
+            "@@".into(),
+            "@@".into(),
+            "@@".into(),
+            "@@".into(),
+            "u".into(),
+            "@@".into(),
+            "FreeBSD".into(),
+            "@@".into(),
+            "/usr/local/bin/zchat-core".into(),
+        ]);
+        assert_eq!(i.os, "FreeBSD");
+        assert_eq!(i.packaged.as_deref(), Some("/usr/local/bin/zchat-core"));
     }
 }
