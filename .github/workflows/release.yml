@@ -1,0 +1,135 @@
+name: Release
+
+# On a v* tag: build the static bouncer cores for every server arch, the
+# Linux client tarball (with all cores inside), checksums, and attach them to
+# a GitHub Release. workflow_dispatch builds everything without releasing.
+#
+# Adding a platform: add a job that uploads its files as an artifact named
+# `dist-<something>` and list it under `release.needs`. Everything matching
+# dist-* is attached to the release and covered by SHA256SUMS.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  cores:
+    name: zchat-core (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            triple: x86_64-unknown-linux-musl
+          - arch: aarch64
+            triple: aarch64-unknown-linux-musl
+          - arch: armv7
+            triple: armv7-unknown-linux-musleabihf
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --target ${{ matrix.triple }}
+          rustup default stable
+          clang --version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: core-${{ matrix.triple }}-${{ hashFiles('Cargo.lock') }}
+      - name: Build
+        run: CARGO_FLAGS=--locked packaging/build-cores.sh ${{ matrix.arch }}
+      - name: Smoke test (qemu for ARM)
+        run: |
+          case ${{ matrix.arch }} in
+            aarch64) sudo apt-get install -y -qq qemu-user-static >/dev/null; run=qemu-aarch64-static ;;
+            armv7) sudo apt-get install -y -qq qemu-user-static >/dev/null; run=qemu-arm-static ;;
+            *) run= ;;
+          esac
+          $run target/cores/zchat-core-${{ matrix.arch }} version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-${{ matrix.arch }}
+          path: target/cores/zchat-core-${{ matrix.arch }}
+          if-no-files-found: error
+
+  linux-x86_64:
+    name: Linux client tarball (x86_64)
+    needs: cores
+    runs-on: ubuntu-latest
+    # libadwaita >= 1.6; the client links this distro's GTK/Ruby, so the
+    # tarball targets current Arch-based systems. Other distros: packaging/.
+    container: archlinux:latest
+    steps:
+      - name: Dependencies
+        run: pacman -Syu --noconfirm --needed base-devel git rust gtk4 libadwaita ruby clang pkgconf
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Mark checkout safe for git (build.rs reads the commit)
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: core-*
+          path: target/cores
+          merge-multiple: true
+      - name: Build and test
+        run: |
+          cargo build --release --locked --bin zchat
+          cargo test --release --locked
+      - name: Tarball
+        run: |
+          chmod +x target/cores/*
+          make dist CORE_ARCHES="x86_64 aarch64 armv7"
+          ./target/dist/*/bin/zchat --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux-x86_64
+          path: target/dist/*.tar.gz
+          if-no-files-found: error
+
+  # The bare cores, for servers set up by hand (see README "Bouncer core").
+  cores-dist:
+    needs: cores
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: core-*
+          path: out
+          merge-multiple: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-cores
+          path: out/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux-x86_64, cores-dist]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum * | tee SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}

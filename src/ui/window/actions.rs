@@ -187,7 +187,7 @@ pub(in crate::ui) fn wire_window_actions(state: &Shared, engine: &Engine) {
                 let about = adw::AboutDialog::builder()
                     .application_name("zchat")
                     .application_icon("io.github.cban1980.zchat")
-                    .version(env!("CARGO_PKG_VERSION"))
+                    .version(env!("ZCHAT_VERSION"))
                     .comments("An XChat-style IRC client in Rust, scriptable with Ruby.")
                     .license_type(gtk::License::Gpl20)
                     .website("https://github.com/cban1980/zchat")
