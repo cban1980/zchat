@@ -30,7 +30,7 @@ An XChat/HexChat-style IRC client written in Rust, with a GTK4 + libadwaita UI a
 | Debian/Ubuntu | `cargo rustc libgtk-4-dev libadwaita-1-dev ruby-dev libclang-dev pkg-config build-essential` |
 | Fedora | `cargo rust gtk4-devel libadwaita-devel ruby-devel clang-devel pkgconf-pkg-config gcc` |
 
-libadwaita **1.6 or newer** is required. Ruby 3.4 (MRI) is the target version.
+libadwaita **1.6 or newer** is required. Rust **1.85** or newer (Debian 13's). Ruby (MRI) **3.3, 3.4 and 4.0** are tested; zchat links the libruby it was built against, so rebuild it when your distro moves to a new Ruby minor version.
 
 ## Build and run
 
@@ -38,7 +38,34 @@ libadwaita **1.6 or newer** is required. Ruby 3.4 (MRI) is the target version.
 cargo run --release
 ```
 
-On Arch you can also build a package from `packaging/arch/PKGBUILD` (`makepkg -si`).
+On Arch you can also build a package from `packaging/arch/PKGBUILD` (`makepkg -si`). Recipes for other systems are in [`packaging/`](packaging/README.md).
+
+## Platforms
+
+The **client** is the GTK app; the **core** is the headless `zchat-core` bouncer (no GTK/Ruby needed). ✓ = builds and runs (verified), ◐ = builds / recipe written but not run on that system, ✗ = not possible.
+
+| Platform | Client | Core | Packages ([`packaging/`](packaging/README.md)) |
+|---|---|---|---|
+| Arch, Manjaro, Omarchy | ✓ | ✓ | PKGBUILD |
+| Debian 13, Ubuntu ≥ 24.10 | ✓ (built + installed on Debian 13) | ✓ | `.deb` via cargo-deb (`zchat`, `zchat-core`) |
+| Fedora, RHEL-likes, openSUSE | ✓ (built on Fedora, Ruby 4.0) | ✓ | `.spec` (`zchat`, `zchat-core`) |
+| Alpine | ◐ | ✓ (static musl, no systemd: cron) | APKBUILD (+ OpenRC service) |
+| Gentoo, Void | ◐ | ◐ | ebuild (`gui` USE flag) / xbps template (+ runit service) |
+| NixOS / Nix | ◐ | ◐ | `flake.nix` (+ NixOS module for the core) |
+| Any Linux | ◐ AppImage, Flatpak, Snap | ✓ static cores: x86_64, aarch64, armv7, riscv64, ppc64le, loongarch64; s390x (glibc ≥ 2.17) | AppImage script, snapcraft.yaml |
+| Containers (Docker/Podman) | ✗ | ✓ (image built + run) | `Containerfile`, `compose.yaml` |
+| WSL 2, ChromeOS (Crostini) | ◐ use the Linux packages (WSLg / Debian 13 container) | ✓ | — |
+| FreeBSD, DragonFly BSD | ◐ (gtk4 + libadwaita in ports) | ◐ (cross-checked, not run) | port `net-im/zchat` (GUI option; rc.d) — DPorts picks it up |
+| OpenBSD | ◐ | ◐ (native rustc only) | port `net/zchat` (`no_gui` flavor; rc.d) |
+| NetBSD | ◐ | ◐ (cross-checked) | pkgsrc `chat/zchat` (`gui` option; rc.d) |
+| illumos (OmniOS, OpenIndiana, SmartOS) | ✗ (no libadwaita packages) | ◐ (cross-checked) | SMF manifest; pkgsrc recipe applies |
+| Solaris 11 | ✗ | ◐ (untested target) | SMF manifest |
+| macOS (Apple Silicon, Intel) | ◐ (no tray yet) | ◐ (cross-compiled; LaunchAgent) | Homebrew formulas `zchat`, `zchat-core`; `.app` script |
+| Windows 10/11 x64, ARM64 | ◐ (MSYS2 build script; no tray yet) | ◐ (builds with MinGW; named pipe; not run) | Inno Setup, Scoop, winget |
+| Haiku | ✗ (no GTK4) | ✗ (tokio/mio unsupported) | — |
+| Phones (Android, iOS) | ✗ | ✗ | — |
+
+Bouncer servers can run any system with a core. "Set up core" uploads a static core to Linux servers; on other servers install `zchat-core` with their package manager first, and the assistant uses it.
 
 ## Configuration
 
@@ -240,7 +267,7 @@ Auto-op lists are **per channel** and stored per network (`[[networks.auto_modes
 
 `zchat-core` is a small headless program that runs on a server, stays connected to your networks, and keeps backlog while zchat is closed — like a Quassel core. zchat talks to it over SSH, so there is nothing to expose to the internet.
 
-**Setup:** main menu → **Bouncer…**, Preferences → **Bouncer**, or `/core` opens a step-by-step assistant. Enter the server address (`user@host:port`). zchat tries your existing SSH keys, can create a key for you and install it with your password once, or logs in with a password each time (optionally saved in the desktop keyring). It shows the server's fingerprint on first contact, then uploads a static `zchat-core`, installs a systemd user service (and enables lingering, or tells you the `sudo` command), and copies your networks. **See [docs/bouncer-setup.md](docs/bouncer-setup.md) for the full how-to, troubleshooting and removal.** From a terminal: `zchat --setup-core [--copy-networks] [--password]` and `zchat --test-core`.
+**Setup:** main menu → **Bouncer…**, Preferences → **Bouncer**, or `/core` opens a step-by-step assistant. Enter the server address (`user@host:port`). zchat tries your existing SSH keys, can create a key for you and install it with your password once, or logs in with a password each time (optionally saved in the desktop keyring). It shows the server's fingerprint on first contact, then uploads a static `zchat-core` (Linux servers; elsewhere it uses the one from the server's package manager), installs a service — a systemd user service with lingering (or tells you the `sudo` command), a LaunchAgent on macOS, else an `@reboot` crontab entry (BSDs, Linux without systemd) — and copies your networks. **See [docs/bouncer-setup.md](docs/bouncer-setup.md) for the full how-to, troubleshooting and removal.** From a terminal: `zchat --setup-core [--copy-networks] [--password]` and `zchat --test-core`.
 
 Preferences → Bouncer shows the live status (attached, core version, networks, uptime) and has buttons to update the core, start/stop/restart its service, view its log and detach. When the core's version differs from zchat's, zchat offers **Update Core**.
 
@@ -255,11 +282,11 @@ The core also does these on its own:
 
 Ruby scripts run in the client only.
 
-On the server: `zchat-core status`, `systemctl --user status zchat-core`. Config: `~/.config/zchat-core/config.toml`; state and backlog: `~/.local/share/zchat-core/`.
+On the server: `zchat-core status`, `zchat-core start|stop|restart`, `zchat-core log` (systemd: `systemctl --user status zchat-core`). Config: `~/.config/zchat-core/config.toml`; state and backlog: `~/.local/share/zchat-core/` (macOS: `~/Library/Application Support/zchat-core/`; Windows: `%APPDATA%\zchat-core\`). Packages also ship system services (rc.d, OpenRC, runit, SMF, a `zchat-core@user` systemd template) — see [`packaging/`](packaging/README.md).
 
 ## Tray icon and status bar
 
-With `behavior.tray_icon` (default on) zchat shows a StatusNotifierItem tray icon. Its tooltip lists unread/highlight counts and network connection states; it switches to a "needs attention" state when there is a highlight. Left-click toggles the window; the menu offers Show/Hide, network connect entries, mark-all-read, Preferences and Quit. With `behavior.close_to_tray` (default on), closing the window hides it to the tray instead of quitting.
+With `behavior.tray_icon` (default on) zchat shows a StatusNotifierItem tray icon (Linux and the BSDs; macOS and Windows have no tray yet, so closing the window quits). Its tooltip lists unread/highlight counts and network connection states; it switches to a "needs attention" state when there is a highlight. Left-click toggles the window; the menu offers Show/Hide, network connect entries, mark-all-read, Preferences and Quit. With `behavior.close_to_tray` (default on), closing the window hides it to the tray instead of quitting.
 
 [Omarchy](https://omarchy.org)'s bar shows SNI tray icons, so zchat appears there without any configuration.
 
