@@ -105,6 +105,8 @@ pub(super) struct NetState {
     /// lowercase nick -> "user@host", from JOIN and WHO replies.
     pub hosts: HashMap<String, String>,
     pub away: bool,
+    /// ISUPPORT, caps, lag (`info.lag_ms`), away members, notify state.
+    pub info: zchat::irc::NetInfo,
 }
 
 pub(super) struct Widgets {
@@ -1294,6 +1296,7 @@ pub(super) fn refresh_users(state: &Shared) {
                 }
             }
             row_box.append(&name);
+
             let prefix: String = u.chars().take_while(|c| "~&@%+".contains(*c)).collect();
             if !prefix.is_empty() {
                 let p = gtk::Label::new(Some(&prefix));
@@ -1302,7 +1305,8 @@ pub(super) fn refresh_users(state: &Shared) {
             }
             let row = gtk::ListBoxRow::builder().child(&row_box).build();
             row.set_widget_name(bare);
-            if st.act.is_away(b.net, bare) {
+            let away = st.act.is_away(b.net, bare) || st.nets.get(&b.net).is_some_and(|n| n.info.is_away(bare));
+            if away {
                 row.add_css_class("away");
                 row.set_tooltip_text(Some(&format!("{u} (away)")));
             } else {
@@ -2087,6 +2091,10 @@ fn script_view(ev: &AppEvent) -> Option<(&'static str, Vec<(&'static str, String
             "numeric",
             vec![("code", format!("{code:03}")), ("text", s(text))],
         ),
+        AppEvent::Monitor { nick, online } => (
+            "notify",
+            vec![("nick", s(nick)), ("online", online.to_string())],
+        ),
         _ => return None,
     })
 }
@@ -2116,8 +2124,18 @@ pub(super) fn set_script_context(state: &Shared, eng: &ScriptEngine, net: NetId,
     eng.set_context(net, &network, buffer, &nick);
 }
 
-/// Apply a "+nt-s"-style change to a mode string (letters only; modes that
-/// take a parameter for a user — o/h/v etc. — are skipped).
+/// The server's ISUPPORT settings for `net` (defaults if unknown).
+fn isupport(state: &Shared, net: NetId) -> zchat::irc::Isupport {
+    state
+        .borrow()
+        .nets
+        .get(&net)
+        .map(|n| n.info.isupport.clone())
+        .unwrap_or_default()
+}
+
+/// Apply a "+iw-x"-style user mode change to a mode string (user modes
+/// take no parameters; channel modes use `Isupport::merge_modes`).
 fn merge_modes(cur: &str, change: &str) -> String {
     let change = change.split_whitespace().next().unwrap_or("");
     let mut set: Vec<char> = cur.chars().filter(|c| c.is_ascii_alphabetic()).collect();
@@ -2126,7 +2144,6 @@ fn merge_modes(cur: &str, change: &str) -> String {
         match c {
             '+' => adding = true,
             '-' => adding = false,
-            'o' | 'h' | 'v' | 'a' | 'q' | 'b' | 'e' | 'I' => {}
             c if c.is_ascii_alphabetic() => {
                 set.retain(|x| *x != c);
                 if adding {
@@ -2155,8 +2172,9 @@ fn take_quiet(state: &Shared, net: NetId, target: &str) -> bool {
 }
 
 fn track_chan_modes(state: &Shared, net: NetId, chan: &str, modes: &str) {
+    let isup = isupport(state, net);
     if let Some(b) = state.borrow_mut().buffer_mut(net, chan) {
-        b.modes = merge_modes(&b.modes, modes);
+        b.modes = isup.merge_modes(&b.modes, modes);
     }
     super::layout::update_status(state);
 }
@@ -2210,6 +2228,13 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
         other => other,
     };
     let replaying = state.borrow().replay_ts.is_some();
+    // Lag, ISUPPORT, away and notify state; true if a member's away state changed.
+    let away_changed = net != GLOBAL
+        && state
+            .borrow_mut()
+            .nets
+            .get_mut(&net)
+            .is_some_and(|n| n.info.apply(&ev));
     // Own messages echoed by the core (sent from another client, or replayed).
     if let AppEvent::Privmsg {
         from, target, text, ..
@@ -2359,7 +2384,7 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
             if let Some(n) = c.network_mut(&network) {
                 // Trust on *first* use only: a network that already has pins
                 // never gets another one added behind the user's back.
-                if !n.tls_fingerprints.is_empty() {
+                if n.tls_fingerprints.iter().any(|f| !normalize_fp(f).is_empty()) {
                     if !n.tls_fingerprints.iter().any(|f| normalize_fp(f) == fingerprint) {
                         sys_err(
                             state,
@@ -3079,8 +3104,9 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                     // "<channel> <modes> [params…]"
                     let mut it = text.split_whitespace();
                     if let (Some(chan), Some(modes)) = (it.next(), it.next()) {
+                        let isup = isupport(state, net);
                         if let Some(b) = state.borrow_mut().buffer_mut(net, chan) {
-                            b.modes = merge_modes("", modes);
+                            b.modes = isup.merge_modes("", modes);
                         }
                         super::layout::schedule(state);
                         if !take_quiet(state, net, chan) {
@@ -3108,6 +3134,53 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
             }
         }
         AppEvent::ServerText(line) => print(state, net, STATUS, &[Part::T(&line, "sys")], false),
+        AppEvent::Lag { .. } => super::layout::schedule(state),
+        AppEvent::Isupport(_) | AppEvent::Caps(_) => {}
+        AppEvent::UserState { nick, userhost, .. } => {
+            if let Some(uh) = userhost {
+                if let Some(ns) = state.borrow_mut().nets.get_mut(&net) {
+                    ns.hosts.insert(nick.to_lowercase(), uh);
+                }
+            }
+            if away_changed {
+                refresh_users_soon(state);
+            }
+        }
+        AppEvent::Monitor { nick, online } => {
+            if !eaten && !replaying {
+                let text = format!("Notify: {nick} is {}", if online { "online" } else { "offline" });
+                sys(state, net, STATUS, &text);
+                let cur = current_name(state);
+                if cur != STATUS {
+                    sys(state, net, &cur, &text);
+                }
+                if online {
+                    let network = state.borrow().net_name(net);
+                    notify(state, &bh, (net, STATUS), &format!("{nick} is online"), &network, true);
+                }
+            }
+        }
+        AppEvent::Netsplit { servers, nicks } => {
+            let keys: Vec<String> = nicks.iter().map(|n| n.to_lowercase()).collect();
+            let chans: Vec<(String, Vec<String>)> = {
+                let mut st = state.borrow_mut();
+                st.buffers
+                    .values_mut()
+                    .filter(|b| b.net == net)
+                    .filter_map(|b| {
+                        let gone: Vec<String> =
+                            keys.iter().filter_map(|k| b.users.remove(k)).map(|u| strip_prefix(&u).to_string()).collect();
+                        (!gone.is_empty()).then(|| (b.name.clone(), gone))
+                    })
+                    .collect()
+            };
+            if !eaten && bh.show_quits {
+                for (ch, gone) in &chans {
+                    ev_line(state, net, ch, "⇹", &format!("Netsplit {servers}: {} quit ({})", gone.len(), gone.join(", ")));
+                }
+            }
+            refresh_users(state);
+        }
         AppEvent::Script { buffer, text } => {
             let (n, target) = resolve_script_target(state, net, buffer);
             print(
@@ -3185,6 +3258,7 @@ fn core_welcome(state: &Shared, w: zchat::core::proto::Welcome) {
                     usermodes: String::new(),
                     hosts: HashMap::new(),
                     away: false,
+                    info: Default::default(),
                 },
             );
         }
@@ -3213,6 +3287,7 @@ fn core_replay_done(state: &Shared) {
             if let Some(ns) = st.nets.get_mut(&n.id) {
                 ns.connected = n.connected;
                 ns.nick = n.nick.clone();
+                ns.info = n.info.clone();
             }
             for c in &n.channels {
                 if let Some(b) = st.buffer_mut(n.id, &c.name) {
@@ -3368,52 +3443,34 @@ fn resolve_script_target(state: &Shared, net: NetId, buffer: Option<String>) -> 
 }
 
 fn apply_channel_modes(state: &Shared, net: NetId, channel: &str, modes: &str) {
-    let mut words = modes.split_whitespace();
-    let Some(flags) = words.next() else { return };
-    let mut args = words;
+    let isup = isupport(state, net);
     let mut st = state.borrow_mut();
     let Some(b) = st.buffer_mut(net, channel) else {
         return;
     };
-    let mut adding = true;
-    for c in flags.chars() {
-        match c {
-            '+' => adding = true,
-            '-' => adding = false,
-            'q' | 'a' | 'o' | 'h' | 'v' => {
-                let Some(nick) = args.next() else { continue };
-                let sym = match c {
-                    'q' => '~',
-                    'a' => '&',
-                    'o' => '@',
-                    'h' => '%',
-                    _ => '+',
-                };
-                let k = nick.to_lowercase();
-                if let Some(cur) = b.users.get(&k).cloned() {
-                    let bare = strip_prefix(&cur).to_string();
-                    let updated = if adding {
-                        if rank(&sym.to_string()) < rank(&cur) {
-                            format!("{sym}{bare}")
-                        } else {
-                            cur
-                        }
-                    } else if cur.starts_with(sym) {
-                        bare
-                    } else {
-                        cur
-                    };
-                    b.users.insert(k, updated);
-                }
+    for m in isup.parse_modes(modes) {
+        let (Some(sym), Some(nick)) = (isup.prefix_symbol(m.mode), m.arg) else {
+            continue;
+        };
+        let k = nick.to_lowercase();
+        let Some(cur) = b.users.get(&k).cloned() else {
+            continue;
+        };
+        // Members keep their highest prefix only.
+        let (prefixes, bare) = isup.split_prefixes(&cur);
+        let have = prefixes.chars().next();
+        let updated = if m.adding {
+            if isup.rank(Some(sym)) < isup.rank(have) {
+                format!("{sym}{bare}")
+            } else {
+                cur.clone()
             }
-            'b' | 'e' | 'I' | 'k' | 'f' | 'j' => {
-                args.next();
-            }
-            'l' if adding => {
-                args.next();
-            }
-            _ => {}
-        }
+        } else if have == Some(sym) {
+            bare.to_string()
+        } else {
+            cur.clone()
+        };
+        b.users.insert(k, updated);
     }
 }
 
@@ -3507,6 +3564,7 @@ pub(super) fn start_connect(state: &Shared, net: Option<NetId>, params: ConnectP
             usermodes: String::new(),
             hosts: HashMap::new(),
             away: false,
+            info: Default::default(),
         });
         ns.name = params.network.name.clone();
         ns.nick = params.nick.clone();
