@@ -813,7 +813,7 @@ impl Default for Appearance {
             theme: ThemeMode::Dark,
             theme_name: "zchat-dark".into(),
             theme_name_light: "zchat-light".into(),
-            chat_font: "Monospace 11".into(),
+            chat_font: default_chat_font().into(),
             input_font: String::new(),
             list_font: String::new(),
             show_timestamps: true,
@@ -1257,6 +1257,18 @@ impl CoreLink {
             Some(rest) => format!("\"$HOME\"/{}", shell_quote(rest)),
             None => shell_quote(p),
         }
+    }
+}
+
+/// "Monospace" is a fontconfig alias; Pango on macOS (CoreText) and
+/// Windows (DirectWrite) does not resolve it reliably.
+fn default_chat_font() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Menlo 12"
+    } else if cfg!(windows) {
+        "Consolas 10"
+    } else {
+        "Monospace 11"
     }
 }
 
