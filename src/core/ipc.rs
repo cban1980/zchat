@@ -49,15 +49,28 @@ fn short_socket_path() -> PathBuf {
 /// pre-created (possibly hostile) one in a shared `/tmp`.
 #[cfg(unix)]
 fn prepare_socket_dir(sock: &std::path::Path) -> io::Result<()> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let Some(dir) = sock.parent() else {
         return Ok(());
     };
     crate::platform::create_private_dir(dir)?;
-    let meta = std::fs::symlink_metadata(dir)?;
-    let me = dirs::home_dir()
+    check_private_dir(dir)
+}
+
+/// The user this process runs as (owner of the home directory, as used for
+/// the fallback directory name).
+#[cfg(unix)]
+fn my_uid() -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    dirs::home_dir()
         .and_then(|h| std::fs::metadata(h).ok())
-        .map(|m| m.uid());
+        .map(|m| m.uid())
+}
+
+#[cfg(unix)]
+fn check_private_dir(dir: &std::path::Path) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let meta = std::fs::symlink_metadata(dir)?;
+    let me = my_uid();
     if !meta.is_dir()
         || meta.permissions().mode() & 0o077 != 0
         || me.is_some_and(|uid| uid != meta.uid())
@@ -75,9 +88,27 @@ pub type ClientStream = tokio::net::UnixStream;
 #[cfg(unix)]
 pub type ServerStream = tokio::net::UnixStream;
 
+/// Connect to our own daemon. A fallback socket in a shared directory is
+/// only used if its directory is private and ours, and the process on the
+/// other end must run as us: otherwise another local user could squat the
+/// path and receive `CoreSync` (network passwords).
 #[cfg(unix)]
 pub async fn connect() -> io::Result<ClientStream> {
-    tokio::net::UnixStream::connect(endpoint()).await
+    let path = endpoint();
+    if path != super::server::data_dir().join("core.sock") {
+        if let Some(dir) = path.parent() {
+            check_private_dir(dir)?;
+        }
+    }
+    let stream = tokio::net::UnixStream::connect(&path).await?;
+    let peer = stream.peer_cred()?.uid();
+    if my_uid().is_some_and(|me| me != peer) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{} belongs to another user (uid {peer})", path.display()),
+        ));
+    }
+    Ok(stream)
 }
 
 /// Whether a daemon answers (blocking; for `install`).

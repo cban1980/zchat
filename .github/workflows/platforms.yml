@@ -20,6 +20,9 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+permissions:
+  contents: read
+
 jobs:
   # ---------------------------------------------------------------- Linux ---
   # Distro containers also give us a spread of Ruby versions for the embedded
@@ -80,7 +83,7 @@ jobs:
       - name: Install dependencies
         run: ${{ matrix.setup }}
         shell: sh
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Build
         run: cargo build --release --locked
       - name: Test
@@ -90,7 +93,7 @@ jobs:
       - name: Package
         run: ${{ matrix.package }}
         shell: sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: hashFiles('dist/*') != ''
         with:
           name: linux-${{ strategy.job-index }}
@@ -112,11 +115,11 @@ jobs:
           # which runs on every s390x distro of the last decade.
           - { target: s390x-unknown-linux-gnu, zig: s390x-unknown-linux-gnu.2.17, uname: s390x }
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.target }}
-      - uses: mlugg/setup-zig@v2
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
       - run: cargo install cargo-zigbuild --locked
       - name: Build
         run: |
@@ -125,7 +128,7 @@ jobs:
           mkdir -p dist
           cp target/${{ matrix.target }}/release/zchat-core dist/zchat-core-${{ matrix.uname }}
           file dist/*
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: zchat-core-${{ matrix.uname }}
           path: dist/
@@ -133,11 +136,11 @@ jobs:
   container:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Build image (amd64 + arm64)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: packaging/container/Containerfile
@@ -154,8 +157,8 @@ jobs:
   nix:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: cachix/install-nix-action@v31
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
       - run: nix build -L .#zchat-core
       - run: nix build -L .#zchat
       - run: nix flake check -L
@@ -168,9 +171,9 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends cargo rustc libgtk-4-dev libadwaita-1-dev ruby-dev libclang-dev pkg-config build-essential git ca-certificates curl file patchelf librsvg2-dev
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: packaging/appimage/build-appimage.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: appimage
           path: target/appimage/*.AppImage
@@ -186,7 +189,7 @@ jobs:
           - { runner: macos-latest, arch: arm64 }
           - { runner: macos-15-intel, arch: x86_64 }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install dependencies
         run: brew install rust gtk4 libadwaita ruby llvm pkgconf adwaita-icon-theme librsvg
       - name: Core
@@ -204,7 +207,7 @@ jobs:
         if: matrix.arch == 'arm64'
         continue-on-error: true
         run: packaging/macos/make-app.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: matrix.arch == 'arm64'
         with:
           name: macos
@@ -218,8 +221,8 @@ jobs:
     name: Windows core (MSVC)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - run: cargo build --release --locked --no-default-features --bin zchat-core
       - run: cargo test --release --locked --no-default-features --lib
       - name: Smoke test (named pipe)
@@ -244,8 +247,8 @@ jobs:
       run:
         shell: msys2 {0}
     steps:
-      - uses: actions/checkout@v4
-      - uses: msys2/setup-msys2@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
         with:
           msystem: ${{ matrix.sys }}
           update: true
@@ -259,7 +262,7 @@ jobs:
         run: |
           choco install innosetup -y --no-progress
           iscc /DArch=${{ matrix.arch }} packaging\windows\zchat.iss
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-${{ matrix.arch }}
           path: |
@@ -272,8 +275,8 @@ jobs:
   freebsd:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: vmactions/freebsd-vm@v1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1
         with:
           usesh: true
           prepare: pkg install -y rust pkgconf gtk4 libadwaita ruby llvm
@@ -287,8 +290,8 @@ jobs:
   openbsd:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: vmactions/openbsd-vm@v1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1
         with:
           usesh: true
           prepare: pkg_add rust pkgconf gtk+4 libadwaita ruby%3.4 llvm
@@ -302,8 +305,8 @@ jobs:
   netbsd:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: vmactions/netbsd-vm@v1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: vmactions/netbsd-vm@5957cf330aef2e6ddc63c604364c99ce2e02b91d # v1
         with:
           usesh: true
           prepare: |
@@ -319,8 +322,8 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true # Rust is tier 3 here; dports rust may lag
     steps:
-      - uses: actions/checkout@v4
-      - uses: vmactions/dragonflybsd-vm@v1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: vmactions/dragonflybsd-vm@84881684c8771163f1dd37820a358aa3cd8bc2f2 # v1
         with:
           usesh: true
           prepare: pkg install -y rust pkgconf
@@ -333,8 +336,8 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: vmactions/omnios-vm@v1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: vmactions/omnios-vm@aeee92416495d9685b2997d954f6b063ae5b832d # v1
         with:
           usesh: true
           prepare: |
@@ -348,8 +351,8 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true # x86_64-pc-solaris: untested target
     steps:
-      - uses: actions/checkout@v4
-      - uses: vmactions/solaris-vm@v1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: vmactions/solaris-vm@1c166978f5a2c1f87f1c9d4d8dd85ae3d1eff6f7 # v1
         with:
           usesh: true
           prepare: |

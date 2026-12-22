@@ -384,6 +384,14 @@ pub fn askpass_main(prompt: &str) -> i32 {
 
 /// `ssh` (on Windows: the built-in OpenSSH `ssh.exe`, without a console window).
 fn ssh() -> Command {
+    // In the Flatpak ~/.ssh is read-only; the bundled ssh_config stores new
+    // host keys in $XDG_DATA_HOME/ssh/known_hosts, whose folder ssh won't
+    // create itself.
+    if std::env::var_os("FLATPAK_ID").is_some() {
+        if let Some(d) = dirs::data_dir() {
+            let _ = platform::create_private_dir(&d.join("ssh"));
+        }
+    }
     let mut c = Command::new("ssh");
     platform::no_console(&mut c);
     c
