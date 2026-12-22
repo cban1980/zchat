@@ -14,7 +14,7 @@ default-run = "zchat"
 default = ["gui"]
 # The desktop client. Without it only the headless `zchat-core` bouncer
 # builds (no GTK/Ruby needed — it can be a static musl binary).
-gui = ["dep:gtk", "dep:adw", "dep:magnus", "dep:ksni"]
+gui = ["dep:gtk", "dep:adw", "dep:magnus", "dep:ksni", "dep:getrandom"]
 # (ksni is only a dependency on Linux/BSD, see the target section below.)
 
 [lib]
@@ -59,8 +59,8 @@ serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-# OS randomness for the askpass token (already used by ring).
-getrandom = "0.2"
+# OS randomness for the askpass token (already used by ring); client only.
+getrandom = { version = "0.2", optional = true }
 
 # Tray (StatusNotifierItem over D-Bus, pure Rust): Linux and the BSDs only.
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
