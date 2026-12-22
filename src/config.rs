@@ -626,15 +626,14 @@ impl Colors {
             *c.get_mut(k).expect("known key") = v.into();
         }
         c.nicks = [
-            "#e06c75", "#e5a050", "#d7ba7d", "#98c379", "#56b6c2", "#61afef", "#c678dd",
-            "#ff79c6", "#8fbcbb", "#b5bd68", "#de935f", "#81a2be",
+            "#e06c75", "#e5a050", "#d7ba7d", "#98c379", "#56b6c2", "#61afef", "#c678dd", "#ff79c6",
+            "#8fbcbb", "#b5bd68", "#de935f", "#81a2be",
         ]
         .map(String::from)
         .to_vec();
         c.mirc = [
-            "#ffffff", "#000000", "#00007f", "#009300", "#ff0000", "#7f0000", "#9c009c",
-            "#fc7f00", "#ffff00", "#00fc00", "#009393", "#00ffff", "#0000fc", "#ff00ff",
-            "#7f7f7f", "#d2d2d2",
+            "#ffffff", "#000000", "#00007f", "#009300", "#ff0000", "#7f0000", "#9c009c", "#fc7f00",
+            "#ffff00", "#00fc00", "#009393", "#00ffff", "#0000fc", "#ff00ff", "#7f7f7f", "#d2d2d2",
         ]
         .map(String::from)
         .to_vec();

@@ -17,7 +17,12 @@ thread_local! {
 }
 
 /// Extra keys for the input line. Returns `Some` if the key was handled.
-pub(super) fn key(state: &Shared, entry: &gtk::Entry, keyval: gdk::Key, mods: gdk::ModifierType) -> Option<glib::Propagation> {
+pub(super) fn key(
+    state: &Shared,
+    entry: &gtk::Entry,
+    keyval: gdk::Key,
+    mods: gdk::ModifierType,
+) -> Option<glib::Propagation> {
     let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
     let alt = mods.contains(gdk::ModifierType::ALT_MASK);
     let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
@@ -94,13 +99,21 @@ thread_local! {
 fn scroll_page(state: &Shared, up: bool) {
     let adj = state.borrow().w.scroller.vadjustment();
     let step = adj.page_size() * 0.9;
-    let v = if up { adj.value() - step } else { adj.value() + step };
+    let v = if up {
+        adj.value() - step
+    } else {
+        adj.value() + step
+    };
     adj.set_value(v.clamp(adj.lower(), adj.upper() - adj.page_size()));
 }
 
 fn scroll_edge(state: &Shared, top: bool) {
     let adj = state.borrow().w.scroller.vadjustment();
-    adj.set_value(if top { adj.lower() } else { adj.upper() - adj.page_size() });
+    adj.set_value(if top {
+        adj.lower()
+    } else {
+        adj.upper() - adj.page_size()
+    });
 }
 
 pub(super) fn relative(state: &Shared, delta: i32) {
@@ -179,11 +192,14 @@ pub(super) fn wire_window_keys(state: &Shared) {
         let s = state.clone();
         add(trigger, Box::new(move || zoom(&s, delta)));
     }
-    add("<Control>period", Box::new(move || {
-        if emoji.is_visible() {
-            emoji.popup();
-        }
-    }));
+    add(
+        "<Control>period",
+        Box::new(move || {
+            if emoji.is_visible() {
+                emoji.popup();
+            }
+        }),
+    );
     window.add_controller(keys);
 }
 
@@ -192,7 +208,11 @@ pub(super) fn zoom(state: &Shared, delta: i32) {
     let pct = {
         let mut st = state.borrow_mut();
         let z = &mut st.config.interface.zoom_percent;
-        *z = if delta == 0 { 100 } else { (*z as i32 + delta).clamp(50, 300) as u32 };
+        *z = if delta == 0 {
+            100
+        } else {
+            (*z as i32 + delta).clamp(50, 300) as u32
+        };
         let pct = *z;
         st.layout_dirty = true;
         pct
@@ -206,7 +226,9 @@ pub(super) fn zoom(state: &Shared, delta: i32) {
 /// into one line, edit, or cancel).
 pub(super) fn wire_paste_guard(state: &Shared, engine: &Engine) {
     let entry = state.borrow().w.entry.clone();
-    let Some(editable) = entry.delegate() else { return };
+    let Some(editable) = entry.delegate() else {
+        return;
+    };
     let weak = Rc::downgrade(state);
     let engine = engine.clone();
     editable.connect_insert_text(move |ed, text, _pos| {
@@ -215,10 +237,16 @@ pub(super) fn wire_paste_guard(state: &Shared, engine: &Engine) {
         }
         let Some(state) = weak.upgrade() else { return };
         let threshold = state.borrow().config.interface.paste_confirm_lines;
-        let lines: Vec<String> = text.lines().map(|l| l.trim_end_matches('\r').to_string()).collect();
+        let lines: Vec<String> = text
+            .lines()
+            .map(|l| l.trim_end_matches('\r').to_string())
+            .collect();
         let n = lines.iter().filter(|l| !l.trim().is_empty()).count();
         // A multi-line paste that starts with a /command always asks.
-        let command = lines.iter().find(|l| !l.trim().is_empty()).is_some_and(|l| l.starts_with('/'));
+        let command = lines
+            .iter()
+            .find(|l| !l.trim().is_empty())
+            .is_some_and(|l| l.starts_with('/'));
         if !command && (threshold == 0 || (n as u32) < threshold.max(2)) {
             return;
         }
@@ -234,10 +262,20 @@ fn confirm_paste(state: &Shared, engine: &Engine, text: String, n: usize) {
         let st = state.borrow();
         (st.w.window.clone(), st.w.entry.clone())
     };
-    let preview: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).take(6).collect();
+    let preview: Vec<&str> = text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .take(6)
+        .collect();
     let mut body = preview
         .iter()
-        .map(|l| if l.chars().count() > 80 { format!("{}…", l.chars().take(80).collect::<String>()) } else { l.to_string() })
+        .map(|l| {
+            if l.chars().count() > 80 {
+                format!("{}…", l.chars().take(80).collect::<String>())
+            } else {
+                l.to_string()
+            }
+        })
         .collect::<Vec<_>>()
         .join("\n");
     if n > preview.len() {
@@ -265,9 +303,17 @@ fn confirm_paste(state: &Shared, engine: &Engine, text: String, n: usize) {
                 // Only what was typed before may be a command; pasted
                 // lines are always sent as text.
                 let pasted_first = before.trim().is_empty();
-                let all = if pasted_first { text.clone() } else { format!("{before}\n{text}") };
-                for (i, l) in super::commands::multiline_safe(&all).into_iter().enumerate() {
-                    let l = if i == 0 && pasted_first && l.starts_with('/') && !l.starts_with("//") {
+                let all = if pasted_first {
+                    text.clone()
+                } else {
+                    format!("{before}\n{text}")
+                };
+                for (i, l) in super::commands::multiline_safe(&all)
+                    .into_iter()
+                    .enumerate()
+                {
+                    let l = if i == 0 && pasted_first && l.starts_with('/') && !l.starts_with("//")
+                    {
                         format!("/{l}")
                     } else {
                         l
@@ -288,11 +334,22 @@ fn confirm_paste(state: &Shared, engine: &Engine, text: String, n: usize) {
 }
 
 /// Run `/name args` if `name` is an alias. Returns true if it was one.
-pub(super) fn run_alias(state: &Shared, engine: &Engine, ctx: &Ctx, name: &str, args: &str) -> bool {
+pub(super) fn run_alias(
+    state: &Shared,
+    engine: &Engine,
+    ctx: &Ctx,
+    name: &str,
+    args: &str,
+) -> bool {
     let body = state.borrow().config.interface.aliases.get(name).cloned();
     let Some(body) = body else { return false };
     if ALIAS_DEPTH.with(|d| d.get()) >= 8 {
-        super::window::sys_err(state, ctx.net, &ctx.buffer, &format!("/{name}: aliases nested too deeply"));
+        super::window::sys_err(
+            state,
+            ctx.net,
+            &ctx.buffer,
+            &format!("/{name}: aliases nested too deeply"),
+        );
         return true;
     }
     let (nick, network) = {
@@ -302,7 +359,12 @@ pub(super) fn run_alias(state: &Shared, engine: &Engine, ctx: &Ctx, name: &str, 
     let lines = zchat::interface::expand_alias(
         &body,
         args,
-        &[("nick", &nick), ("chan", &ctx.buffer), ("buffer", &ctx.buffer), ("network", &network)],
+        &[
+            ("nick", &nick),
+            ("chan", &ctx.buffer),
+            ("buffer", &ctx.buffer),
+            ("network", &network),
+        ],
     );
     ALIAS_DEPTH.with(|d| d.set(d.get() + 1));
     for l in lines {
@@ -326,7 +388,12 @@ pub(super) fn alias_command(state: &Shared, engine: &Engine, ctx: &Ctx, remove: 
             return sys_err(state, ctx.net, &ctx.buffer, &format!("No alias /{name}"));
         }
         super::window::apply_config(state, engine, cfg);
-        return sys(state, ctx.net, &ctx.buffer, &format!("Removed alias /{name}"));
+        return sys(
+            state,
+            ctx.net,
+            &ctx.buffer,
+            &format!("Removed alias /{name}"),
+        );
     }
     if name.is_empty() {
         if cfg.interface.aliases.is_empty() {
@@ -344,7 +411,12 @@ pub(super) fn alias_command(state: &Shared, engine: &Engine, ctx: &Ctx, remove: 
         };
     }
     if matches!(name.as_str(), "alias" | "unalias") {
-        return sys_err(state, ctx.net, &ctx.buffer, "That name is taken by a built-in command");
+        return sys_err(
+            state,
+            ctx.net,
+            &ctx.buffer,
+            "That name is taken by a built-in command",
+        );
     }
     cfg.interface.aliases.insert(name.clone(), body.to_string());
     super::window::apply_config(state, engine, cfg);

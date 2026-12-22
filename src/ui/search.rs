@@ -92,7 +92,10 @@ pub(super) fn wire(state: &Shared) {
     row.append(&nav);
     row.append(&close);
     let clamp = adw::Clamp::builder().maximum_size(560).child(&row).build();
-    let bar = gtk::SearchBar::builder().child(&clamp).show_close_button(false).build();
+    let bar = gtk::SearchBar::builder()
+        .child(&clamp)
+        .show_close_button(false)
+        .build();
     bar.connect_entry(&entry);
     chat_box.prepend(&bar);
 
@@ -239,9 +242,10 @@ fn run(weak: &Weak<RefCell<State>>, s: &Search) {
     let mut it = buf.start_iter();
     while let Some((a, b)) = it.forward_search(&needle, flags, None) {
         buf.apply_tag_by_name("search", &a, &b);
-        inner
-            .matches
-            .push((buf.create_mark(None, &a, true), buf.create_mark(None, &b, false)));
+        inner.matches.push((
+            buf.create_mark(None, &a, true),
+            buf.create_mark(None, &b, false),
+        ));
         if inner.matches.len() >= MAX_MATCHES {
             break;
         }
@@ -269,7 +273,9 @@ fn step(weak: &Weak<RefCell<State>>, s: &Search, dir: i32) {
 
 fn show_current(state: &Shared, s: &Search) {
     let inner = s.inner.borrow();
-    let Some(buf) = inner.buffer.clone() else { return };
+    let Some(buf) = inner.buffer.clone() else {
+        return;
+    };
     let (start, end) = buf.bounds();
     buf.remove_tag_by_name("search-cur", &start, &end);
     let n = inner.matches.len();
@@ -280,7 +286,8 @@ fn show_current(state: &Shared, s: &Search) {
     }
     s.entry.remove_css_class("error");
     let more = if n >= MAX_MATCHES { "+" } else { "" };
-    s.count.set_label(&format!("{} of {n}{more}", inner.cur + 1));
+    s.count
+        .set_label(&format!("{} of {n}{more}", inner.cur + 1));
     let (a, b) = &inner.matches[inner.cur];
     buf.apply_tag_by_name("search-cur", &buf.iter_at_mark(a), &buf.iter_at_mark(b));
     if let Ok(st) = state.try_borrow() {
@@ -297,7 +304,9 @@ pub(super) fn lastlog(state: &Shared, net: NetId, buffer: &str, args: &str) {
     }
     let lines: Vec<String> = {
         let st = state.borrow();
-        let Some(b) = st.buffer(net, buffer) else { return };
+        let Some(b) = st.buffer(net, buffer) else {
+            return;
+        };
         let (s, e) = b.text.bounds();
         b.text
             .text(&s, &e, false)
@@ -315,10 +324,20 @@ pub(super) fn lastlog(state: &Shared, net: NetId, buffer: &str, args: &str) {
         &format!(
             "Lastlog “{}”: {total} line(s){}",
             args.trim(),
-            if total > shown.len() { " (showing the last 200)" } else { "" }
+            if total > shown.len() {
+                " (showing the last 200)"
+            } else {
+                ""
+            }
         ),
     );
     for l in shown {
-        print(state, net, buffer, &[Part::T("≡", "event"), Part::Tab, Part::T(l, "")], false);
+        print(
+            state,
+            net,
+            buffer,
+            &[Part::T("≡", "event"), Part::Tab, Part::T(l, "")],
+            false,
+        );
     }
 }

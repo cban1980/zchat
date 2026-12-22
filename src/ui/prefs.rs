@@ -132,7 +132,12 @@ fn build(config: &Config, on_apply: impl Fn(Config) + 'static) -> Built {
     let seen: Rc<RefCell<Option<Config>>> = Rc::new(RefCell::new(None));
     let closed = Rc::new(Cell::new(false));
     {
-        let (cfg, applied, on_apply, closed) = (cfg.clone(), applied.clone(), on_apply.clone(), closed.clone());
+        let (cfg, applied, on_apply, closed) = (
+            cfg.clone(),
+            applied.clone(),
+            on_apply.clone(),
+            closed.clone(),
+        );
         glib::timeout_add_local(std::time::Duration::from_millis(300), move || {
             if closed.get() {
                 return glib::ControlFlow::Break;
@@ -721,7 +726,11 @@ fn rebuild_palette(fb: &gtk::FlowBox, cfg: &Cfg, p: Palette) {
             Palette::Nicks => &c.appearance.colors.nicks,
             Palette::Mirc => &c.appearance.colors.mirc,
         };
-        let v = if v.is_empty() { theme_palette(p) } else { v.clone() };
+        let v = if v.is_empty() {
+            theme_palette(p)
+        } else {
+            v.clone()
+        };
         let n = match p {
             Palette::Nicks => v.len(),
             Palette::Mirc => 16,
@@ -2540,14 +2549,27 @@ fn appearance_page(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> adw::Preferenc
             true,
             |c| Some(&mut c.appearance.colors.unread_highlight),
         ),
-        ("Activity: low", Some("Joins, parts and other events (WeeChat style lists)"), false, |c| {
-            Some(&mut c.appearance.colors.hotlist_low)
+        (
+            "Activity: low",
+            Some("Joins, parts and other events (WeeChat style lists)"),
+            false,
+            |c| Some(&mut c.appearance.colors.hotlist_low),
+        ),
+        ("Activity: messages", None, false, |c| {
+            Some(&mut c.appearance.colors.hotlist_message)
         }),
-        ("Activity: messages", None, false, |c| Some(&mut c.appearance.colors.hotlist_message)),
-        ("Activity: private", None, false, |c| Some(&mut c.appearance.colors.hotlist_private)),
-        ("Activity: highlight", None, false, |c| Some(&mut c.appearance.colors.hotlist_highlight)),
-        ("Status bar background", None, true, |c| Some(&mut c.appearance.colors.bar_background)),
-        ("Status bar text", None, true, |c| Some(&mut c.appearance.colors.bar_foreground)),
+        ("Activity: private", None, false, |c| {
+            Some(&mut c.appearance.colors.hotlist_private)
+        }),
+        ("Activity: highlight", None, false, |c| {
+            Some(&mut c.appearance.colors.hotlist_highlight)
+        }),
+        ("Status bar background", None, true, |c| {
+            Some(&mut c.appearance.colors.bar_background)
+        }),
+        ("Status bar text", None, true, |c| {
+            Some(&mut c.appearance.colors.bar_foreground)
+        }),
     ];
     for (title, hint, allow_empty, f) in rows {
         colors.add(&color_row(cfg, title, hint, allow_empty, &refreshers, f));

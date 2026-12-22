@@ -29,7 +29,11 @@ pub(super) fn open(state: &Shared) {
         let st = state.borrow();
         let Some(b) = st.cur() else { return };
         let (s, e) = b.text.bounds();
-        (st.w.window.clone(), b.text.text(&s, &e, false).to_string(), b.name.clone())
+        (
+            st.w.window.clone(),
+            b.text.text(&s, &e, false).to_string(),
+            b.name.clone(),
+        )
     };
     let urls = collect(&text);
 
@@ -37,7 +41,9 @@ pub(super) fn open(state: &Shared) {
     list.add_css_class("boxed-list");
     list.set_selection_mode(gtk::SelectionMode::None);
     if urls.is_empty() {
-        let row = adw::ActionRow::builder().title("No links in this buffer").build();
+        let row = adw::ActionRow::builder()
+            .title("No links in this buffer")
+            .build();
         list.append(&row);
     }
     for u in &urls {
@@ -119,6 +125,9 @@ mod tests {
     #[test]
     fn newest_first_unique() {
         let t = "12:00 a https://a.example\n12:01 b see https://b.example and https://a.example";
-        assert_eq!(super::collect(t), vec!["https://a.example", "https://b.example"]);
+        assert_eq!(
+            super::collect(t),
+            vec!["https://a.example", "https://b.example"]
+        );
     }
 }

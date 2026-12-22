@@ -26,7 +26,6 @@ use gtk::{gdk, gio, glib};
 
 use super::commands::Ctx;
 use super::format;
-use zchat::interface::NotifyLevel;
 use super::theme::{self, nick_color_index, valid_color};
 use crate::config::{Behavior, Colors, Config, Identity, Network, TlsVerify};
 use crate::event::{AppEvent, ClientCommand, ConnectParams, NetCommand, NetEvent, NetId};
@@ -35,6 +34,7 @@ use crate::irc::tls::{normalize_fp, pretty_fp};
 use crate::logging::ChatLogger;
 use crate::scripting::ScriptEngine;
 use crate::tray::{TrayAction, TrayHandle, TrayState};
+use zchat::interface::NotifyLevel;
 
 /// Name of every network's status buffer (net 0's is the global one).
 pub(super) const STATUS: &str = "status";
@@ -423,7 +423,10 @@ pub fn build(
 
     let (win, hidden) = {
         let st = state.borrow();
-        (st.w.window.clone(), st.config.interface.start_hidden && st.tray.is_some())
+        (
+            st.w.window.clone(),
+            st.config.interface.start_hidden && st.tray.is_some(),
+        )
     };
     // Hidden: the tray (or a notification) brings it up later.
     if !hidden {
@@ -461,7 +464,9 @@ fn wire_window_state(state: &Shared) {
         let weak = Rc::downgrade(state);
         move |w: &adw::ApplicationWindow| {
             let Some(s) = weak.upgrade() else { return };
-            let Ok(mut st) = s.try_borrow_mut() else { return };
+            let Ok(mut st) = s.try_borrow_mut() else {
+                return;
+            };
             if !st.config.interface.remember_window_size {
                 return;
             }
@@ -513,7 +518,6 @@ fn build_widgets(app: &adw::Application) -> Widgets {
         .action_name("win.connect-default")
         .menu_model(&networks_menu)
         .build();
-
 
     let buffer_list = gtk::ListBox::new();
     buffer_list.set_selection_mode(gtk::SelectionMode::Single);
@@ -958,7 +962,6 @@ pub(super) fn apply_columns(state: &Shared) {
 // Buffer management
 // =========================================================================
 
-
 /// Create the buffer if needed. Never holds a borrow across GTK calls that
 /// may re-enter (row selection).
 pub(super) fn ensure_buffer(state: &Shared, net: NetId, name: &str, kind: BufKind) {
@@ -1043,7 +1046,14 @@ pub(super) fn ensure_buffer(state: &Shared, net: NetId, name: &str, kind: BufKin
         st.next_order += 1;
         // Saved manual order (/buffer move) first, then opening order.
         let id = super::layout::order_id(&st.net_name(net), name);
-        match st.config.appearance.layout.buffer_order.iter().position(|k| *k == id) {
+        match st
+            .config
+            .appearance
+            .layout
+            .buffer_order
+            .iter()
+            .position(|k| *k == id)
+        {
             Some(i) => i as u64 + 1,
             None => 1_000_000 + st.next_order,
         }
@@ -1309,7 +1319,8 @@ pub(super) fn refresh_users(state: &Shared) {
             }
             let row = gtk::ListBoxRow::builder().child(&row_box).build();
             row.set_widget_name(bare);
-            let away = st.act.is_away(b.net, bare) || st.nets.get(&b.net).is_some_and(|n| n.info.is_away(bare));
+            let away = st.act.is_away(b.net, bare)
+                || st.nets.get(&b.net).is_some_and(|n| n.info.is_away(bare));
             if away {
                 row.add_css_class("away");
                 row.set_tooltip_text(Some(&format!("{u} (away)")));
@@ -1327,7 +1338,11 @@ pub(super) fn apply_view_settings(state: &Shared) {
         let a = &st.config.appearance;
         let i = &st.config.interface;
         let compact = i.compact;
-        let below = if compact { a.line_spacing.max(0) } else { a.line_spacing.max(0) + 2 };
+        let below = if compact {
+            a.line_spacing.max(0)
+        } else {
+            a.line_spacing.max(0) + 2
+        };
         st.w.view.set_pixels_below_lines(below);
         st.w.view.set_pixels_inside_wrap(a.line_spacing.max(0) / 2);
         let colors = theme::colors();
@@ -1414,7 +1429,10 @@ pub(super) fn newline(text: &gtk::TextBuffer, iter: &mut gtk::TextIter) {
     let tags: Vec<gtk::TextTag> = prev
         .tags()
         .into_iter()
-        .filter(|t| t.name().is_some_and(|n| n == "filtered" || n.starts_with("sf:")))
+        .filter(|t| {
+            t.name()
+                .is_some_and(|n| n == "filtered" || n.starts_with("sf:"))
+        })
         .collect();
     if !tags.is_empty() {
         let start = text.iter_at_offset(offset);
@@ -1669,7 +1687,9 @@ fn prune_tags(text: &gtk::TextBuffer) -> i32 {
     let mut dead = Vec::new();
     table.foreach(|t| {
         let dynamic = t.name().is_some_and(|n| {
-            ["url:", "who:", "fg:", "bg:", "sf:"].iter().any(|p| n.starts_with(p))
+            ["url:", "who:", "fg:", "bg:", "sf:"]
+                .iter()
+                .any(|p| n.starts_with(p))
         });
         if dynamic {
             let mut it = text.start_iter();
@@ -1692,7 +1712,10 @@ fn is_emoji(c: char) -> bool {
 
 /// Joiners, variation selectors, keycaps and tag characters continue an emoji.
 fn is_emoji_glue(c: char) -> bool {
-    matches!(c as u32, 0x200D | 0xFE0E | 0xFE0F | 0x20E3 | 0xE0020..=0xE007F)
+    matches!(
+        c as u32,
+        0x200D | 0xFE0E | 0xFE0F | 0x20E3 | 0xE0020..=0xE007F
+    )
 }
 
 /// Split `s` into (text, is_emoji) runs.
@@ -1701,7 +1724,11 @@ fn emoji_runs(s: &str) -> Vec<(&str, bool)> {
     let mut start = 0;
     let mut cur: Option<bool> = None;
     for (i, c) in s.char_indices() {
-        let e = if is_emoji_glue(c) { cur.unwrap_or(false) } else { is_emoji(c) };
+        let e = if is_emoji_glue(c) {
+            cur.unwrap_or(false)
+        } else {
+            is_emoji(c)
+        };
         match cur {
             Some(prev) if prev != e => {
                 out.push((&s[start..i], prev));
@@ -1775,7 +1802,9 @@ fn insert_formatted(
         }
         for (run, emoji) in emoji_runs(&span.text) {
             if emoji {
-                let e = lazy_tag(text, "emoji", |t| t.set_scale(f64::from(emoji_percent) / 100.0));
+                let e = lazy_tag(text, "emoji", |t| {
+                    t.set_scale(f64::from(emoji_percent) / 100.0)
+                });
                 let mut with = refs.clone();
                 with.push(&e);
                 text.insert_with_tags(iter, run, &with);
@@ -1810,9 +1839,18 @@ use zchat::automation::is_ignored;
 /// Beep / sound / desktop notification for a highlight or private message
 /// in `buffer`. Muted buffers stay silent; nothing fires for the buffer you
 /// are looking at.
-fn notify(state: &Shared, bh: &Behavior, buffer: (NetId, &str), title: &str, body: &str, private: bool) {
+fn notify(
+    state: &Shared,
+    bh: &Behavior,
+    buffer: (NetId, &str),
+    title: &str,
+    body: &str,
+    private: bool,
+) {
     let st = state.borrow();
-    if st.replay_ts.is_some() || super::activity::level(&st, buffer.0, buffer.1) == NotifyLevel::Mute {
+    if st.replay_ts.is_some()
+        || super::activity::level(&st, buffer.0, buffer.1) == NotifyLevel::Mute
+    {
         return;
     }
     let focused = st.w.window.is_active() && st.w.window.is_visible();
@@ -1942,7 +1980,13 @@ fn update_title(st: &State) {
         .buffers
         .values()
         .filter(|b| b.kind == BufKind::Query || b.highlights > 0)
-        .map(|b| if b.kind == BufKind::Query { b.unread.max(b.highlights) } else { b.highlights })
+        .map(|b| {
+            if b.kind == BufKind::Query {
+                b.unread.max(b.highlights)
+            } else {
+                b.highlights
+            }
+        })
         .sum();
     let title = if hl > 0 && st.config.interface.title_unread_count {
         format!("({hl}) {base}")
@@ -1955,7 +1999,9 @@ fn update_title(st: &State) {
 }
 
 pub(super) fn update_tray(state: &Shared) {
-    let Ok(mut st) = state.try_borrow_mut() else { return };
+    let Ok(mut st) = state.try_borrow_mut() else {
+        return;
+    };
     update_title(&st);
     let Some(tray) = &st.tray else { return };
     let unread = st
@@ -2107,12 +2153,33 @@ fn script_view(ev: &AppEvent) -> Option<(&'static str, Vec<(&'static str, String
 fn display_modifier(state: &Shared, net: NetId, ev: AppEvent) -> Option<AppEvent> {
     let notice = matches!(ev, AppEvent::Notice { .. });
     match ev {
-        AppEvent::Privmsg { from, mask, target, text } | AppEvent::Notice { from, mask, target, text }
-            if !text.starts_with('\x01') || text.starts_with("\x01ACTION ") =>
-        {
-            let buffer = if is_channel(&target) { target.clone() } else { from.clone() };
-            let action = text.strip_prefix("\x01ACTION ").map(|t| t.trim_end_matches('\x01'));
-            let kind = if action.is_some() { "action" } else if notice { "notice" } else { "privmsg" };
+        AppEvent::Privmsg {
+            from,
+            mask,
+            target,
+            text,
+        }
+        | AppEvent::Notice {
+            from,
+            mask,
+            target,
+            text,
+        } if !text.starts_with('\x01') || text.starts_with("\x01ACTION ") => {
+            let buffer = if is_channel(&target) {
+                target.clone()
+            } else {
+                from.clone()
+            };
+            let action = text
+                .strip_prefix("\x01ACTION ")
+                .map(|t| t.trim_end_matches('\x01'));
+            let kind = if action.is_some() {
+                "action"
+            } else if notice {
+                "notice"
+            } else {
+                "privmsg"
+            };
             let info = [
                 ("type", kind.to_string()),
                 ("from", from.clone()),
@@ -2122,11 +2189,25 @@ fn display_modifier(state: &Shared, net: NetId, ev: AppEvent) -> Option<AppEvent
             ];
             let body = action.unwrap_or(&text);
             let out = crate::scripting::modify("display", net, &buffer, body, &info)?;
-            let text = if action.is_some() { format!("\x01ACTION {out}\x01") } else { out };
-            Some(if notice {
-                AppEvent::Notice { from, mask, target, text }
+            let text = if action.is_some() {
+                format!("\x01ACTION {out}\x01")
             } else {
-                AppEvent::Privmsg { from, mask, target, text }
+                out
+            };
+            Some(if notice {
+                AppEvent::Notice {
+                    from,
+                    mask,
+                    target,
+                    text,
+                }
+            } else {
+                AppEvent::Privmsg {
+                    from,
+                    mask,
+                    target,
+                    text,
+                }
             })
         }
         other => Some(other),
@@ -2198,11 +2279,17 @@ fn merge_modes(cur: &str, change: &str) -> String {
 /// Remember that zchat itself asked for `target`'s modes, so the reply
 /// only updates the status bar instead of being printed.
 pub(super) fn quiet_query(state: &Shared, net: NetId, target: &str) {
-    state.borrow_mut().quiet_modes.insert(format!("{net}/{}", target.to_lowercase()));
+    state
+        .borrow_mut()
+        .quiet_modes
+        .insert(format!("{net}/{}", target.to_lowercase()));
 }
 
 fn take_quiet(state: &Shared, net: NetId, target: &str) -> bool {
-    state.borrow_mut().quiet_modes.remove(&format!("{net}/{}", target.to_lowercase()))
+    state
+        .borrow_mut()
+        .quiet_modes
+        .remove(&format!("{net}/{}", target.to_lowercase()))
 }
 
 fn track_chan_modes(state: &Shared, net: NetId, chan: &str, modes: &str) {
@@ -2217,7 +2304,14 @@ fn ev_line(state: &Shared, net: NetId, buffer: &str, glyph: &str, text: &str) {
     ev_line_ex(state, net, buffer, glyph, text, None);
 }
 
-fn ev_line_ex(state: &Shared, net: NetId, buffer: &str, glyph: &str, text: &str, hide: Option<&str>) {
+fn ev_line_ex(
+    state: &Shared,
+    net: NetId,
+    buffer: &str,
+    glyph: &str,
+    text: &str,
+    hide: Option<&str>,
+) {
     print_ex(
         state,
         net,
@@ -2428,8 +2522,15 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
             if let Some(n) = c.network_mut(&network) {
                 // Trust on *first* use only: a network that already has pins
                 // never gets another one added behind the user's back.
-                if n.tls_fingerprints.iter().any(|f| !normalize_fp(f).is_empty()) {
-                    if !n.tls_fingerprints.iter().any(|f| normalize_fp(f) == fingerprint) {
+                if n.tls_fingerprints
+                    .iter()
+                    .any(|f| !normalize_fp(f).is_empty())
+                {
+                    if !n
+                        .tls_fingerprints
+                        .iter()
+                        .any(|f| normalize_fp(f) == fingerprint)
+                    {
                         sys_err(
                             state,
                             net,
@@ -2580,7 +2681,8 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
             let private = !is_channel(&target);
             let buf = if !private {
                 target.clone()
-            } else if bh.open_query_on_privmsg && super::activity::may_open_query(state, net, &from) {
+            } else if bh.open_query_on_privmsg && super::activity::may_open_query(state, net, &from)
+            {
                 from.clone()
             } else {
                 STATUS.to_string()
@@ -2779,7 +2881,8 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
             if mine && !replaying {
                 switch_to(state, net, &channel);
             }
-            let netjoin = !mine && !replaying && super::activity::netjoin(state, net, &who, &channel);
+            let netjoin =
+                !mine && !replaying && super::activity::netjoin(state, net, &who, &channel);
             if !eaten && !netjoin && (mine || bh.show_joins_parts) {
                 let hide = super::activity::smart_filtered(&state.borrow(), net, &channel, &who);
                 ev_line_ex(
@@ -2812,7 +2915,14 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                     .map(|r| format!(" ({r})"))
                     .unwrap_or_default();
                 let hide = super::activity::smart_filtered(&state.borrow(), net, &channel, &who);
-                ev_line_ex(state, net, &channel, "←", &format!("{who} left{r}"), hide.then_some(""));
+                ev_line_ex(
+                    state,
+                    net,
+                    &channel,
+                    "←",
+                    &format!("{who} left{r}"),
+                    hide.then_some(""),
+                );
             }
             refresh_if_current(state, net, &channel);
         }
@@ -2875,7 +2985,12 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                     }
                 }
                 if !eaten {
-                    sys(state, net, STATUS, &format!("Mode change [{modes}] for {target}"));
+                    sys(
+                        state,
+                        net,
+                        STATUS,
+                        &format!("Mode change [{modes}] for {target}"),
+                    );
                 }
             }
         }
@@ -2903,7 +3018,14 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                         .filter(|r| !r.is_empty())
                         .map(|r| format!(" ({r})"))
                         .unwrap_or_default();
-                    ev_line_ex(state, net, ch, "←", &format!("{who} quit{r}"), hide.then_some(""));
+                    ev_line_ex(
+                        state,
+                        net,
+                        ch,
+                        "←",
+                        &format!("{who} quit{r}"),
+                        hide.then_some(""),
+                    );
                 }
             }
             if let Some(servers) = split.filter(|_| !eaten && bh.show_quits) {
@@ -3071,12 +3193,16 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                 let f: Vec<&str> = text.split_whitespace().collect();
                 if f.len() >= 5 {
                     if let Some(ns) = state.borrow_mut().nets.get_mut(&net) {
-                        ns.hosts.insert(f[4].to_lowercase(), format!("{}@{}", f[1], f[2]));
+                        ns.hosts
+                            .insert(f[4].to_lowercase(), format!("{}@{}", f[1], f[2]));
                     }
                 }
                 // Flags: H(ere) / G(one).
                 if let Some(flags) = f.get(5) {
-                    state.borrow_mut().act.set_away(net, f[4], flags.starts_with('G'));
+                    state
+                        .borrow_mut()
+                        .act
+                        .set_away(net, f[4], flags.starts_with('G'));
                     refresh_users_soon(state);
                 }
             }
@@ -3113,7 +3239,11 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                         ns.away = code == 306;
                     }
                     super::layout::schedule(state);
-                    let msg = if code == 306 { "You have been marked as away" } else { "You are no longer marked as away" };
+                    let msg = if code == 306 {
+                        "You have been marked as away"
+                    } else {
+                        "You are no longer marked as away"
+                    };
                     sys(state, net, STATUS, msg);
                 }
                 221 => {
@@ -3123,7 +3253,12 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                     super::layout::schedule(state);
                     let me = state.borrow().nick(net);
                     if !take_quiet(state, net, &me) {
-                        sys(state, net, STATUS, &format!("Your user modes: {}", text.trim()));
+                        sys(
+                            state,
+                            net,
+                            STATUS,
+                            &format!("Your user modes: {}", text.trim()),
+                        );
                     }
                 }
                 324 => {
@@ -3137,8 +3272,18 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                         super::layout::schedule(state);
                         if !take_quiet(state, net, chan) {
                             let line = text.split_once(' ').map_or("", |x| x.1).trim().to_string();
-                            let target = if state.borrow().buffer(net, chan).is_some() { chan.to_string() } else { current_name(state) };
-                            ev_line(state, net, &target, "•", &format!("Modes for {chan}: {line}"));
+                            let target = if state.borrow().buffer(net, chan).is_some() {
+                                chan.to_string()
+                            } else {
+                                current_name(state)
+                            };
+                            ev_line(
+                                state,
+                                net,
+                                &target,
+                                "•",
+                                &format!("Modes for {chan}: {line}"),
+                            );
                         }
                     }
                 }
@@ -3174,7 +3319,10 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
         }
         AppEvent::Monitor { nick, online } => {
             if !eaten && !replaying {
-                let text = format!("Notify: {nick} is {}", if online { "online" } else { "offline" });
+                let text = format!(
+                    "Notify: {nick} is {}",
+                    if online { "online" } else { "offline" }
+                );
                 sys(state, net, STATUS, &text);
                 let cur = current_name(state);
                 if cur != STATUS {
@@ -3182,7 +3330,14 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                 }
                 if online {
                     let network = state.borrow().net_name(net);
-                    notify(state, &bh, (net, STATUS), &format!("{nick} is online"), &network, true);
+                    notify(
+                        state,
+                        &bh,
+                        (net, STATUS),
+                        &format!("{nick} is online"),
+                        &network,
+                        true,
+                    );
                 }
             }
         }
@@ -3194,15 +3349,28 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                     .values_mut()
                     .filter(|b| b.net == net)
                     .filter_map(|b| {
-                        let gone: Vec<String> =
-                            keys.iter().filter_map(|k| b.users.remove(k)).map(|u| strip_prefix(&u).to_string()).collect();
+                        let gone: Vec<String> = keys
+                            .iter()
+                            .filter_map(|k| b.users.remove(k))
+                            .map(|u| strip_prefix(&u).to_string())
+                            .collect();
                         (!gone.is_empty()).then(|| (b.name.clone(), gone))
                     })
                     .collect()
             };
             if !eaten && bh.show_quits {
                 for (ch, gone) in &chans {
-                    ev_line(state, net, ch, "⇹", &format!("Netsplit {servers}: {} quit ({})", gone.len(), gone.join(", ")));
+                    ev_line(
+                        state,
+                        net,
+                        ch,
+                        "⇹",
+                        &format!(
+                            "Netsplit {servers}: {} quit ({})",
+                            gone.len(),
+                            gone.join(", ")
+                        ),
+                    );
                 }
             }
             refresh_users(state);
@@ -3510,10 +3678,11 @@ fn refresh_if_current(state: &Shared, net: NetId, channel: &str) {
 fn forget_host_if_gone(state: &Shared, net: NetId, nick: &str) {
     let k = nick.to_lowercase();
     let mut st = state.borrow_mut();
-    let seen = st
-        .buffers
-        .values()
-        .any(|b| b.net == net && (b.users.contains_key(&k) || (b.kind == BufKind::Query && b.name.eq_ignore_ascii_case(nick))));
+    let seen = st.buffers.values().any(|b| {
+        b.net == net
+            && (b.users.contains_key(&k)
+                || (b.kind == BufKind::Query && b.name.eq_ignore_ascii_case(nick)))
+    });
     if let Some(ns) = st.nets.get_mut(&net) {
         if !seen {
             ns.hosts.remove(&k);
@@ -3529,7 +3698,9 @@ fn forget_host_if_gone(state: &Shared, net: NetId, nick: &str) {
 /// one rebuild instead of one per line.
 pub(super) fn refresh_users_soon(state: &Shared) {
     {
-        let Ok(mut st) = state.try_borrow_mut() else { return };
+        let Ok(mut st) = state.try_borrow_mut() else {
+            return;
+        };
         if std::mem::replace(&mut st.act.users_pending, true) {
             return;
         }
@@ -3559,7 +3730,9 @@ pub(super) fn send_to(state: &Shared, net: NetId, cmd: ClientCommand) {
         ClientCommand::Raw(_) | ClientCommand::Privmsg { .. } | ClientCommand::Notice { .. } => {
             let line = cmd.to_line().unwrap_or_default();
             let target = match &cmd {
-                ClientCommand::Privmsg { target, .. } | ClientCommand::Notice { target, .. } => target.clone(),
+                ClientCommand::Privmsg { target, .. } | ClientCommand::Notice { target, .. } => {
+                    target.clone()
+                }
                 _ => STATUS.to_string(),
             };
             match crate::scripting::modify("send", net, &target, &line, &[]) {
@@ -3816,9 +3989,18 @@ pub(super) fn trust_cert(state: &Shared, engine: &Engine, net: NetId, fp: Option
     let Some(n) = cfg.network_mut(&name) else {
         return sys_err(state, net, STATUS, &format!("{name} is not a configured network — add it in the Network List to pin certificates."));
     };
-    let old: Vec<String> = n.tls_fingerprints.iter().map(|f| pretty_fp(&normalize_fp(f))).collect();
+    let old: Vec<String> = n
+        .tls_fingerprints
+        .iter()
+        .map(|f| pretty_fp(&normalize_fp(f)))
+        .collect();
     if n.tls_fingerprints.iter().any(|f| normalize_fp(f) == fp) {
-        return sys(state, net, STATUS, &format!("{} is already pinned for {name}.", pretty_fp(&fp)));
+        return sys(
+            state,
+            net,
+            STATUS,
+            &format!("{} is already pinned for {name}.", pretty_fp(&fp)),
+        );
     }
     n.tls_fingerprints.push(pretty_fp(&fp));
     if n.tls_verify == TlsVerify::Insecure {
@@ -3935,7 +4117,10 @@ fn wire_window_actions(state: &Shared, engine: &Engine) {
     }
     {
         let state = state.clone();
-        add("jump-activity", Box::new(move || super::input::jump_to_activity(&state)));
+        add(
+            "jump-activity",
+            Box::new(move || super::input::jump_to_activity(&state)),
+        );
     }
     {
         let state = state.clone();
@@ -4161,7 +4346,10 @@ fn ctcp_reply(cmd: &str, args: &str, version: &str) -> Option<String> {
                 format!("PING {token}")
             }
         }
-        "TIME" => format!("TIME {}", chrono::Local::now().format("%a %b %d %H:%M:%S %Y")),
+        "TIME" => format!(
+            "TIME {}",
+            chrono::Local::now().format("%a %b %d %H:%M:%S %Y")
+        ),
         "CLIENTINFO" => "CLIENTINFO ACTION CLIENTINFO PING TIME VERSION".into(),
         _ => return None,
     })
@@ -4176,7 +4364,11 @@ fn ctcp_reply_text(from: &str, body: &str, now_us: i64) -> String {
         if let Ok(sent) = rest.trim().parse::<i64>() {
             let ms = (now_us - sent) / 1000;
             if (0..3_600_000).contains(&ms) {
-                return format!("CTCP PING reply from {from}: {}.{:03} s", ms / 1000, ms % 1000);
+                return format!(
+                    "CTCP PING reply from {from}: {}.{:03} s",
+                    ms / 1000,
+                    ms % 1000
+                );
             }
         }
     }
@@ -4193,16 +4385,27 @@ mod tests {
     fn ctcp_replies() {
         use super::{ctcp_reply, ctcp_reply_text};
         assert_eq!(ctcp_reply("PING", "123", "").as_deref(), Some("PING 123"));
-        assert_eq!(ctcp_reply("VERSION", "", " custom ").as_deref(), Some("VERSION custom"));
-        assert!(ctcp_reply("VERSION", "", "").unwrap().starts_with("VERSION zchat "));
+        assert_eq!(
+            ctcp_reply("VERSION", "", " custom ").as_deref(),
+            Some("VERSION custom")
+        );
+        assert!(ctcp_reply("VERSION", "", "")
+            .unwrap()
+            .starts_with("VERSION zchat "));
         assert!(ctcp_reply("TIME", "", "").unwrap().starts_with("TIME "));
         assert_eq!(ctcp_reply("DCC", "SEND x", ""), None);
-        assert_eq!(ctcp_reply("PING", &"9".repeat(500), "").unwrap().len(), 5 + 64);
+        assert_eq!(
+            ctcp_reply("PING", &"9".repeat(500), "").unwrap().len(),
+            5 + 64
+        );
         assert_eq!(
             ctcp_reply_text("bob", "PING 1000000", 1_250_000),
             "CTCP PING reply from bob: 0.250 s"
         );
-        assert_eq!(ctcp_reply_text("bob", "PING abc", 0), "CTCP PING reply from bob: abc");
+        assert_eq!(
+            ctcp_reply_text("bob", "PING abc", 0),
+            "CTCP PING reply from bob: abc"
+        );
         assert_eq!(
             ctcp_reply_text("bob", "VERSION irssi 1.4", 0),
             "CTCP VERSION reply from bob: irssi 1.4"
