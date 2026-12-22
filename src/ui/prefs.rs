@@ -17,7 +17,7 @@ use gtk::{gdk, gio, glib, pango};
 
 use crate::config::{
     Colors, Config, IpFamily, MenuItem, Menus, Network, ProxyType, SaslMechanism, ServerAddr,
-    ThemeMode, TlsVerify, TlsVersion, COMMON_ENCODINGS, DEFAULT_CAPS,
+    TlsVerify, TlsVersion, COMMON_ENCODINGS, DEFAULT_CAPS,
 };
 
 type Cfg = Rc<RefCell<Config>>;
@@ -594,8 +594,16 @@ where
         let set_subtitle = set_subtitle.clone();
         move || {
             let value = read(&cfg, &*f).unwrap_or_default();
+            let shown = if value.is_empty() {
+                // Not overridden: show the active theme's color.
+                let mut tc = Config::default();
+                tc.appearance.colors = (*super::theme::base_colors()).clone();
+                f(&mut tc).cloned().unwrap_or_default()
+            } else {
+                value.clone()
+            };
             guard.set(true);
-            button.set_rgba(&css_to_rgba(&value));
+            button.set_rgba(&css_to_rgba(&shown));
             guard.set(false);
             set_subtitle(&value);
         }
@@ -620,7 +628,9 @@ where
     row.add_suffix(&button);
     row.set_activatable_widget(Some(&button));
 
-    if allow_empty {
+    // Every color can follow the theme now; `allow_empty` is kept for callers.
+    let _ = allow_empty;
+    {
         let reset = gtk::Button::builder()
             .icon_name("edit-clear-symbolic")
             .tooltip_text("Reset to theme")
@@ -667,9 +677,24 @@ const MIRC_NAMES: [&str; 16] = [
 ];
 
 fn palette_vec(c: &mut Config, p: Palette) -> &mut Vec<String> {
-    match p {
+    let theme = theme_palette(p);
+    let v = match p {
         Palette::Nicks => &mut c.appearance.colors.nicks,
         Palette::Mirc => &mut c.appearance.colors.mirc,
+    };
+    // An empty override follows the theme; editing starts from its palette.
+    if v.is_empty() {
+        *v = theme;
+    }
+    v
+}
+
+/// The active theme's own palette.
+fn theme_palette(p: Palette) -> Vec<String> {
+    let c = super::theme::base_colors();
+    match p {
+        Palette::Nicks => c.nicks.clone(),
+        Palette::Mirc => c.mirc.clone(),
     }
 }
 
@@ -690,15 +715,19 @@ fn palette_flowbox() -> gtk::FlowBox {
 fn rebuild_palette(fb: &gtk::FlowBox, cfg: &Cfg, p: Palette) {
     fb.remove_all();
     let (values, count) = {
-        let mut c = cfg.borrow_mut();
-        let v = palette_vec(&mut c, p).clone();
+        let c = cfg.borrow();
+        let v = match p {
+            Palette::Nicks => &c.appearance.colors.nicks,
+            Palette::Mirc => &c.appearance.colors.mirc,
+        };
+        let v = if v.is_empty() { theme_palette(p) } else { v.clone() };
         let n = match p {
             Palette::Nicks => v.len(),
             Palette::Mirc => 16,
         };
         (v, n)
     };
-    let mirc_defaults = Colors::default().mirc;
+    let mirc_defaults = theme_palette(Palette::Mirc);
     for i in 0..count {
         let value = values
             .get(i)
@@ -721,7 +750,7 @@ fn rebuild_palette(fb: &gtk::FlowBox, cfg: &Cfg, p: Palette) {
             let mut c = cfg.borrow_mut();
             let v = palette_vec(&mut c, p);
             if matches!(p, Palette::Mirc) && v.len() < 16 {
-                let defaults = Colors::default().mirc;
+                let defaults = theme_palette(Palette::Mirc);
                 let start = v.len();
                 v.extend(defaults.into_iter().skip(start));
             }
@@ -2442,16 +2471,7 @@ fn multiline_editor(initial: &str, on_change: impl Fn(&str) + 'static) -> gtk::W
 fn appearance_page(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> adw::PreferencesPage {
     let page = page("Appearance", "applications-graphics-symbolic");
 
-    let theme = group("Theme", None);
-    theme.add(&combo_row(
-        cfg,
-        "Color scheme",
-        Some("“Follow system” matches your GTK/desktop theme"),
-        &ThemeMode::ALL,
-        ThemeMode::label,
-        g!(appearance.theme),
-    ));
-    page.add(&theme);
+    super::prefs_theme::add_groups(&page, dialog, cfg);
 
     // Colors
     let refreshers: Refreshers = Rc::new(RefCell::new(Vec::new()));
@@ -2559,10 +2579,13 @@ fn appearance_page(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> adw::Preferenc
         add.connect_clicked(move |_| {
             {
                 let mut c = cfg.borrow_mut();
-                let defaults = Colors::default().nicks;
-                let n = c.appearance.colors.nicks.len();
-                let next = defaults[n % defaults.len()].clone();
-                c.appearance.colors.nicks.push(next);
+                let defaults = theme_palette(Palette::Nicks);
+                let nicks = palette_vec(&mut c, Palette::Nicks);
+                let next = defaults
+                    .get(nicks.len() % defaults.len().max(1))
+                    .cloned()
+                    .unwrap_or_else(|| "#888888".into());
+                nicks.push(next);
             }
             rebuild_palette(&fb, &cfg, Palette::Nicks);
         });
@@ -2574,7 +2597,8 @@ fn appearance_page(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> adw::Preferenc
             let changed = {
                 let mut c = cfg.borrow_mut();
                 // Keep at least one color so nick coloring has something to use.
-                c.appearance.colors.nicks.len() > 1 && c.appearance.colors.nicks.pop().is_some()
+                let nicks = palette_vec(&mut c, Palette::Nicks);
+                nicks.len() > 1 && nicks.pop().is_some()
             };
             if changed {
                 rebuild_palette(&fb, &cfg, Palette::Nicks);
@@ -2598,8 +2622,8 @@ fn appearance_page(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> adw::Preferenc
     // Reset
     let reset_group = group("", None);
     let reset_row = adw::ActionRow::builder()
-        .title("Reset colors to defaults")
-        .subtitle("Restores every color, the nick palette and the mIRC palette")
+        .title("Reset colors to theme")
+        .subtitle("Clears your color overrides so every color, the nick palette and the mIRC palette follow the theme")
         .build();
     let reset = gtk::Button::builder()
         .label("Reset")
@@ -2620,7 +2644,7 @@ fn appearance_page(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> adw::Preferenc
             confirm(
                 &dialog,
                 "Reset colors?",
-                "All colors and palettes will be restored to their defaults.",
+                "Your color overrides will be removed; everything follows the selected theme.",
                 "Reset",
                 move || {
                     cfg.borrow_mut().appearance.colors = Colors::default();

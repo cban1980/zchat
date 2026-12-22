@@ -9,3 +9,6 @@
 /pkg/
 /src/zchat/
 *.pkg.tar.*
+
+# Claude Code local state (worktrees, personal settings)
+/.claude/

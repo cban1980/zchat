@@ -117,6 +117,7 @@ pub(super) const BUILTIN_HELP: &[(&str, &str)] = &[
         "define a command: $1…$9, $2- (rest), $*, $nick, $chan, $network; ; separates commands",
     ),
     ("/prefs", "open Preferences"),
+    ("/theme [name|list|reload]", "show, switch or reload color themes"),
     ("/core", "bouncer core settings and server setup"),
     (
         "/autoop [list|add|del] [#chan]",
@@ -1161,6 +1162,7 @@ pub(super) fn run_command(state: &Shared, engine: &Engine, ctx: &Ctx, cmd: &str,
             }
             open_url(state, args);
         }
+        "theme" => super::theme::command(state, engine, ctx.net, &ctx.buffer, args),
         "prefs" | "preferences" | "settings" => match args.split_whitespace().next() {
             Some(page) => super::window::open_preferences_page(state, engine, page),
             None => open_preferences(state, engine),
