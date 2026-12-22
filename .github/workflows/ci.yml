@@ -36,4 +36,47 @@ jobs:
       - name: Build headless core (no GTK)
         run: cargo build --no-default-features --bin zchat-core
       - name: Check example scripts
-        run: for f in scripts/*.rb; do ruby -c "$f"; done
+        run: for f in data/scripts/*.rb data/prelude.rb data/script_host.rb; do ruby -wc "$f"; done
+
+  # The embedded backend linked against several Rubies. Debian trixie images
+  # (official ruby:<v>-trixie) ship libadwaita >= 1.6.
+  embedded-ruby:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ["3.2", "3.3", "3.4"]
+    container: ruby:${{ matrix.ruby }}-trixie
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libclang-dev clang pkg-config build-essential curl ca-certificates git
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v4
+      - name: Build against Ruby ${{ matrix.ruby }}
+        run: ruby -v && cargo build --bin zchat
+      - name: Test
+        run: cargo test --bin zchat
+
+  # The prelude and the external backend's host script on every supported
+  # Ruby (no GTK needed: they run in plain ruby with stubs / over the
+  # JSON protocol).
+  ruby-scripts:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby: ["3.0", "3.1", "3.2", "3.3", "3.4"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+      - name: Syntax
+        run: for f in data/prelude.rb data/script_host.rb data/scripts/*.rb; do ruby -wc "$f"; done
+      - name: Prelude tests
+        run: ruby src/scripting/prelude_test.rb
+      - name: External host protocol tests
+        run: ruby src/scripting/host_test.rb

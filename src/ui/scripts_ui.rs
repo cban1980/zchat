@@ -475,7 +475,7 @@ fn refresh(ui: &Rc<Ui>) {
         let installed = scripts.iter().any(|s| s.name == ex.name());
         let r = adw::ActionRow::builder()
             .title(ex.name())
-            .subtitle(ex.description())
+            .subtitle(glib::markup_escape_text(&ex.description()))
             .build();
         if installed {
             let l = gtk::Label::new(Some("Installed"));

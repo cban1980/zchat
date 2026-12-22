@@ -161,7 +161,8 @@ impl External {
         write_private(&prelude, &self.prelude)?;
         let mut child = Command::new("sh")
             .arg("-c")
-            .arg(format!("exec {} \"$@\"", self.cmd))
+            // `env` so the command may start with VAR=value assignments.
+            .arg(format!("exec env {} \"$@\"", self.cmd))
             .arg("zchat-ruby")
             .arg(&host)
             .arg(&prelude)

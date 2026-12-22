@@ -642,7 +642,7 @@ module Zchat
     end
 
     def __report(owner, where, e)
-      trace = (e.backtrace || []).reject { |l| l.include?("(zchat prelude)") }.first(8)
+      trace = (e.backtrace || []).reject { |l| l.match?(/\(zchat prelude\)|script_host\.rb|<internal:/) }.first(8)
       who = owner || "console"
       msg = "#{e.class}: #{e.message}"
       __log("error", who, "#{where}: #{msg}\n" + trace.map { |l| "    #{l}" }.join("\n"))

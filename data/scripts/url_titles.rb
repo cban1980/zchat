@@ -20,7 +20,7 @@ Zchat.on(:privmsg) do |ev|
   next unless only.empty? || only.include?(chan.downcase)
 
   network = ev[:network]
-  ev[:text].scan(%r{https?://[^\s<>"\x00-\x1f]+}).first(2).each do |url|
+  ev[:text].scan(%r{https?://[^\s<>"[:cntrl:]]+}).first(2).each do |url|
     host = url[%r{\Ahttps?://([^/:?#]+)}, 1].to_s.downcase
     next if cfg[:ignore_hosts].split.include?(host)
     stamps.reject! { |t| Time.now - t > 60 }
