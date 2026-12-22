@@ -569,6 +569,82 @@ mod tests {
         assert_eq!(reconnect_delay(600, 3), 600);
     }
 
+    /// Drive the real I/O loop against a scripted fake server: CAP,
+    /// registration, autojoin, then a dropped connection and the rejoin.
+    #[tokio::test]
+    async fn registers_autojoins_and_rejoins_after_reconnect() {
+        use crate::config::{Config, Network, ServerAddr};
+        use tokio::io::AsyncBufReadExt;
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let net = Network {
+            name: "test".into(),
+            servers: vec![ServerAddr::new("127.0.0.1", port, false)],
+            autojoin: vec!["#a".into()],
+            reconnect_delay_secs: 1,
+            flood_interval_ms: 0,
+            ..Network::default()
+        };
+        let mut params = ConnectParams::new(&Config::default(), &net);
+        params.nick = "me".into();
+        let (cmd_tx, cmd_rx) = async_channel::unbounded();
+        let (ev_tx, ev_rx) = async_channel::unbounded();
+        tokio::spawn(run(cmd_rx, ev_tx));
+        cmd_tx
+            .send((1, ClientCommand::Connect(params)))
+            .await
+            .unwrap();
+
+        let deadline = Duration::from_secs(10);
+        for round in 0..2 {
+            let (sock, _) = timeout(deadline, listener.accept()).await.unwrap().unwrap();
+            let (r, mut w) = sock.into_split();
+            let mut lines = BufReader::new(r).lines();
+            macro_rules! next {
+                () => {
+                    timeout(deadline, lines.next_line())
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .unwrap()
+                };
+            }
+            assert_eq!(next!(), "CAP LS 302");
+            assert_eq!(next!(), "NICK me");
+            assert!(next!().starts_with("USER "));
+            w.write_all(b":srv CAP * LS :server-time foo\r\n").await.unwrap();
+            assert_eq!(next!(), "CAP REQ :server-time");
+            w.write_all(b":srv CAP me ACK :server-time\r\n").await.unwrap();
+            assert_eq!(next!(), "CAP END");
+            w.write_all(b":srv 001 me :hi\r\n:srv 376 me :end\r\n")
+                .await
+                .unwrap();
+            let join = loop {
+                let l = next!();
+                if l.starts_with("JOIN") {
+                    break l;
+                }
+            };
+            if round == 0 {
+                assert_eq!(join, "JOIN #a");
+                w.write_all(b":me!u@h JOIN #b\r\n").await.unwrap();
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            } else {
+                // #b was joined by hand before the drop: rejoined too.
+                assert_eq!(join, "JOIN #a,#b");
+            }
+        }
+        let mut seen = Vec::new();
+        while let Ok((1, ev)) = ev_rx.try_recv() {
+            seen.push(ev);
+        }
+        assert!(seen.iter().any(|e| matches!(e, AppEvent::Registered { .. })));
+        assert!(seen.iter().any(|e| matches!(e, AppEvent::Reconnecting { attempt: 1, .. })));
+        cmd_tx.send((1, ClientCommand::Disconnect)).await.unwrap();
+    }
+
     #[tokio::test]
     async fn oversized_lines_are_capped() {
         let data = format!("{}\nPING :x\r\n", "a".repeat(MAX_LINE * 2));
