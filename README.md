@@ -16,6 +16,7 @@ An XChat/HexChat-style IRC client written in Rust, with a GTK4 + libadwaita UI a
 - **Channel settings window:** modes, topic, members with hostnames, per-channel auto-op lists and the ban list in one place
 - **Bouncer core:** a headless `zchat-core` on your server stays connected and keeps backlog, reached over SSH (Quassel-style)
 - **Desktop integration:** tray icon (StatusNotifierItem) with unread/highlight counts, close-to-tray, waybar status file
+- **Modern conveniences:** read marker and jump-to-unread, search in buffer (`Ctrl+F`, `/lastlog`), per-buffer notification levels (all / highlights / muted), smart join/part filter, collapsed netsplits, a `/list` channel browser, a links list, `/alias`, highlight regexes, paste protection, multi-line input, per-buffer input history and drafts, away nicks dimmed, unread count in the window title, zoom
 - Channel and query buffers, member list, nick coloring, mIRC color/format rendering, highlights, ignore list, desktop notifications, optional logging
 - Dark by default; `appearance.theme = "system"` follows the desktop / GTK color scheme
 - License: GPL-2.0-or-later
@@ -183,7 +184,7 @@ Note that setting `menus.nick` replaces the whole default list for that context,
 
 ## Layout
 
-The window layout follows WeeChat; everything else (commands, keys, how messages look) stays zchat's own. All of it is in **Preferences → Layout** and `[appearance.layout]`.
+The window layout follows WeeChat; everything else (commands, keys, how messages look) stays zchat's own. All of it is in **Preferences → Interface** and `[appearance.layout]`.
 
 - **Buffer list:** numbered buffers, channels and queries indented under their network (`buflist_grouping = "tree"`) or one flat list. Sort by `number` (opening order, change it with `/buffer move <n>`; the order is saved), `name` or `activity`.
 - **Row format** (`buflist_format`, WeeChat style only): `${number}`, `${indent}`, `${nick_prefix}` (your mode in the channel), `${name}`, `${short_name}`, `${network}`, `${type}`, `${hotlist}`. Default: `${number}${indent}${nick_prefix}${name} ${hotlist}`.
@@ -193,6 +194,33 @@ The window layout follows WeeChat; everything else (commands, keys, how messages
 - **Style:** `style = "weechat"` (default) gives compact, text-only, numbered lists in the chat font; `"modern"` uses icons, avatars and badges.
 - The channel topic is the header subtitle (`show_topic_bar`); nicks are right-aligned in a column (`align_nicks`, `nick_column_width`, `nick_max_width`); day separators (`show_day_separators`).
 - WHOIS / WHOWAS replies are printed in the window you are currently looking at.
+
+## Interface and notifications
+
+**Preferences → Interface** holds everything about how the window looks and behaves (chat view, nicks, joins/parts, buffer list, nick list, header and status bar, input, window and tray); **Preferences → Notifications** holds highlights, desktop notifications, sound and per-buffer levels. Every setting applies right away, while the dialog is open. The settings live in `[interface]` (plus the older `[appearance]`/`[behavior]` keys):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `compact` | `false` | Tighter margins, rows and input bar |
+| `zoom_percent` | `100` | Chat text zoom (`Ctrl+Plus` / `Ctrl+Minus` / `Ctrl+0`) |
+| `emoji_size_percent` | `120` | Emoji size relative to the text |
+| `nick_align_right` | `true` | Right-align nicks in the nick column |
+| `show_read_marker` | `true` | A "new messages" line where you left each buffer |
+| `smart_filter`, `smart_filter_minutes` | `false`, `10` | Hide joins/parts/quits of people who haven't spoken in that many minutes |
+| `collapse_netsplits` | `true` | One line per netsplit / netjoin instead of one per user |
+| `highlight_regex` | `[]` | Extra highlight patterns (case-insensitive regexes) |
+| `sound`, `sound_file` | `false`, `""` | Play a sound on highlights and private messages (empty: the desktop's message sound) |
+| `notify_when_focused` | `false` | Notify for other buffers even while zchat is focused |
+| `notify_show_text` | `true` | Put the message text in notifications |
+| `title_unread_count` | `true` | `(3) #chan — zchat` in the window title |
+| `paste_confirm_lines` | `3` | Ask before sending a paste of this many lines (`0` = never; a paste starting with `/` always asks) |
+| `history_per_buffer`, `keep_drafts` | `true`, `true` | Input history and unsent text per buffer |
+| `start_hidden` | `false` | Start in the tray |
+| `remember_window_size` | `true` | Restore size and maximized state (`window_width`, `window_height`, `window_maximized`) |
+
+`[interface.buffers]` stores per-buffer settings (`"Network/#chan" = { notify = "highlights", smart_filter = false }`), set with `/buffer notify`, `/mute`, `/filter` or the buffer's right-click menu. `[interface.aliases]` stores `/alias` definitions.
+
+In multi-line input (`Shift+Enter`, pastes) only the first line can be a command; later lines that start with `/` are sent as text.
 
 ## Channel settings and auto-op
 
@@ -256,8 +284,18 @@ For bars that don't speak SNI, zchat also writes `$XDG_RUNTIME_DIR/zchat/status.
 |---|---|
 | `Alt+1` … `Alt+9` | Switch to buffer 1–9 |
 | `Ctrl+PgUp` / `Ctrl+PgDn` | Previous / next buffer |
+| `Alt+←` / `Alt+→` | Previous / next buffer |
+| `Alt+A` | Next buffer with activity (highlights first) |
+| `Alt+M` | Scroll to the read marker |
+| `Ctrl+Shift+A` | Mark all buffers as read |
 | `Tab` | Complete nicks, `#channels`, `/commands` and `:emoji` (repeat to cycle) |
-| `Up` / `Down` | Input history (`behavior.input_history_size`) |
+| `Up` / `Down` | Input history of this buffer (`behavior.input_history_size`) |
+| `Ctrl+Up` / `Ctrl+Down` | Input history of all buffers |
+| `Shift+Enter` | New line in the input |
+| `PgUp` / `PgDn`, `Ctrl+Home` / `Ctrl+End` | Scroll the chat / to the top or bottom |
+| `Ctrl+F` | Find in buffer; `Enter` / `F3` older match, `Shift+Enter` / `Shift+F3` newer, `Esc` closes |
+| `Ctrl+B` `Ctrl+K` `Ctrl+I` `Ctrl+U` `Ctrl+R` `Ctrl+O` | Insert bold, color, italic, underline, reverse, reset codes |
+| `Ctrl+Plus` / `Ctrl+Minus` / `Ctrl+0` | Zoom the chat text |
 | `Ctrl+,` | Preferences |
 | `Ctrl+Shift+S` | Network List |
 | `Ctrl+.` | Emoji picker |
@@ -376,7 +414,14 @@ Type `/help` in the app for the list. Anything not recognized as a built-in or s
 | `/kick <nick> [reason]`, `/ban <nick\|mask>`, `/unban <mask>`, `/kickban <nick> [reason]` (`/kb`) | Moderation |
 | `/invite <nick> [#chan]` | Invite someone |
 | `/whois <nick>`, `/whowas <nick>`, `/who <mask>` | Look someone up |
-| `/names [#chan]`, `/list [args]` | List members / channels |
+| `/names [#chan]` | List members |
+| `/list [args]` | Channel browser (filter, sort by users, double-click to join) |
+| `/find [text]` (`/search`), `/lastlog <text>` | Search the buffer / print matching lines |
+| `/urls` (`/links`) | Links in the current buffer |
+| `/allread` | Mark all buffers as read |
+| `/buffer notify [all\|highlights\|mute]`, `/mute`, `/unmute` | Per-buffer notification level |
+| `/filter [on\|off\|default]` | Smart join/part filter for this buffer |
+| `/alias [name [commands]]`, `/unalias <name>` | Your own commands: `$1`…`$9`, `$2-`, `$*`, `$nick`, `$chan`, `$network`; `;` separates commands |
 | `/ignore [mask]`, `/unignore <mask>` | Manage the ignore list |
 | `/quit [reason]` | Quit IRC |
 | `/raw <line>` (`/quote`) | Send a raw IRC line |
@@ -386,7 +431,7 @@ Type `/help` in the app for the list. Anything not recognized as a built-in or s
 | `/autoop [list\|add\|del] [#chan]` (`/aop`) | Per-channel auto-op list |
 | `/core` (`/bouncer`), `/detach` | Bouncer core settings / close and leave the core connected |
 | `/copy <text>`, `/openurl <url>` | Copy to clipboard / open a link |
-| `/prefs [page]` | Open Preferences (optionally on `layout`, `networks`, …) |
+| `/prefs [page]` | Open Preferences (optionally on `interface`, `notifications`, `networks`, …) |
 | `/rb <ruby code>` (`/ruby`) | Evaluate Ruby |
 | `/load <file.rb>`, `/scripts`, `/reload` | Load a script / list scripts / reload all |
 | `/help` | List commands, including script commands |
