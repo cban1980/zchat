@@ -128,7 +128,6 @@ pub(in crate::ui) fn update_tray(state: &Shared) {
         return;
     };
     update_title(&st);
-    let Some(tray) = &st.tray else { return };
     let unread = st
         .buffers
         .values()
@@ -161,7 +160,10 @@ pub(in crate::ui) fn update_tray(state: &Shared) {
     if st.last_tray.as_ref() == Some(&ts) {
         return;
     }
+    // The status file is for bars without tray support: written either way.
     crate::tray::write_status_file(&ts);
-    tray.update(ts.clone());
+    if let Some(tray) = &st.tray {
+        tray.update(ts.clone());
+    }
     st.last_tray = Some(ts);
 }
