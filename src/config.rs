@@ -1247,7 +1247,7 @@ impl CoreLink {
         a.push(self.port.to_string());
         if self.auth == CoreAuth::Key && !self.identity_file.trim().is_empty() {
             a.push("-i".into());
-            a.push(expand_tilde(self.identity_file.trim()));
+            a.push(crate::util::expand_tilde(self.identity_file.trim()));
             a.push("-o".into());
             a.push("IdentitiesOnly=yes".into());
         }
@@ -1278,14 +1278,6 @@ pub fn shell_quote(s: &str) -> String {
         s.to_string()
     } else {
         format!("'{}'", s.replace('\'', "'\\''"))
-    }
-}
-
-/// Expand a leading `~/` to the home directory.
-pub fn expand_tilde(p: &str) -> String {
-    match (p.strip_prefix("~/"), dirs::home_dir()) {
-        (Some(rest), Some(home)) => home.join(rest).to_string_lossy().into_owned(),
-        _ => p.to_string(),
     }
 }
 

@@ -194,9 +194,7 @@ fn page(title: &str, icon: &str) -> adw::PreferencesPage {
         .build()
 }
 
-fn esc(s: &str) -> String {
-    glib::markup_escape_text(s).to_string()
-}
+use super::esc;
 
 fn group(title: &str, description: Option<&str>) -> adw::PreferencesGroup {
     // Titles and descriptions are parsed as markup: escape "&", "<host>"…

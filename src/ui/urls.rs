@@ -48,7 +48,7 @@ pub(super) fn open(state: &Shared) {
     }
     for u in &urls {
         let row = adw::ActionRow::builder()
-            .title(glib_escape(u))
+            .title(super::esc(u))
             .title_lines(2)
             .activatable(true)
             .build();
@@ -114,10 +114,6 @@ pub(super) fn open(state: &Shared) {
         .child(&tv)
         .build();
     dialog.present(Some(&window));
-}
-
-fn glib_escape(s: &str) -> String {
-    gtk::glib::markup_escape_text(s).to_string()
 }
 
 #[cfg(test)]

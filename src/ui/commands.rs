@@ -1230,7 +1230,7 @@ pub(super) fn run_command(state: &Shared, engine: &Engine, ctx: &Ctx, cmd: &str,
             );
         }
         "load" => {
-            let path = std::path::PathBuf::from(expand_home(args));
+            let path = std::path::PathBuf::from(zchat::util::expand_tilde(args));
             let res = match engine.borrow_mut().as_mut() {
                 Some(e) => e.load_file(&path),
                 None => Err("Ruby scripting is disabled".into()),
@@ -1297,15 +1297,6 @@ fn new_slot(state: &Shared) -> Option<NetId> {
     let id = st.next_net;
     st.next_net += 1;
     Some(id)
-}
-
-fn expand_home(p: &str) -> String {
-    match p.strip_prefix("~/") {
-        Some(rest) => dirs::home_dir()
-            .map(|h| h.join(rest).display().to_string())
-            .unwrap_or_else(|| p.into()),
-        None => p.into(),
-    }
 }
 
 pub(super) fn reload_scripts(state: &Shared, engine: &Engine) {

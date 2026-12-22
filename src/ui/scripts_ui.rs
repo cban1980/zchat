@@ -475,7 +475,7 @@ fn refresh(ui: &Rc<Ui>) {
         let installed = scripts.iter().any(|s| s.name == ex.name());
         let r = adw::ActionRow::builder()
             .title(ex.name())
-            .subtitle(glib::markup_escape_text(&ex.description()))
+            .subtitle(super::esc(&ex.description()))
             .build();
         if installed {
             let l = gtk::Label::new(Some("Installed"));
@@ -524,8 +524,8 @@ fn script_row(ui: &Rc<Ui>, s: &ScriptInfo) -> adw::ActionRow {
         other => subtitle = format!("{subtitle} — {}", status_word(other)),
     }
     let r = adw::ActionRow::builder()
-        .title(glib::markup_escape_text(title))
-        .subtitle(glib::markup_escape_text(&subtitle))
+        .title(super::esc(title))
+        .subtitle(super::esc(&subtitle))
         .activatable(true)
         .build();
     let (icon, tip) = match &s.status {
@@ -607,7 +607,7 @@ fn script_page(ui: &Rc<Ui>, name: &str) {
     let row = |title: &str, value: &str| {
         let r = adw::ActionRow::builder()
             .title(title)
-            .subtitle(glib::markup_escape_text(value))
+            .subtitle(super::esc(value))
             .subtitle_selectable(true)
             .build();
         r.add_css_class("property");
@@ -728,7 +728,7 @@ fn option_row(ui: &Rc<Ui>, script: &str, o: scripting::ScriptOption) -> gtk::Wid
         "bool" => {
             let r = adw::SwitchRow::builder()
                 .title(&title)
-                .subtitle(glib::markup_escape_text(&o.description))
+                .subtitle(super::esc(&o.description))
                 .active(o.value == "true")
                 .tooltip_text(&tip)
                 .build();
@@ -740,7 +740,7 @@ fn option_row(ui: &Rc<Ui>, script: &str, o: scripting::ScriptOption) -> gtk::Wid
             let r = adw::SpinRow::with_range(-1e9, 1e9, if float { 0.1 } else { 1.0 });
             r.set_digits(if float { 2 } else { 0 });
             r.set_title(&title);
-            r.set_subtitle(&glib::markup_escape_text(&o.description));
+            r.set_subtitle(&super::esc(&o.description));
             r.set_tooltip_text(Some(&tip));
             r.set_value(o.value.parse().unwrap_or(0.0));
             r.connect_value_notify(move |r| {
@@ -756,7 +756,7 @@ fn option_row(ui: &Rc<Ui>, script: &str, o: scripting::ScriptOption) -> gtk::Wid
             let strs: Vec<&str> = o.choices.iter().map(String::as_str).collect();
             let r = adw::ComboRow::builder()
                 .title(&title)
-                .subtitle(glib::markup_escape_text(&o.description))
+                .subtitle(super::esc(&o.description))
                 .model(&gtk::StringList::new(&strs))
                 .tooltip_text(&tip)
                 .build();

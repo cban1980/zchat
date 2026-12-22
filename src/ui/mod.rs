@@ -20,3 +20,8 @@ pub mod themes;
 pub mod urls;
 pub mod view_css;
 pub mod window;
+
+/// Escape text for Pango markup (titles, subtitles, labels).
+pub(crate) fn esc(s: &str) -> String {
+    gtk::glib::markup_escape_text(s).to_string()
+}
