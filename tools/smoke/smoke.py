@@ -89,6 +89,15 @@ SCENARIOS = {
     "prefs-general": {"steps": [("/prefs", "prefs-general", 1.2)]},
     "prefs-appearance": {"steps": [("/prefs appearance", "prefs-appearance", 1.2)]},
     "prefs-layout": {"steps": [("/prefs layout", "prefs-layout", 1.2)]},
+    "prefs-interface": {"steps": [("/prefs interface", "prefs-interface", 1.2)]},
+    "prefs-notifications": {"steps": [("/prefs notifications", "prefs-notifications", 1.2)]},
+    "themes": {"steps": [("/theme", "theme-command", 1.0), ("/theme list", "theme-list", 1.0)]},
+    "external-ruby": {"config": {"scripting": {"backend": "external", "ruby": "ruby"}},
+                      "steps": [("rb:[RUBY_VERSION, RUBY_ENGINE, Process.pid]", None, 0.2),
+                                ("/buffer #test", "external-ruby-backend", 1.0)]},
+    "search": {"steps": [("/buffer #test", None, 0.3), ("/find hello", "search-find", 1.2)]},
+    "urls": {"steps": [("/buffer #test", None, 0.3), ("/urls", "url-list", 1.2)]},
+    "lastlog": {"steps": [("/buffer #test", None, 0.3), ("/lastlog alice", "lastlog", 1.2)]},
     "prefs-behavior": {"steps": [("/prefs behavior", "prefs-behavior", 1.2)]},
     "prefs-logging": {"steps": [("/prefs logging", "prefs-logging-scripts", 1.2)]},
     "prefs-menus": {"steps": [("/prefs menus", "prefs-menus", 1.2)]},
@@ -109,6 +118,28 @@ SCENARIOS = {
     "tray": {"user_bus": True, "config": {"behavior": {"tray_icon": True}},
              "steps": [("/buffer #test", None, 0.5)], "check_tray": True},
 }
+
+
+def _ruby_versions():
+    """External-backend scenarios for every Ruby found (system + mise/rbenv installs)."""
+    found = {}
+    sysr = shutil.which("ruby")
+    if sysr:
+        found["system"] = os.path.realpath(sysr)
+    home = Path(os.environ.get("REAL_HOME", os.path.expanduser("~")))
+    for base in (home / ".local/share/mise/installs/ruby", home / ".rbenv/versions", home / ".rubies"):
+        if base.is_dir():
+            for d in sorted(base.iterdir()):
+                exe = d / "bin" / "ruby"
+                if exe.exists() and not d.is_symlink():
+                    found[d.name] = str(exe)
+    return found
+
+
+for _ver, _exe in _ruby_versions().items():
+    SCENARIOS[f"ruby-{_ver}"] = {"config": {"scripting": {"backend": "external", "ruby": _exe}},
+                                 "steps": [("rb:[RUBY_VERSION, RUBY_ENGINE]", None, 0.2),
+                                           ("/smokeinfo", None, 0.2)]}
 
 
 def toml_value(v):
@@ -140,6 +171,7 @@ def zchat_config(sb: Path, alpha_port: int, beta_port: int, beta_host: str, over
     out += [f"{k} = {toml_value(v)}" for k, v in behavior.items()]
     out += ["\n[logging]", "enabled = true", f'directory = {json.dumps(str(sb / "logs"))}']
     out += ["\n[scripting]", "enabled = true", "autoload = true", f'directory = {json.dumps(str(sb / "scripts"))}']
+    out += [f"{k} = {toml_value(v)}" for k, v in over.get("scripting", {}).items()]
     for name, port, host, chans in (("alpha", alpha_port, "127.0.0.1", ["#test", "#second"]),
                                     ("beta", beta_port, beta_host, ["#beta"])):
         out += ["\n[[networks]]", f'name = "{name}"', "autoconnect = true", "auto_reconnect = false",
