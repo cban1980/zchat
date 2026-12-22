@@ -111,15 +111,26 @@ class TestRegistrationAndCaps(IrcBase):
         net = self.network(taken_nicks=["zq", "zq2"])
         self.run_core([lambda t: fake_network("alpha", net.ports[0], alt_nicks=["zq2"])])
         net.wait_sent(r"^NICK zq2$")
-        net.wait_sent(r"^NICK zq2_$")
+        net.wait_sent(r"^NICK zq(?!2$)\S+$")  # generated fallback after the list
         net.wait_registered()
 
 
 class TestSasl(IrcBase):
-    def test_sasl_plain_success(self):
-        net = self.network(sasl_accounts={"acct": "pässword"})
+    def tls(self, **kw):
+        cert = self.cert()
+        return self.network(listen=[("127.0.0.1", 0, True)], cert=cert, **kw)
+
+    def test_sasl_plain_refused_over_plaintext(self):
+        net = self.network(sasl_accounts={"acct": "pw"})
         self.run_core([lambda t: fake_network("alpha", net.ports[0], sasl="plain", sasl_account="acct",
-                                              sasl_password="pässword")])
+                                              sasl_password="pw")])
+        net.wait_registered()
+        net.assert_not_sent(r"^AUTHENTICATE", within=1.0)
+
+    def test_sasl_plain_success(self):
+        net = self.tls(sasl_accounts={"acct": "pässword"})
+        self.run_core([lambda t: fake_network("alpha", net.ports[0], tls=True, tls_verify="insecure",
+                                              sasl="plain", sasl_account="acct", sasl_password="pässword")])
         net.wait_sent(r"^CAP REQ :.*\bsasl\b")
         net.wait_sent(r"^AUTHENTICATE PLAIN$")
         payload = net.wait_sent(r"^AUTHENTICATE [A-Za-z0-9+/=]{8,}$").split()[1]
@@ -130,9 +141,9 @@ class TestSasl(IrcBase):
         self.assertTrue(c.welcome()["nets"][0]["connected"])
 
     def test_sasl_plain_failure_still_registers(self):
-        net = self.network(sasl_accounts={"acct": "right"})
-        self.run_core([lambda t: fake_network("alpha", net.ports[0], sasl="plain", sasl_account="acct",
-                                              sasl_password="wrong")])
+        net = self.tls(sasl_accounts={"acct": "right"})
+        self.run_core([lambda t: fake_network("alpha", net.ports[0], tls=True, tls_verify="insecure",
+                                              sasl="plain", sasl_account="acct", sasl_password="wrong")])
         net.wait_sent(r"904 ", direction="out")
         net.wait_sent(r"^CAP END$")
         net.wait_registered()
@@ -468,10 +479,17 @@ class TestModernFeatures(IrcBase):
         c = self.attach()
         stamp = "2020-01-02T03:04:05.000Z"
         self.net.inject(f"@time={stamp} :alice!a@h PRIVMSG #test :timed")
-        c.wait_event("Privmsg", lambda e: e["text"] == "timed")
-        ts = [m["ts"] for m in c.msgs if m.get("t") == "Event" and "Privmsg" in m["ev"]
-              and m["ev"]["Privmsg"]["text"] == "timed"][0]
-        self.assertEqual(ts, 1577934245, "server-time tag ignored (event stamped with arrival time)")
+        def stamp_of(m):
+            if m.get("t") != "Event":
+                return None
+            ev = m["ev"]
+            if "Replay" in ev and "Privmsg" in ev["Replay"]["ev"] and ev["Replay"]["ev"]["Privmsg"]["text"] == "timed":
+                return ev["Replay"]["ts"]
+            if "Privmsg" in ev and ev["Privmsg"]["text"] == "timed":
+                return m["ts"]
+            return None
+        m = c.wait(lambda m: stamp_of(m) is not None, what="timed message")
+        self.assertEqual(stamp_of(m), 1577934245, "server-time tag ignored (stamped with arrival time)")
 
 
 if __name__ == "__main__":
