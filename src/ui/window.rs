@@ -342,6 +342,7 @@ pub fn build(
         STATUS,
         "Welcome to zchat. Pick a network from Connect ▾ (several can be open at once), or /server <host> [port] [-tls]. /help lists commands, Ctrl+, opens Preferences, right-click nicks/buffers/links for menus.",
     );
+    super::core_setup::first_run_hint(&state);
 
     super::commands::wire(&state, &engine);
     super::menus::wire(&state, &engine);
@@ -375,7 +376,7 @@ pub fn build(
             GLOBAL,
             STATUS,
             &format!(
-                "Bouncer mode: attaching to zchat-core on {} (Main menu → Bouncer Core to change).",
+                "Bouncer mode: attaching to zchat-core on {} (Main menu → Bouncer… to change).",
                 config.core.host
             ),
         );
@@ -460,7 +461,7 @@ fn build_widgets(app: &adw::Application) -> Widgets {
     let s1 = gio::Menu::new();
     s1.append(Some("Preferences"), Some("win.preferences"));
     s1.append(Some("Network List…"), Some("win.network-list"));
-    s1.append(Some("Bouncer Core…"), Some("win.core-setup"));
+    s1.append(Some("Bouncer…"), Some("win.core-setup"));
     s1.append(Some("Disconnect Current Network"), Some("win.disconnect"));
     menu.append_section(None, &s1);
     let s2 = gio::Menu::new();
@@ -1877,6 +1878,7 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
             return;
         }
         AppEvent::CoreStatus { connected, message } => {
+            super::core_setup::on_status(state, connected, &message);
             if connected {
                 sys(state, GLOBAL, STATUS, &message);
             } else {
@@ -1892,7 +1894,10 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
             }
             return;
         }
-        AppEvent::CoreWelcome(w) => return core_welcome(state, *w),
+        AppEvent::CoreWelcome(w) => {
+            super::core_setup::on_welcome(state, &w);
+            return core_welcome(state, *w);
+        }
         AppEvent::ReplayDone => return core_replay_done(state),
         other => other,
     };

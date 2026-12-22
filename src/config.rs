@@ -1079,6 +1079,17 @@ impl Default for Menus {
 // Root
 // ---------------------------------------------------------------------------
 
+/// How zchat logs in to the core host.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum CoreAuth {
+    /// Public key: `identity_file`, or the ssh agent / `~/.ssh/config`.
+    #[default]
+    Key,
+    /// Password, asked for when connecting (or taken from the keyring).
+    Password,
+}
+
 /// Bouncer mode: attach to a `zchat-core` running on another machine
 /// (reached over SSH) instead of connecting to IRC directly.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -1091,14 +1102,22 @@ pub struct CoreLink {
     pub port: u16,
     /// SSH user (empty = ssh's default / ~/.ssh/config).
     pub user: String,
+    /// `key` or `password`.
+    pub auth: CoreAuth,
     /// Private key file (empty = ssh agent / ~/.ssh/config defaults).
     pub identity_file: String,
+    /// Password auth: keep the password in the desktop keyring (Secret
+    /// Service, via `secret-tool`) instead of asking at every connect.
+    pub save_password: bool,
     /// Path of the zchat-core binary on the server.
     pub remote_path: String,
     /// How many past events per network to fetch when attaching.
     pub backlog_lines: u32,
-    /// Extra arguments passed to ssh (e.g. "-J jumphost").
+    /// Extra arguments passed to ssh (e.g. "-J jumphost"). They come first,
+    /// so their `-o` options override zchat's.
     pub ssh_args: String,
+    /// Show the one-time "set up a bouncer" hint at startup.
+    pub setup_hint: bool,
 }
 
 impl Default for CoreLink {
@@ -1108,46 +1127,114 @@ impl Default for CoreLink {
             host: String::new(),
             port: 22,
             user: String::new(),
+            auth: CoreAuth::Key,
             identity_file: String::new(),
+            save_password: false,
             remote_path: "~/.local/bin/zchat-core".into(),
             backlog_lines: 1000,
             ssh_args: String::new(),
+            setup_hint: true,
         }
     }
 }
 
 impl CoreLink {
-    /// `ssh` arguments to run `remote_cmd` on the core host (no tty, no
-    /// password prompts — a GUI can't answer them).
+    /// `ssh` arguments to run `remote_cmd` on the core host without any
+    /// prompts (BatchMode) — for callers that can't answer them.
     pub fn ssh_command(&self, remote_cmd: &str) -> Vec<String> {
-        let mut a: Vec<String> = vec![
-            "-T".into(),
-            "-o".into(),
-            "BatchMode=yes".into(),
-            "-o".into(),
-            "ServerAliveInterval=30".into(),
-            "-o".into(),
-            "ServerAliveCountMax=3".into(),
-            "-o".into(),
-            "ConnectTimeout=15".into(),
-            "-p".into(),
-            self.port.to_string(),
-        ];
-        if !self.identity_file.trim().is_empty() {
+        let mut a = self.ssh_options(false);
+        a.extend(self.destination_args());
+        a.push(remote_cmd.to_string());
+        a
+    }
+
+    /// `user@host` (or just `host`), for display.
+    pub fn destination(&self) -> String {
+        if self.user.trim().is_empty() {
+            self.host.trim().to_string()
+        } else {
+            format!("{}@{}", self.user.trim(), self.host.trim())
+        }
+    }
+
+    /// The destination as ssh arguments: `-l user -- host`. The `--` ends
+    /// option parsing, so neither the host nor the remote command can be
+    /// taken for an ssh option (see also [`CoreLink::validate`]).
+    pub fn destination_args(&self) -> Vec<String> {
+        let mut a = vec![];
+        if !self.user.trim().is_empty() {
+            a.push("-l".into());
+            a.push(self.user.trim().to_string());
+        }
+        a.push("--".into());
+        a.push(self.host.trim().to_string());
+        a
+    }
+
+    /// Reject host / user values ssh could misread (options, spaces,
+    /// control characters).
+    pub fn validate(&self) -> Result<(), String> {
+        let bad =
+            |s: &str| s.starts_with('-') || s.chars().any(|c| c.is_whitespace() || c.is_control());
+        let host = self.host.trim();
+        if host.is_empty() {
+            return Err("No server address set".into());
+        }
+        if bad(host) || host.contains('@') {
+            return Err(format!("“{host}” is not a valid server address"));
+        }
+        let user = self.user.trim();
+        if bad(user) || user.contains('@') || user.contains(':') {
+            return Err(format!("“{user}” is not a valid user name"));
+        }
+        Ok(())
+    }
+
+    /// A stable name for this login, e.g. for the keyring: `user@host:port`.
+    pub fn target(&self) -> String {
+        format!("{}:{}", self.destination(), self.port)
+    }
+
+    /// ssh options (everything before the destination). `interactive`: an
+    /// askpass helper or a terminal can answer prompts (passwords, key
+    /// passphrases, unknown host keys); otherwise ssh runs in BatchMode.
+    pub fn ssh_options(&self, interactive: bool) -> Vec<String> {
+        // ssh keeps the first value it sees for an option: the user's own
+        // arguments go first so they can override ours.
+        let mut a: Vec<String> = self.ssh_args.split_whitespace().map(String::from).collect();
+        let mut o = |opt: &str| {
+            a.push("-o".into());
+            a.push(opt.into());
+        };
+        o(if interactive {
+            "BatchMode=no"
+        } else {
+            "BatchMode=yes"
+        });
+        o("ServerAliveInterval=30");
+        o("ServerAliveCountMax=3");
+        o("ConnectTimeout=15");
+        match self.auth {
+            CoreAuth::Key => {
+                // Never fall back to password prompts on a key login: a
+                // reconnect loop would keep asking.
+                o("PasswordAuthentication=no");
+                o("KbdInteractiveAuthentication=no");
+            }
+            CoreAuth::Password => {
+                o("PubkeyAuthentication=no");
+                o("PreferredAuthentications=keyboard-interactive,password");
+            }
+        }
+        a.push("-T".into());
+        a.push("-p".into());
+        a.push(self.port.to_string());
+        if self.auth == CoreAuth::Key && !self.identity_file.trim().is_empty() {
             a.push("-i".into());
             a.push(expand_tilde(self.identity_file.trim()));
             a.push("-o".into());
             a.push("IdentitiesOnly=yes".into());
         }
-        a.extend(self.ssh_args.split_whitespace().map(String::from));
-        let host = if self.user.trim().is_empty() {
-            self.host.trim().to_string()
-        } else {
-            format!("{}@{}", self.user.trim(), self.host.trim())
-        };
-        a.push(host);
-        a.push("--".into());
-        a.push(remote_cmd.to_string());
         a
     }
 
@@ -1372,6 +1459,54 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn core_link_ssh_options() {
+        let mut l = CoreLink {
+            host: "h".into(),
+            user: "u".into(),
+            port: 2222,
+            identity_file: "/k".into(),
+            ssh_args: "-o BatchMode=no -J jump".into(),
+            ..CoreLink::default()
+        };
+        let a = l.ssh_command("cmd");
+        // User arguments come first, so ssh keeps their values.
+        assert_eq!(&a[..4], ["-o", "BatchMode=no", "-J", "jump"]);
+        assert!(a.contains(&"PasswordAuthentication=no".to_string()));
+        assert!(a.windows(2).any(|w| w == ["-i", "/k"]));
+        assert_eq!(&a[a.len() - 5..], ["-l", "u", "--", "h", "cmd"]);
+        assert!(l.validate().is_ok());
+        for (h, u) in [
+            ("-oProxyCommand=x", ""),
+            ("h", "-x"),
+            ("a b", ""),
+            ("", ""),
+            ("h\nx", ""),
+        ] {
+            let bad = CoreLink {
+                host: h.into(),
+                user: u.into(),
+                ..CoreLink::default()
+            };
+            assert!(bad.validate().is_err(), "{h:?} {u:?}");
+        }
+        assert!(CoreLink {
+            host: "::1".into(),
+            ..CoreLink::default()
+        }
+        .validate()
+        .is_ok());
+        assert_eq!(l.target(), "u@h:2222");
+        l.auth = CoreAuth::Password;
+        let a = l.ssh_options(true);
+        assert!(a.contains(&"PubkeyAuthentication=no".to_string()));
+        assert!(!a.contains(&"-i".to_string()));
+        // Old configs without the new keys still load.
+        let old: CoreLink = toml::from_str("host = \"x\"\nport = 22").unwrap();
+        assert_eq!(old.auth, CoreAuth::Key);
+        assert!(!old.save_password);
+    }
 
     #[test]
     fn default_roundtrips_through_toml() {
