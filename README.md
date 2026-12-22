@@ -61,7 +61,7 @@ The **client** is the GTK app; the **core** is the headless `zchat-core` bouncer
 | illumos (OmniOS, OpenIndiana, SmartOS) | ✗ (no libadwaita packages) | ◐ (cross-checked) | SMF manifest; pkgsrc recipe applies |
 | Solaris 11 | ✗ | ◐ (untested target) | SMF manifest |
 | macOS (Apple Silicon, Intel) | ◐ (no tray yet) | ◐ (cross-compiled; LaunchAgent) | Homebrew formulas `zchat`, `zchat-core`; `.app` script |
-| Windows 10/11 x64, ARM64 | ◐ (MSYS2 build script; no tray yet) | ◐ (builds with MinGW; named pipe; not run) | Inno Setup, Scoop, winget |
+| Windows 10/11 x64, ARM64 | ◐ (MSYS2 build script; no tray yet) | ✓ x64 (MinGW build; serve/status/attach over the named pipe run under Wine) | Inno Setup, Scoop, winget |
 | Haiku | ✗ (no GTK4) | ✗ (tokio/mio unsupported) | — |
 | Phones (Android, iOS) | ✗ | ✗ | — |
 
