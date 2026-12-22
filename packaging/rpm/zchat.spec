@@ -9,7 +9,7 @@
 %{!?_metainfodir:%global _metainfodir %{_datadir}/metainfo}
 
 Name:           zchat
-Version:        0.2.0
+Version:        0.2.1
 Release:        1%{?dist}
 Summary:        XChat/HexChat-style IRC client with Ruby scripting
 License:        GPL-2.0-or-later
@@ -115,6 +115,10 @@ cargo test --release --offline --locked --no-default-features --lib
 %{_unitdir}/zchat-core@.service
 
 %changelog
+* Tue Dec 22 2026 cban1980 - 0.2.1-1
+- Fix embedded Ruby crash on Ruby 4.0; require rubygem(json) on Fedora
+- Build on openSUSE (metainfodir fallback)
+
 * Tue Dec 22 2026 cban1980 - 0.2.0-1
 - Themes, Ruby scripting API with external Ruby backend, bouncer setup
   assistant, IRCv3 support, security fixes, more platforms

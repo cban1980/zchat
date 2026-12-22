@@ -1,6 +1,6 @@
 # Template file for 'zchat'
 pkgname=zchat
-version=0.2.0
+version=0.2.1
 revision=1
 build_style=cargo
 hostmakedepends="pkg-config ruby clang"
