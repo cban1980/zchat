@@ -7,6 +7,20 @@ use super::*;
 pub(in crate::ui) fn behavior_page(cfg: &Cfg) -> adw::PreferencesPage {
     let page = page("Behavior", "preferences-other-symbolic");
 
+    page.add(&messages_group(cfg));
+
+    page.add(&ignore_group(cfg));
+
+    page.add(&away_group(cfg));
+
+    page.add(&servers_group(cfg));
+
+    page.add(&ctcp_group(cfg));
+
+    page
+}
+
+fn messages_group(cfg: &Cfg) -> adw::PreferencesGroup {
     let msgs = group("Messages", None);
     msgs.add(&switch_row(
         cfg,
@@ -20,8 +34,10 @@ pub(in crate::ui) fn behavior_page(cfg: &Cfg) -> adw::PreferencesPage {
         Some("Open a buffer when someone messages you privately"),
         g!(behavior.open_query_on_privmsg),
     ));
-    page.add(&msgs);
+    msgs
+}
 
+fn ignore_group(cfg: &Cfg) -> adw::PreferencesGroup {
     let ignore = group("Ignore", None);
     ignore.add(&list_row(
         cfg,
@@ -29,8 +45,10 @@ pub(in crate::ui) fn behavior_page(cfg: &Cfg) -> adw::PreferencesPage {
         Some("Comma-separated nicks or nick!user@host globs; their messages are hidden"),
         g!(behavior.ignore),
     ));
-    page.add(&ignore);
+    ignore
+}
 
+fn away_group(cfg: &Cfg) -> adw::PreferencesGroup {
     let away = group("Away", None);
     away.add(&spin_row(
         cfg,
@@ -39,8 +57,10 @@ pub(in crate::ui) fn behavior_page(cfg: &Cfg) -> adw::PreferencesPage {
         (0.0, 1440.0, 1.0),
         g!(behavior.auto_away_minutes),
     ));
-    page.add(&away);
+    away
+}
 
+fn servers_group(cfg: &Cfg) -> adw::PreferencesGroup {
     let servers = group("Servers", None);
     servers.add(&switch_row(
         cfg,
@@ -48,8 +68,10 @@ pub(in crate::ui) fn behavior_page(cfg: &Cfg) -> adw::PreferencesPage {
         Some("Add servers connected with /server <host> to the network list"),
         g!(behavior.save_adhoc_servers),
     ));
-    page.add(&servers);
+    servers
+}
 
+fn ctcp_group(cfg: &Cfg) -> adw::PreferencesGroup {
     let ctcp = group("CTCP", None);
     ctcp.add(&switch_row(
         cfg,
@@ -63,7 +85,5 @@ pub(in crate::ui) fn behavior_page(cfg: &Cfg) -> adw::PreferencesPage {
         Some("Empty = zchat's default version string"),
         g!(behavior.ctcp_version_reply),
     ));
-    page.add(&ctcp);
-
-    page
+    ctcp
 }
