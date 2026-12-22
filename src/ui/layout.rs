@@ -252,7 +252,6 @@ pub(super) fn ordered_keys(st: &State) -> Vec<String> {
     statuses.sort_by_key(|b| (b.order, b.net));
     let mut children: Vec<&Buffer> = st.buffers.values().filter(|b| b.kind != BufKind::Status).collect();
     let net_rank: HashMap<u32, usize> = statuses.iter().enumerate().map(|(i, b)| (b.net, i)).collect();
-    let rank = |b: &Buffer| net_rank.get(&b.net).copied().unwrap_or(usize::MAX);
     match lay.buflist_sort {
         BufSort::Number => children.sort_by_key(|b| (b.order, sort_name(b))),
         BufSort::Name => children.sort_by_key(|b| (sort_name(b), b.order)),
@@ -268,7 +267,6 @@ pub(super) fn ordered_keys(st: &State) -> Vec<String> {
             }
             // Children of networks without a status buffer (shouldn't happen).
             out.extend(children.iter().filter(|c| !net_rank.contains_key(&c.net)).map(|c| bkey(c.net, &c.name)));
-            let _ = rank;
         }
         BufGrouping::Flat => {
             out.extend(statuses.iter().map(|s| bkey(s.net, &s.name)));
@@ -473,7 +471,7 @@ pub(super) fn update_status(state: &Shared) {
     vars.insert("modes", if b.modes.is_empty() { String::new() } else { dim(&format!("({})", b.modes)) });
     vars.insert("users", if b.kind == BufKind::Channel { dim(&format!("{{{}}}", b.users.len())) } else { String::new() });
     vars.insert("away", if ns.is_some_and(|n| n.away) { span(&c.hotlist_low, " (away)") } else { String::new() });
-    vars.insert("lag", String::new());
+    vars.insert("lag", ns.and_then(|n| n.info.lag_ms).filter(|ms| *ms >= 500).map(|ms| dim(&format!("lag {:.1}s", ms as f64 / 1000.0))).unwrap_or_default());
     // [Act: 3,5,7] — buffers with activity, colored by level, by number.
     let act: Vec<String> = keys
         .iter()
