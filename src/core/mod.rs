@@ -11,6 +11,7 @@
 //! * [`link`]   — the client side, used by the GUI in place of the local IRC core.
 //! * [`state`]  — per-network state the core tracks for (re)attaching clients.
 
+#[cfg(feature = "gui")]
 pub mod link;
 pub mod proto;
 pub mod server;
