@@ -1449,12 +1449,11 @@ impl Config {
 
     pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
         let path = path.to_path_buf();
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
             std::fs::create_dir_all(dir.join("scripts"))?;
             // Holds passwords: owner only.
-            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+            crate::platform::set_private_dir(dir)?;
         }
         let body = toml::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
@@ -1466,13 +1465,14 @@ impl Config {
         let tmp = path.with_extension("toml.tmp");
         {
             use std::io::Write;
-            let mut f = std::fs::OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(&tmp)?;
-            f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            let mut f = crate::platform::private_options(
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .truncate(true),
+            )
+            .open(&tmp)?;
+            crate::platform::set_private_file(&f)?;
             f.write_all(format!("{header}{body}").as_bytes())?;
         }
         std::fs::rename(tmp, path)

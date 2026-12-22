@@ -1,10 +1,10 @@
 //! `zchat-core` — headless zchat bouncer. See `zchat::core`.
 //!
 //! ```text
-//! zchat-core serve          run the daemon (what the systemd service runs)
+//! zchat-core serve          run the daemon (what the service runs)
 //! zchat-core attach         bridge stdin/stdout to the running daemon (used over SSH)
 //! zchat-core status         show whether the core runs and what it's connected to
-//! zchat-core install        install + start the systemd user service, enable lingering
+//! zchat-core install        keep it running: systemd user unit / LaunchAgent / @reboot crontab / logon task
 //! zchat-core import-config  read a zchat config.toml on stdin; adopt its identity + networks
 //! zchat-core version
 //! ```
