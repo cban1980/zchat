@@ -180,13 +180,14 @@ Status legend: **verified** = built (and where noted installed/run) here; **unte
 
 | Directory | Platform | Status |
 |---|---|---|
-| `debian/` → `Cargo.toml` `[package.metadata.deb]` | Debian, Ubuntu, Mint, Crostini | **verified** (Debian 13, rustc 1.85, Ruby 3.3: both .debs built and installed) |
-| `rpm/` | Fedora, openSUSE, RHEL/EPEL | **verified** (Fedora 45, Ruby 4.0: rpmbuild, both rpms installed); openSUSE/EPEL untested |
-| `alpine/` | Alpine | **verified** `abuild -r` builds, tests and packages all subpackages (alpine:latest); not installed |
+| `debian/` → `Cargo.toml` `[package.metadata.deb]` | Debian, Ubuntu, Mint, Crostini | **verified** (Debian 13, rustc 1.85, Ruby 3.3: both .debs built, installed, GUI smoke-tested) |
+| `rpm/` | Fedora, openSUSE, RHEL/EPEL | **verified** (Fedora 45 and openSUSE Tumbleweed, Ruby 4.0: built, installed, GUI smoke-tested); EPEL untested |
+| `alpine/` | Alpine | **verified** (Alpine 3.25, Ruby 4.0: `abuild -r`, installed, GUI smoke-tested) |
 | `gentoo/` | Gentoo | untested |
-| `void/` | Void Linux | untested |
+| `void/` | Void Linux | **verified** (`xbps-src pkg`, installed, GUI smoke-tested) |
 | `nix/` + `/flake.nix` | Nix, NixOS | untested |
-| `appimage/` | any glibc Linux | untested |
+| `appimage/` | any glibc Linux | **verified** (built on Debian 13, GUI smoke-tested on Fedora 45) |
+| `flatpak/` | any Linux with Flatpak | **verified** (GNOME 51 runtime: bundle built, installed, GUI smoke-tested in the sandbox) |
 | `snap/` | Ubuntu Snap | untested |
 | `container/` | Docker, Podman | **verified** (image built, core running, `docker exec … status` / `attach`) |
 | `systemd/`, `openrc/`, `runit/` | system services for the core | untested (OpenRC/runit) / systemd unit syntax only |
@@ -268,7 +269,7 @@ On the oldest distro you want to support with libadwaita ≥ 1.6 (Debian 13 is u
 packaging/appimage/build-appimage.sh     # → target/appimage/zchat-<arch>.AppImage
 ```
 
-Uses linuxdeploy + linuxdeploy-plugin-gtk (GTK 4), bundles libruby and the Ruby standard library (an AppRun hook sets `RUBYLIB`). If a static core was built (`target/<arch>-unknown-linux-musl/release/zchat-core`) it is bundled for "Set up core".
+Uses linuxdeploy + linuxdeploy-plugin-gtk (GTK 4), bundles libruby and the Ruby standard library (an AppRun hook sets `RUBYLIB`). The plugin's hook is patched so it neither forces X11 nor overrides zchat's theme (set `APPIMAGE_GTK_THEME` to force one). Static cores in `target/cores/` (`make cores`, or the release's `zchat-core-<ver>-linux-<arch>` files renamed to `zchat-core-<arch>`) are bundled in `usr/lib/zchat` for "Set up core on server…".
 
 ## Snap
 

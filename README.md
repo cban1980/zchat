@@ -68,12 +68,13 @@ The **client** is the GTK app; the **core** is the headless `zchat-core` bouncer
 | Platform | Client | Core | Packages ([`packaging/`](packaging/README.md)) |
 |---|---|---|---|
 | Arch, Manjaro, Omarchy | ✓ | ✓ | PKGBUILD |
-| Debian 13, Ubuntu ≥ 24.10 | ✓ (built + installed on Debian 13) | ✓ | `.deb` via cargo-deb (`zchat`, `zchat-core`) |
-| Fedora, RHEL-likes, openSUSE | ✓ (rpms built + installed on Fedora 45, Ruby 4.0) | ✓ | `.spec` (`zchat`, `zchat-core`) |
-| Alpine | ◐ (abuild package builds) | ✓ (static musl, no systemd: cron) | APKBUILD (+ OpenRC service) |
-| Gentoo, Void | ◐ | ◐ | ebuild (`gui` USE flag) / xbps template (+ runit service) |
+| Debian 13, Ubuntu ≥ 24.10 | ✓ (.deb built + GUI-tested on Debian 13) | ✓ | `.deb` via cargo-deb (`zchat`, `zchat-core`) |
+| Fedora, RHEL-likes, openSUSE | ✓ (rpms built + GUI-tested on Fedora 45 and openSUSE Tumbleweed, Ruby 4.0) | ✓ | `.spec` (`zchat`, `zchat-core`) |
+| Alpine | ✓ (.apk built + GUI-tested on Alpine 3.25, Ruby 4.0) | ✓ (static musl; OpenRC service) | APKBUILD |
+| Void | ✓ (.xbps built + GUI-tested) | ✓ | xbps template (+ runit service) |
+| Gentoo | ◐ | ◐ | ebuild (`gui` USE flag) |
 | NixOS / Nix | ◐ | ◐ | `flake.nix` (+ NixOS module for the core) |
-| Any Linux | ◐ AppImage, Flatpak, Snap | ✓ static cores: x86_64, aarch64, armv7, riscv64, ppc64le, loongarch64; s390x (glibc ≥ 2.17) | AppImage script, snapcraft.yaml |
+| Any Linux | ✓ AppImage, Flatpak (built + GUI-tested); ◐ Snap | ✓ static cores: x86_64, aarch64, armv7, riscv64, ppc64le, loongarch64; s390x (glibc ≥ 2.17) | AppImage script, Flatpak manifest, snapcraft.yaml |
 | Containers (Docker/Podman) | ✗ | ✓ (image built + run) | `Containerfile`, `compose.yaml` |
 | WSL 2, ChromeOS (Crostini) | ◐ use the Linux packages (WSLg / Debian 13 container) | ✓ | — |
 | FreeBSD, DragonFly BSD | ◐ (gtk4 + libadwaita in ports) | ◐ (cross-checked, not run) | port `net-im/zchat` (GUI option; rc.d) — DPorts picks it up |

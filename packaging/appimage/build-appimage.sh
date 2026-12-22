@@ -40,14 +40,6 @@ export RUBYLIB="\$APPDIR/usr/lib/ruby/$rubyver:\$APPDIR/usr/lib/ruby/$rubyver/$(
 HOOK
 
 install -Dm755 target/release/zchat-core "$appdir/usr/bin/zchat-core"
-# Static cores for "Set up core on server…" (zchat looks in usr/lib/zchat
-# next to its binary): packaging/build-cores.sh output, or the release's
-# zchat-core-<arch> files copied to target/cores/.
-for c in target/cores/zchat-core-*; do
-  [ -f "$c" ] && install -Dm755 "$c" "$appdir/usr/lib/zchat/${c##*/}"
-done
-[ -n "$(ls "$appdir/usr/lib/zchat" 2>/dev/null)" ] ||
-  echo "warning: no static cores in target/cores; the AppImage can only upload its glibc core" >&2
 install -Dm644 data/scripts/*.rb -t "$appdir/usr/share/zchat/scripts/"
 
 export DEPLOY_GTK_VERSION=4
@@ -60,12 +52,29 @@ cd "$work"
 	-i "$top/data/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg" \
 	--plugin gtk
 # The gtk plugin's hook forces GDK_BACKEND=x11 (no native Wayland, and no
-# start at all without XWayland) and empties GTK_THEME; GTK 4 picks the
-# backend itself.
+# start at all without XWayland) and GTK_THEME=Adwaita:<light|dark>, which
+# overrides zchat's own (dark by default) styling. GTK 4 picks the backend
+# itself; GTK_THEME is only set if the user sets APPIMAGE_GTK_THEME.
 hook="$appdir/apprun-hooks/linuxdeploy-plugin-gtk.sh"
 # shellcheck disable=SC2016 # the hook's own variables, expanded at run time
-sed -i -e '/^export GDK_BACKEND=x11/d' \
+sed -i -e '/^export GDK_BACKEND=x11/d' -e '/^APPIMAGE_GTK_THEME=/d' \
 	-e 's/^export GTK_THEME="\$APPIMAGE_GTK_THEME".*/[ -z "${APPIMAGE_GTK_THEME:-}" ] || export GTK_THEME="$APPIMAGE_GTK_THEME"/' "$hook"
-if grep -q '^export GDK_BACKEND' "$hook"; then echo "build-appimage: could not patch $hook" >&2; exit 1; fi
-"$tools/linuxdeploy" --appdir "$appdir" --output appimage
+if grep -q '^export GDK_BACKEND\|^export GTK_THEME\|^APPIMAGE_GTK_THEME=' "$hook"; then
+  echo "build-appimage: could not patch $hook" >&2
+  exit 1
+fi
+# Static cores for "Set up core on server…" (zchat looks in usr/lib/zchat
+# next to its binary): packaging/build-cores.sh output, or the release's
+# zchat-core-<arch> files copied to target/cores/. Added after linuxdeploy's
+# ELF pass, which would set an rpath on them and try to resolve the foreign
+# s390x core's libc.
+for c in "$top"/target/cores/zchat-core-*; do
+  [ -f "$c" ] && install -Dm755 "$c" "$appdir/usr/lib/zchat/${c##*/}"
+done
+[ -n "$(ls "$appdir/usr/lib/zchat" 2>/dev/null)" ] ||
+  echo "warning: no static cores in target/cores; the AppImage can only upload its glibc core" >&2
+# Pack with linuxdeploy's own appimage plugin, which leaves the files alone.
+[ -d "$tools/linuxdeploy-root" ] ||
+  (cd "$tools" && ./linuxdeploy --appimage-extract >/dev/null && mv squashfs-root linuxdeploy-root)
+ARCH=$arch "$tools/linuxdeploy-root/usr/bin/linuxdeploy-plugin-appimage" --appdir "$appdir"
 echo "built $work/$OUTPUT"
