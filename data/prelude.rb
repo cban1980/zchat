@@ -16,7 +16,13 @@
 # so unloading a script removes its handlers, commands, menus, timers,
 # modifiers, status items and buffers.
 
-require "json"
+begin
+  require "json"
+rescue LoadError
+  # Some distros package Ruby's json library on its own.
+  raise LoadError, "Ruby's json library is missing; install it " \
+                   "(Fedora: rubygem-json, Alpine: ruby-json, Debian: ruby-json)"
+end
 
 module Zchat
   VERSION = "0.2.0"

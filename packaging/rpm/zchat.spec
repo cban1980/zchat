@@ -5,6 +5,8 @@
 # Build only the headless core (no GTK/Ruby):  --without gui
 
 %bcond_without gui
+# Fedora defines this; openSUSE does not.
+%{!?_metainfodir:%global _metainfodir %{_datadir}/metainfo}
 
 Name:           zchat
 Version:        0.2.0
@@ -27,6 +29,10 @@ BuildRequires:  desktop-file-utils
 Requires:       hicolor-icon-theme
 Recommends:     openssh-clients
 Requires:       zchat-core = %{version}-%{release}
+%if 0%{?fedora} || 0%{?rhel}
+# The scripting prelude needs json, which Fedora ships apart from ruby-libs.
+Requires:       rubygem(json)
+%endif
 %endif
 
 %global _description %{expand:

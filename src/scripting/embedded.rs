@@ -1,6 +1,6 @@
 //! The embedded backend: MRI linked into zchat through `magnus`.
 //!
-//! Supported: any Ruby rb-sys 0.9 can bind (zchat is tested with 3.1–3.4;
+//! Supported: any Ruby rb-sys 0.9 can bind (zchat is tested with 3.1–4.0;
 //! the prelude itself only needs 3.0). The VM lives on the GTK main thread
 //! and can be started once per process.
 
@@ -76,8 +76,20 @@ impl ScriptBackend for Embedded {
     fn call(&self, method: &str, args: Vec<Json>, _timeout: Duration) -> Option<Json> {
         let ruby = Ruby::get().ok()?;
         let m = zchat(&ruby)?;
-        let vals: Vec<Value> = args.iter().map(|a| from_json(&ruby, a)).collect();
-        match m.funcall::<_, _, Value>(method, vals.as_slice()) {
+        // The arguments live in a Ruby array, not a Vec: the GC does not
+        // scan the Rust heap, so converting a later argument (which
+        // allocates) could free an earlier one (seen as a segfault in
+        // __dispatch on Ruby 4.0/musl).
+        let argv = ruby.ary_new_capa(args.len());
+        for a in &args {
+            let _ = argv.push(from_json(&ruby, a));
+        }
+        // SAFETY: nothing touches `argv` until funcall has copied the
+        // arguments onto the Ruby stack; `argv` stays live (black_box) so
+        // the GC keeps marking its elements until then.
+        let result = m.funcall::<_, _, Value>(method, unsafe { argv.as_slice() });
+        std::hint::black_box(argv);
+        match result {
             Ok(v) => Some(to_json(v)),
             Err(e) => {
                 super::log("error", "zchat", &format!("{method}: {e}"));
