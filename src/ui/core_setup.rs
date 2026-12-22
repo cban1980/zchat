@@ -184,6 +184,10 @@ fn core_target(uname_m: &str) -> Option<(&'static str, &'static str)> {
         "aarch64" | "arm64" => ("aarch64", "aarch64-unknown-linux-musl"),
         // armv8l: 32-bit userland on a 64-bit ARM kernel.
         "armv7l" | "armv7" | "armv8l" => ("armv7", "armv7-unknown-linux-musleabihf"),
+        "riscv64" => ("riscv64", "riscv64gc-unknown-linux-musl"),
+        "ppc64le" => ("ppc64le", "powerpc64le-unknown-linux-musl"),
+        "loongarch64" => ("loongarch64", "loongarch64-unknown-linux-musl"),
+        "s390x" => ("s390x", "s390x-unknown-linux-gnu"),
         _ => return None,
     })
 }
@@ -234,7 +238,7 @@ pub(super) fn no_build_message(arch: &str) -> String {
             "No zchat-core build for {arch} found. Install zchat's package or release tarball (they ship static cores for x86_64, aarch64 and armv7 in lib/zchat), or build one with packaging/build-cores.sh (or cargo build --release --target {triple} --no-default-features --bin zchat-core) and set ZCHAT_CORE_BINARY to it."
         ),
         None => format!(
-            "zchat has no core build for {arch} servers (supported: x86_64, aarch64, armv7). Build zchat-core on the server or cross-compile it, and set ZCHAT_CORE_BINARY to it."
+            "zchat has no core build for {arch} servers (supported: x86_64, aarch64, armv7, riscv64, ppc64le, loongarch64, s390x). Build zchat-core on the server or cross-compile it, and set ZCHAT_CORE_BINARY to it."
         ),
     }
 }
@@ -1789,7 +1793,12 @@ mod tests {
         );
         assert_eq!(core_target("armv8l").unwrap().0, "armv7");
         assert!(core_target("armv6l").is_none());
-        assert!(core_target("riscv64").is_none());
+        assert_eq!(
+            core_target("riscv64").unwrap().1,
+            "riscv64gc-unknown-linux-musl"
+        );
+        assert_eq!(core_target("ppc64le").unwrap().0, "ppc64le");
+        assert!(core_target("mips").is_none());
         assert!(no_build_message("armv6l").contains("no core build"));
     }
 
