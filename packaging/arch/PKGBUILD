@@ -46,7 +46,7 @@ package() {
     "$pkgdir/usr/share/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg"
   install -Dm644 README.md "$pkgdir/usr/share/doc/zchat/README.md"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-  for s in scripts/*.rb; do
+  for s in data/scripts/*.rb; do
     install -Dm644 "$s" "$pkgdir/usr/share/zchat/scripts/$(basename "$s")"
   done
 }
