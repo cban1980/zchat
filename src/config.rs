@@ -356,6 +356,9 @@ pub struct Network {
     pub sasl: SaslMechanism,
     pub sasl_account: String,
     pub sasl_password: Option<String>,
+    /// Allow SASL PLAIN on a connection without TLS (sends the password in
+    /// clear; off by default).
+    pub allow_plaintext_sasl: bool,
 
     /// Local address/hostname to bind the outgoing socket to (vhost). Empty = any.
     pub bind_host: String,
@@ -443,6 +446,7 @@ impl Default for Network {
             sasl: SaslMechanism::None,
             sasl_account: String::new(),
             sasl_password: None,
+            allow_plaintext_sasl: false,
             bind_host: String::new(),
             ip_family: IpFamily::Any,
             proxy: ProxyType::None,
@@ -1238,9 +1242,12 @@ impl Config {
 
     pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
         let path = path.to_path_buf();
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
             std::fs::create_dir_all(dir.join("scripts"))?;
+            // Holds passwords: owner only.
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
         }
         let body = toml::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
@@ -1249,7 +1256,17 @@ impl Config {
                       # Colors accept any CSS color (\"#rrggbb\", \"rgba(...)\", names); empty = follow the theme.\n\n";
         // Write atomically so a crash mid-save can't truncate the config.
         let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, format!("{header}{body}"))?;
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&tmp)?;
+            f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            f.write_all(format!("{header}{body}").as_bytes())?;
+        }
         std::fs::rename(tmp, path)
     }
 }

@@ -7,6 +7,9 @@ use super::proto::{ChanSnap, NetSnap};
 use crate::event::{AppEvent, ConnectParams, NetId};
 use crate::irc::NetInfo;
 
+/// Tracked channels per network before ones we're not in are dropped.
+const MAX_CHANS: usize = 1000;
+
 #[derive(Default)]
 pub struct Chan {
     pub name: String,
@@ -66,6 +69,10 @@ impl NetTrack {
     }
 
     fn chan(&mut self, name: &str) -> &mut Chan {
+        // Bound growth from events about channels we're not in.
+        if self.chans.len() >= MAX_CHANS && !self.chans.contains_key(&name.to_lowercase()) {
+            self.chans.retain(|_, c| c.joined);
+        }
         self.chans
             .entry(name.to_lowercase())
             .or_insert_with(|| Chan {

@@ -77,10 +77,21 @@ impl ChatLogger {
             if self.files.len() >= MAX_OPEN {
                 self.files.clear();
             }
+            use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+            // Private conversations: owner only (dirs 0700, files 0600).
             if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
+                fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(parent)?;
+                let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
             }
-            let file = OpenOptions::new().append(true).create(true).open(path)?;
+            let file = OpenOptions::new()
+                .append(true)
+                .create(true)
+                .mode(0o600)
+                .open(path)?;
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
             let mut w = BufWriter::new(file);
             if self.started.insert(path.to_path_buf()) {
                 writeln!(w, "**** BEGIN LOGGING AT {ts}")?;
@@ -166,6 +177,24 @@ mod tests {
         assert!(!sanitize("...").contains(".."));
         assert!(!sanitize("a....b").contains(".."));
         assert_eq!(sanitize(".."), "._");
+    }
+
+    #[test]
+    fn logs_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("zchat-logtest-{}", std::process::id()));
+        let cfg = crate::config::Logging {
+            enabled: true,
+            directory: dir.display().to_string(),
+            ..Default::default()
+        };
+        let mut l = super::ChatLogger::new(&cfg);
+        l.log("Net", "#chan", "hello");
+        let f = dir.join("net").join("#chan.log");
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&f), 0o600);
+        assert_eq!(mode(&dir.join("net")), 0o700);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

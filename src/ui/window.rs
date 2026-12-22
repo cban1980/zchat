@@ -2005,13 +2005,14 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
         } => {
             let mut c = state.borrow().config.clone();
             if let Some(n) = c.network_mut(&network) {
-                if !n
-                    .tls_fingerprints
-                    .iter()
-                    .any(|f| normalize_fp(f) == fingerprint)
-                {
-                    n.tls_fingerprints.push(pretty_fp(&fingerprint));
+                // TOFU only pins the *first* certificate: never add a second.
+                if n.tls_fingerprints.iter().any(|f| !normalize_fp(f).is_empty()) {
+                    if !n.tls_fingerprints.iter().any(|f| normalize_fp(f) == fingerprint) {
+                        sys_err(state, net, STATUS, &format!("{network}: not pinning {} — a different certificate is already pinned", pretty_fp(&fingerprint)));
+                    }
+                    return;
                 }
+                n.tls_fingerprints.push(pretty_fp(&fingerprint));
                 apply_config(state, engine, c);
                 sys(
                     state,

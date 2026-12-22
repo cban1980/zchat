@@ -128,6 +128,12 @@ pub async fn http_connect(
     user: &str,
     pass: &str,
 ) -> Result<()> {
+    if host.is_empty() || host.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        bail!("invalid server host for the HTTP proxy");
+    }
+    if user.chars().chain(pass.chars()).any(|c| c.is_control()) {
+        bail!("invalid characters in the proxy credentials");
+    }
     let target = if host.contains(':') {
         format!("[{host}]:{port}")
     } else {

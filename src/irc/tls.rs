@@ -193,6 +193,14 @@ fn load_certs(path: &str) -> Result<Vec<CertificateDer<'static>>> {
 
 fn load_key(path: &str) -> Result<PrivateKeyDer<'static>> {
     let path = expand(path);
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(m) = std::fs::metadata(&path) {
+            if m.permissions().mode() & 0o077 != 0 {
+                log::warn!("{path}: private key is readable by other users (chmod 600 it)");
+            }
+        }
+    }
     let mut rd = BufReader::new(File::open(&path).with_context(|| format!("opening {path}"))?);
     rustls_pemfile::private_key(&mut rd)
         .with_context(|| format!("parsing {path}"))?
@@ -275,6 +283,31 @@ pub fn client_cert_fingerprint(path: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tofu_accepts_first_cert_then_only_the_pin() {
+        let cert = CertificateDer::from(vec![1u8, 2, 3]);
+        let other = CertificateDer::from(vec![9u8]);
+        let name = ServerName::try_from("irc.example").unwrap();
+        let v = |pins: Vec<String>| ZVerifier {
+            mode: TlsVerify::Tofu,
+            pins,
+            webpki: None,
+            provider: provider(),
+            seen: Default::default(),
+        };
+        let first = v(vec![]);
+        assert!(first
+            .verify_server_cert(&cert, &[], &name, &[], UnixTime::now())
+            .is_ok());
+        let pinned = v(vec![sha256_hex(cert.as_ref())]);
+        assert!(pinned
+            .verify_server_cert(&cert, &[], &name, &[], UnixTime::now())
+            .is_ok());
+        assert!(pinned
+            .verify_server_cert(&other, &[], &name, &[], UnixTime::now())
+            .is_err());
+    }
 
     #[test]
     fn fingerprint_normalisation() {
