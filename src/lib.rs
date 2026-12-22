@@ -9,4 +9,5 @@ pub mod event;
 pub mod format;
 pub mod irc;
 pub mod logging;
+pub mod sshauth;
 pub mod util;

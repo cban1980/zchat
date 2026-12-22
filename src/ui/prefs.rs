@@ -109,6 +109,7 @@ fn build(config: &Config, on_apply: impl Fn(Config) + 'static) -> Built {
         ("behavior", behavior_page(&cfg)),
         ("logging", logging_scripts_page(&cfg)),
         ("menus", menus_page(&dialog, &cfg)),
+        ("bouncer", super::prefs_bouncer::page(&dialog, &cfg)),
     ];
     for (name, page) in pages {
         page.set_name(Some(name));

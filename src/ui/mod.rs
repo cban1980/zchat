@@ -1,3 +1,4 @@
+pub mod askpass;
 pub mod chan_settings;
 pub mod commands;
 pub mod core_setup;
@@ -6,5 +7,6 @@ pub mod layout;
 pub use zchat::format;
 pub mod menus;
 pub mod prefs;
+pub mod prefs_bouncer;
 pub mod theme;
 pub mod window;
