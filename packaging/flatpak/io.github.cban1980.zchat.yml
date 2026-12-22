@@ -29,9 +29,13 @@ finish-args:
   # Desktop notifications go through the portal; the tray icon is a
   # StatusNotifierItem on the session bus.
   - --talk-name=org.kde.StatusNotifierWatcher
-  - --own-name=org.kde.*
-  # Bouncer core over SSH: keys, known_hosts (written for new hosts) and agent.
-  - --filesystem=~/.ssh
+  # Only the tray item's own name — not org.kde.* (KWallet etc.).
+  - --own-name=org.kde.StatusNotifierItem-*
+  # Bouncer core over SSH: keys and known_hosts, read-only (a writable
+  # ~/.ssh would let the app add ProxyCommand/authorized_keys and escape
+  # the sandbox). New host keys go to the app's own known_hosts, see
+  # /app/etc/ssh/ssh_config below.
+  - --filesystem=~/.ssh:ro
   - --socket=ssh-auth
   # Config, logs and scripts live in ~/.var/app/io.github.cban1980.zchat/.
   # waybar status file ($XDG_RUNTIME_DIR/zchat/status.json)
@@ -81,6 +85,10 @@ modules:
     no-make-install: true
     post-install:
       - install -Dm755 ssh /app/bin/ssh
+      # Host keys accepted in zchat are stored inside the sandbox; the
+      # user's ~/.ssh/known_hosts is still read.
+      - install -d /app/etc/ssh
+      - printf 'Host *\n  UserKnownHostsFile ~/.var/app/io.github.cban1980.zchat/data/ssh/known_hosts ~/.ssh/known_hosts\n' > /app/etc/ssh/ssh_config
     sources:
       - type: archive
         url: https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.6p2.tar.gz

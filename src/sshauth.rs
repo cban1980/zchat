@@ -109,6 +109,34 @@ pub struct Request {
     pub kind: PromptKind,
 }
 
+impl Request {
+    /// True if this is a password prompt for the core login itself
+    /// (`user@host's password:` naming our target), not for a jump host or
+    /// a generic keyboard-interactive question. Only then may a remembered
+    /// or saved password be sent, or a typed one be remembered.
+    pub fn is_core_login(&self) -> bool {
+        self.kind == PromptKind::Password && prompt_names_target(&self.prompt, &self.target)
+    }
+}
+
+/// Does an ssh prompt like `alice@example.org's password: ` name `target`
+/// (`user@host:port` or `host:port`)?
+fn prompt_names_target(prompt: &str, target: &str) -> bool {
+    let Some((who, _)) = prompt.trim().rsplit_once("'s password") else {
+        return false;
+    };
+    let who = who.rsplit(char::is_whitespace).next().unwrap_or(who);
+    let dest = target.rsplit_once(':').map_or(target, |t| t.0);
+    let dest = dest.replace(['[', ']'], "");
+    let dest = dest.as_str();
+    let host_of = |s: &str| s.rsplit_once('@').map_or(s, |t| t.1).to_ascii_lowercase();
+    if dest.contains('@') {
+        who.eq_ignore_ascii_case(dest)
+    } else {
+        host_of(who) == dest.to_ascii_lowercase()
+    }
+}
+
 /// The user's answer to a [`Request`].
 pub struct Reply {
     pub text: String,
@@ -140,7 +168,7 @@ impl Memory {
         req: &Request,
         keyring: impl Fn(&str) -> Option<String>,
     ) -> Option<String> {
-        if req.kind != PromptKind::Password {
+        if !req.is_core_login() {
             return None;
         }
         let key = (req.id.clone(), req.target.clone());
@@ -159,7 +187,7 @@ impl Memory {
     }
 
     fn remember(&mut self, req: &Request, text: &str) {
-        if req.kind == PromptKind::Password {
+        if req.is_core_login() {
             self.passwords.insert(req.target.clone(), text.to_string());
             self.tried.insert((req.id.clone(), req.target.clone()));
         }
@@ -298,7 +326,7 @@ fn answer(req: &Request, handler: &Handler) -> Answer {
             if let Some(m) = MEMORY.lock().unwrap().as_mut() {
                 m.remember(req, &r.text);
             }
-            if r.save && req.kind == PromptKind::Password {
+            if r.save && req.is_core_login() {
                 if let Err(e) = keyring_store(&req.target, &r.text) {
                     log::warn!("could not save the password in the keyring: {e}");
                 }
@@ -356,6 +384,14 @@ pub fn askpass_main(prompt: &str) -> i32 {
 
 /// `ssh` (on Windows: the built-in OpenSSH `ssh.exe`, without a console window).
 fn ssh() -> Command {
+    // In the Flatpak ~/.ssh is read-only; the bundled ssh_config stores new
+    // host keys in $XDG_DATA_HOME/ssh/known_hosts, whose folder ssh won't
+    // create itself.
+    if std::env::var_os("FLATPAK_ID").is_some() {
+        if let Some(d) = dirs::data_dir() {
+            let _ = platform::create_private_dir(&d.join("ssh"));
+        }
+    }
     let mut c = Command::new("ssh");
     platform::no_console(&mut c);
     c
@@ -971,6 +1007,38 @@ pub fn keyring_clear(target: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_the_core_login_prompt_gets_the_saved_password() {
+        let r = |prompt: &str, target: &str| Request {
+            token: String::new(),
+            id: "1".into(),
+            target: target.into(),
+            keyring: false,
+            prompt: prompt.into(),
+            kind: PromptKind::of(prompt, None),
+        };
+        assert!(r("alice@core.example's password: ", "alice@core.example:22").is_core_login());
+        assert!(r("Alice@Core.example's password: ", "alice@core.example:22").is_core_login());
+        assert!(!r("bob@jump.example's password: ", "alice@core.example:22").is_core_login());
+        assert!(!r("Password:", "alice@core.example:22").is_core_login());
+        assert!(r("alice@::1's password: ", "alice@[::1]:22").is_core_login());
+        let mut m = Memory::default();
+        m.remember(
+            &r("alice@core.example's password: ", "alice@core.example:22"),
+            "pw",
+        );
+        let jump = Request {
+            id: "2".into(),
+            ..r("bob@jump.example's password: ", "alice@core.example:22")
+        };
+        assert_eq!(m.recall(&jump, |_| Some("kr".into())), None);
+        let core = Request {
+            id: "2".into(),
+            ..r("alice@core.example's password: ", "alice@core.example:22")
+        };
+        assert_eq!(m.recall(&core, |_| None).as_deref(), Some("pw"));
+    }
+
     use super::*;
 
     fn req(id: &str, kind: PromptKind) -> Request {

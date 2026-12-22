@@ -305,9 +305,16 @@ impl RemoteInfo {
         format!(
             "sudo loginctl enable-linger {}",
             if self.user.is_empty() {
-                "$USER"
+                "\"$USER\"".to_string()
+            } else if self
+                .user
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+            {
+                self.user.clone()
             } else {
-                &self.user
+                // Shown to copy into a root shell: quote anything unusual.
+                format!("'{}'", self.user.replace('\'', "'\\''"))
             }
         )
     }
