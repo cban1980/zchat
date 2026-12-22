@@ -61,9 +61,15 @@ toml = "0.8"
 serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 once_cell = "1"
+# OS randomness for the askpass token (already used by ring).
+getrandom = "0.2"
 
 # Tray (StatusNotifierItem over D-Bus, pure Rust)
 ksni = { version = "0.3", features = ["blocking"], optional = true }
+
+# Windows: owner-only security descriptor for the core's named pipe.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization"] }
 
 [profile.release]
 lto = "thin"
@@ -80,11 +86,11 @@ zchat is an XChat/HexChat-style IRC client with a GTK4/libadwaita UI and \
 embedded Ruby scripting. It can attach to a zchat-core bouncer over SSH."""
 section = "net"
 priority = "optional"
-depends = "$auto"
+# zchat-core is its own package (also installable alone on servers).
+depends = "$auto, zchat-core"
 recommends = "openssh-client"
 assets = [
   ["target/release/zchat", "usr/bin/", "755"],
-  ["target/release/zchat-core", "usr/bin/", "755"],
   ["data/io.github.cban1980.zchat.desktop", "usr/share/applications/", "644"],
   ["data/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
   ["README.md", "usr/share/doc/zchat/", "644"],
