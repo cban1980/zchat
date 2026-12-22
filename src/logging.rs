@@ -6,7 +6,7 @@
 //! propagate to the caller.
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
@@ -77,21 +77,14 @@ impl ChatLogger {
             if self.files.len() >= MAX_OPEN {
                 self.files.clear();
             }
-            use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
             // Private conversations: owner only (dirs 0700, files 0600).
             if let Some(parent) = path.parent() {
-                fs::DirBuilder::new()
-                    .recursive(true)
-                    .mode(0o700)
-                    .create(parent)?;
-                let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+                crate::platform::create_private_dir(parent)?;
             }
-            let file = OpenOptions::new()
-                .append(true)
-                .create(true)
-                .mode(0o600)
-                .open(path)?;
-            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+            let file =
+                crate::platform::private_options(OpenOptions::new().append(true).create(true))
+                    .open(path)?;
+            crate::platform::set_private_file(&file)?;
             let mut w = BufWriter::new(file);
             if self.started.insert(path.to_path_buf()) {
                 writeln!(w, "**** BEGIN LOGGING AT {ts}")?;
@@ -179,6 +172,7 @@ mod tests {
         assert_eq!(sanitize(".."), "._");
     }
 
+    #[cfg(unix)]
     #[test]
     fn logs_are_private() {
         use std::os::unix::fs::PermissionsExt;

@@ -1,0 +1,53 @@
+#!/bin/sh
+# Build zchat-<arch>.AppImage with linuxdeploy + its GTK plugin.
+# Run on the OLDEST distro you want to support that still has libadwaita >= 1.6
+# (Debian 13 "trixie" is a good base; see the CI job in .github/workflows/platforms.yml).
+#   packaging/appimage/build-appimage.sh            # from the repo root
+# Needs: cargo, gtk4/libadwaita/ruby dev packages, clang, curl, file, patchelf.
+set -eu
+top=$(cd "$(dirname "$0")/../.." && pwd)
+arch=$(uname -m)
+work=${WORK:-$top/target/appimage}
+tools=$work/tools
+appdir=$work/AppDir
+rm -rf "$appdir"
+mkdir -p "$tools" "$appdir"
+
+fetch() { [ -x "$tools/$1" ] || { curl -fsSL -o "$tools/$1" "$2"; chmod +x "$tools/$1"; }; }
+fetch linuxdeploy "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-$arch.AppImage"
+fetch linuxdeploy-plugin-gtk.sh "https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gtk/master/linuxdeploy-plugin-gtk.sh"
+
+cd "$top"
+cargo build --release --locked
+
+# Ruby: libruby is pulled in by linuxdeploy (ldd); its stdlib is not, so copy
+# it and point the embedded VM at it from the AppRun hook.
+rubylib=$(ruby -e 'print RbConfig::CONFIG["rubylibdir"]')
+rubyarch=$(ruby -e 'print RbConfig::CONFIG["archdir"]')
+rubyver=$(ruby -e 'print RbConfig::CONFIG["ruby_version"]')
+mkdir -p "$appdir/usr/lib/ruby/$rubyver"
+cp -a "$rubylib/." "$appdir/usr/lib/ruby/$rubyver/"
+mkdir -p "$appdir/usr/lib/ruby/$rubyver/$(basename "$rubyarch")"
+cp -a "$rubyarch/." "$appdir/usr/lib/ruby/$rubyver/$(basename "$rubyarch")/"
+mkdir -p "$appdir/apprun-hooks"
+cat > "$appdir/apprun-hooks/zchat-ruby.sh" <<HOOK
+export RUBYLIB="\$APPDIR/usr/lib/ruby/$rubyver:\$APPDIR/usr/lib/ruby/$rubyver/$(basename "$rubyarch")\${RUBYLIB:+:\$RUBYLIB}"
+# Bundled static core for "Set up core on server…".
+export ZCHAT_CORE_BINARY="\${ZCHAT_CORE_BINARY:-\$APPDIR/usr/lib/zchat/zchat-core}"
+HOOK
+
+install -Dm755 target/release/zchat-core "$appdir/usr/bin/zchat-core"
+musl="target/$arch-unknown-linux-musl/release/zchat-core"
+[ -f "$musl" ] && install -Dm755 "$musl" "$appdir/usr/lib/zchat/zchat-core"
+install -Dm644 data/scripts/*.rb -t "$appdir/usr/share/zchat/scripts/"
+
+export DEPLOY_GTK_VERSION=4
+export OUTPUT="zchat-$arch.AppImage"
+export APPIMAGE_EXTRACT_AND_RUN=1 # no FUSE in containers
+cd "$work"
+"$tools/linuxdeploy" --appdir "$appdir" \
+	-e "$top/target/release/zchat" \
+	-d "$top/data/io.github.cban1980.zchat.desktop" \
+	-i "$top/data/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg" \
+	--plugin gtk --output appimage
+echo "built $work/$OUTPUT"
