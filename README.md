@@ -36,7 +36,9 @@ libadwaita **1.6 or newer** is required. Ruby 3.4 (MRI) is the target version.
 cargo run --release
 ```
 
-On Arch you can also build a package from `packaging/arch/PKGBUILD` (`makepkg -si`).
+On Arch you can also build a package from `packaging/arch/PKGBUILD` (`makepkg -si`). `make && sudo make install` (or `make PREFIX=~/.local install`) installs the client, the bouncer cores and the desktop files anywhere; release tarballs come with an `install.sh`. A Flatpak manifest is in `packaging/flatpak/`. See [packaging/README.md](packaging/README.md) for all of these.
+
+`zchat --version` prints the version and git commit.
 
 ## Configuration
 
@@ -225,6 +227,18 @@ The core also does these on its own:
 Ruby scripts run in the client only.
 
 On the server: `zchat-core status`, `systemctl --user status zchat-core`. Config: `~/.config/zchat-core/config.toml`; state and backlog: `~/.local/share/zchat-core/`.
+
+### Supported server architectures
+
+The core is a static Linux binary, so it runs on any distribution. zchat picks the build matching the server's `uname -m`:
+
+| Server | Core |
+|---|---|
+| x86_64 PCs, VPSes | `zchat-core-x86_64` |
+| 64-bit ARM (`aarch64`): Raspberry Pi 3/4/5 with a 64-bit OS, ARM VPSes | `zchat-core-aarch64` |
+| 32-bit ARM (`armv7l`): Raspberry Pi 2/3/4 with a 32-bit OS | `zchat-core-armv7` |
+
+Packages and release tarballs include all three (in `/usr/lib/zchat/`). From a source checkout, build them with `packaging/build-cores.sh` (needs `rustup target add …` and clang, see [packaging/README.md](packaging/README.md)). Anything else (ARMv6 Pi Zero/1, BSD servers): build `zchat-core` there or cross-compile it, and point `ZCHAT_CORE_BINARY` at it.
 
 ## Tray icon and status bar
 
