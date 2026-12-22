@@ -296,13 +296,15 @@ pub fn apply(app: &Appearance) {
         ThemeMode::System => style.is_dark(),
     };
     let theme = with(|c| {
-        let theme = if dark_slot {
-            c.registry.get_or_default(&app.theme_name, Variant::Dark)
+        let (name, variant) = if dark_slot {
+            (&app.theme_name, Variant::Dark)
         } else {
-            c.registry
-                .get_or_default(&app.theme_name_light, Variant::Light)
+            (&app.theme_name_light, Variant::Light)
         };
-        Rc::new(theme)
+        if !name.trim().is_empty() && c.registry.get(name).is_none() {
+            log::warn!("theme {name:?} not found; using the default");
+        }
+        Rc::new(c.registry.get_or_default(name, variant))
     });
     if app.theme != ThemeMode::System {
         style.set_color_scheme(match theme.variant {
@@ -614,6 +616,20 @@ fn palette_css(c: &Colors) -> String {
 fn build_css(app: &Appearance, theme: &Theme, c: &Colors) -> String {
     let mut css = palette_css(c);
     css.push_str(BASE_CSS);
+    // Header bars inside a ToolbarView are flat (window-colored) unless
+    // the theme gives them their own color.
+    if valid_color(&c.headerbar_background) {
+        css.push_str(&format!(
+            "toolbarview > .top-bar {{ background-color: {}; }}\n",
+            c.headerbar_background.trim()
+        ));
+    }
+    if valid_color(&c.headerbar_foreground) {
+        css.push_str(&format!(
+            "toolbarview > .top-bar, toolbarview > .top-bar headerbar {{ color: {}; }}\n",
+            c.headerbar_foreground.trim()
+        ));
+    }
 
     // Fonts: the user's choice, else the theme's, else the defaults.
     let default_chat = Appearance::default().chat_font;

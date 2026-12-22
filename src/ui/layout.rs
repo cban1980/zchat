@@ -326,7 +326,7 @@ fn hotlist_markup(_st: &State, b: &Buffer) -> String {
     if parts.is_empty() {
         String::new()
     } else {
-        format!("<span foreground=\"{}\">(</span>{}<span foreground=\"{}\">)</span>", esc(&c.hotlist_low), parts.join(","), esc(&c.hotlist_low))
+        format!("{}{}{}", span(&c.hotlist_low, "("), parts.join(","), span(&c.hotlist_low, ")"))
     }
 }
 
