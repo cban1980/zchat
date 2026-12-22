@@ -12,3 +12,8 @@
 
 # Claude Code local state (worktrees, personal settings)
 /.claude/
+
+# Flatpak
+/build-flatpak/
+/.flatpak-builder/
+/packaging/flatpak/cargo-sources.json

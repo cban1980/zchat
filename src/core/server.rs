@@ -28,8 +28,10 @@ const BACKLOG_CAP: usize = 5000;
 /// re-attach and gets the backlog again).
 const CLIENT_QUEUE_CAP: usize = 50_000;
 
+/// Cargo version plus the git commit when known (see build.rs); the client
+/// reports the same string for `zchat --version`.
 pub fn version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
+    env!("ZCHAT_VERSION")
 }
 
 pub fn data_dir() -> PathBuf {
