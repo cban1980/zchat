@@ -473,7 +473,7 @@ pub(super) fn open(state: &Shared, engine: &Engine, net: NetId, channel: &str, p
                     page_auto.remove(&g);
                 }
                 let g = adw::PreferencesGroup::builder()
-                    .title(format!("Auto-op List for {}", h.channel))
+                    .title(format!("Auto-op List for {}", glib::markup_escape_text(&h.channel)))
                     .description(if snap.auto.is_empty() { "Empty — matching users get their mode when they join." } else { "Matching users get their mode when they join (if you are an operator)." })
                     .build();
                 for e in &snap.auto {

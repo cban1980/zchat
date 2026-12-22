@@ -356,6 +356,9 @@ pub struct Network {
     pub sasl: SaslMechanism,
     pub sasl_account: String,
     pub sasl_password: Option<String>,
+    /// Allow SASL PLAIN on a connection without TLS (sends the password in
+    /// clear; off by default).
+    pub allow_plaintext_sasl: bool,
 
     /// Local address/hostname to bind the outgoing socket to (vhost). Empty = any.
     pub bind_host: String,
@@ -375,8 +378,18 @@ pub struct Network {
     /// With UTF-8, lines that aren't valid UTF-8 are decoded with this instead.
     pub fallback_encoding: String,
 
-    /// IRCv3 capabilities to request when offered (`sasl` is added automatically).
+    /// IRCv3 capabilities to request when offered (`sasl` is added
+    /// automatically, as are the ones zchat relies on: `batch`,
+    /// `server-time`, `message-tags`, `echo-message`, `cap-notify` and, with
+    /// `chathistory`, `draft/chathistory`). A `-name` entry never requests `name`.
     pub ircv3_caps: Vec<String>,
+    /// Fetch recent channel history on join where the server offers it
+    /// (IRCv3 CHATHISTORY: soju, Ergo, …).
+    pub chathistory: bool,
+    /// How many lines of history to fetch per channel.
+    pub chathistory_lines: u32,
+    /// Notify list: nicks to watch (MONITOR, or ISON polling as a fallback).
+    pub notify: Vec<String>,
 
     // ---- Overrides: `None` (unset) = use the global setting ----
     pub nick: Option<String>,
@@ -433,6 +446,7 @@ impl Default for Network {
             sasl: SaslMechanism::None,
             sasl_account: String::new(),
             sasl_password: None,
+            allow_plaintext_sasl: false,
             bind_host: String::new(),
             ip_family: IpFamily::Any,
             proxy: ProxyType::None,
@@ -444,6 +458,9 @@ impl Default for Network {
             encoding: "UTF-8".into(),
             fallback_encoding: "windows-1252".into(),
             ircv3_caps: DEFAULT_CAPS.iter().map(|c| c.to_string()).collect(),
+            chathistory: true,
+            chathistory_lines: 100,
+            notify: Vec::new(),
             nick: None,
             alt_nicks: None,
             username: None,
@@ -1284,6 +1301,8 @@ pub struct Config {
     pub menus: Menus,
     pub networks: Vec<Network>,
     pub core: CoreLink,
+    /// Client-only interface settings (see [`crate::interface`]).
+    pub interface: crate::interface::Interface,
 }
 
 impl Default for Config {
@@ -1296,6 +1315,7 @@ impl Default for Config {
             scripting: Scripting::default(),
             menus: Menus::default(),
             core: CoreLink::default(),
+            interface: Default::default(),
             networks: vec![
                 Network::default(),
                 Network {
@@ -1439,9 +1459,12 @@ impl Config {
 
     pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
         let path = path.to_path_buf();
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
             std::fs::create_dir_all(dir.join("scripts"))?;
+            // Holds passwords: owner only.
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
         }
         let body = toml::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
@@ -1451,7 +1474,17 @@ impl Config {
                       # Colors accept any CSS color (\"#rrggbb\", \"rgba(...)\", names); empty = follow the theme.\n\n";
         // Write atomically so a crash mid-save can't truncate the config.
         let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, format!("{header}{body}"))?;
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&tmp)?;
+            f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            f.write_all(format!("{header}{body}").as_bytes())?;
+        }
         std::fs::rename(tmp, path)
     }
 }

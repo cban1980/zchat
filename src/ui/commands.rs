@@ -77,7 +77,8 @@ pub(super) const BUILTIN_HELP: &[(&str, &str)] = &[
         "/whois <nick>  /whowas <nick>  /who <mask>",
         "look someone up",
     ),
-    ("/names [#chan]  /list [args]", "list members / channels"),
+    ("/names [#chan]", "list members"),
+    ("/list [args]", "browse the server's channel list"),
     (
         "/ignore [mask]  /unignore <mask>",
         "manage the ignore list (nick or nick!user@host globs)",
@@ -99,6 +100,22 @@ pub(super) const BUILTIN_HELP: &[(&str, &str)] = &[
     ("/clear", "clear the current buffer"),
     ("/buffer <n|name>", "jump to a buffer by number or name (alias /buf)"),
     ("/buffer move <n>", "move the current buffer to position n"),
+    (
+        "/buffer notify [all|highlights|mute]",
+        "this buffer's notification level  (/mute, /unmute)",
+    ),
+    (
+        "/filter [on|off|default]",
+        "smart filter: hide joins/parts/quits of people who haven't spoken recently, in this buffer",
+    ),
+    ("/find [text]  (/search)", "find in this buffer (Ctrl+F)"),
+    ("/lastlog <text>", "print the lines of this buffer that contain text"),
+    ("/urls", "list the links posted in this buffer"),
+    ("/allread", "mark every buffer as read"),
+    (
+        "/alias [name [expansion]]  /unalias <name>",
+        "define a command: $1…$9, $2- (rest), $*, $nick, $chan, $network; ; separates commands",
+    ),
     ("/prefs", "open Preferences"),
     ("/theme [name|list|reload]", "show, switch or reload color themes"),
     ("/core", "bouncer core settings and server setup"),
@@ -171,9 +188,11 @@ pub(super) fn wire(state: &Shared, engine: &Engine) {
                 let mut st = state.borrow_mut();
                 let ctx = st.current_ctx();
                 let max = st.config.behavior.input_history_size.max(1);
-                st.history.push(line.clone());
-                while st.history.len() > max {
-                    st.history.remove(0);
+                push_history(&mut st.history, &line, max);
+                let cur = st.current.clone();
+                if let Some(b) = st.buffers.get_mut(&cur) {
+                    push_history(&mut b.history, &line, max);
+                    b.draft.clear();
                 }
                 st.history_pos = None;
                 st.completion = None;
@@ -189,11 +208,13 @@ pub(super) fn wire(state: &Shared, engine: &Engine) {
             for id in was_auto_away {
                 send_to(&state, id, ClientCommand::Raw("AWAY".into()));
             }
-            // Multi-line paste: send each line separately. Scripts' :input
-            // modifiers may rewrite or drop each line first.
-            for l in line.lines().filter(|l| !l.is_empty()) {
+            // Several lines (Shift+Enter, a paste): only the first may be a
+            // command; the rest are sent as text, so a pasted "/rb …" line
+            // can't run code. Scripts' :input modifiers may rewrite or drop
+            // each line first.
+            for l in multiline_safe(&line) {
                 let info = [("network", state.borrow().net_name(ctx.net))];
-                if let Some(l) = crate::scripting::modify("input", ctx.net, &ctx.buffer, l, &info) {
+                if let Some(l) = crate::scripting::modify("input", ctx.net, &ctx.buffer, &l, &info) {
                     if !l.is_empty() {
                         handle_input(&state, &engine, &ctx, &l);
                     }
@@ -209,6 +230,9 @@ pub(super) fn wire(state: &Shared, engine: &Engine) {
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         keys.connect_key_pressed(move |_, keyval, _, mods| {
+            if let Some(p) = super::input::key(&state, &entry_c, keyval, mods) {
+                return p;
+            }
             if mods.contains(gdk::ModifierType::ALT_MASK) {
                 if let Some(n) = keyval
                     .to_unicode()
@@ -222,7 +246,7 @@ pub(super) fn wire(state: &Shared, engine: &Engine) {
             if mods.contains(gdk::ModifierType::CONTROL_MASK)
                 && matches!(keyval, gdk::Key::Page_Up | gdk::Key::Page_Down)
             {
-                switch_relative(&state, if keyval == gdk::Key::Page_Up { -1 } else { 1 });
+                super::input::relative(&state, if keyval == gdk::Key::Page_Up { -1 } else { 1 });
                 return glib::Propagation::Stop;
             }
             match keyval {
@@ -231,19 +255,27 @@ pub(super) fn wire(state: &Shared, engine: &Engine) {
                     glib::Propagation::Stop
                 }
                 gdk::Key::Up | gdk::Key::Down => {
+                    // Up/Down: this buffer's history; Ctrl+Up/Down: all buffers.
                     let mut st = state.borrow_mut();
-                    if st.history.is_empty() {
+                    let global = mods.contains(gdk::ModifierType::CONTROL_MASK)
+                        || !st.config.interface.history_per_buffer;
+                    let list = if global {
+                        st.history.clone()
+                    } else {
+                        st.cur().map(|b| b.history.clone()).unwrap_or_default()
+                    };
+                    if list.is_empty() {
                         return glib::Propagation::Stop;
                     }
-                    let len = st.history.len();
+                    let len = list.len();
                     let pos = match (keyval == gdk::Key::Up, st.history_pos) {
                         (true, None) => Some(len - 1),
-                        (true, Some(p)) => Some(p.saturating_sub(1)),
+                        (true, Some(p)) => Some(p.min(len).saturating_sub(1)),
                         (false, Some(p)) if p + 1 < len => Some(p + 1),
                         (false, _) => None,
                     };
                     st.history_pos = pos;
-                    let text = pos.map(|p| st.history[p].clone()).unwrap_or_default();
+                    let text = pos.and_then(|p| list.get(p).cloned()).unwrap_or_default();
                     drop(st);
                     entry_c.set_text(&text);
                     entry_c.set_position(-1);
@@ -271,33 +303,49 @@ pub(super) fn wire(state: &Shared, engine: &Engine) {
     }
 }
 
-/// Buffers in sidebar order.
-fn ordered_buffers(state: &Shared) -> Vec<String> {
-    let st = state.borrow();
+/// Lines of a multi-line input: the first as typed, later lines that start
+/// with "/" escaped as "//" (sent as text). Empty lines are dropped.
+pub(super) fn multiline_safe(text: &str) -> Vec<String> {
     let mut out = Vec::new();
-    let mut child = st.w.buffer_list.first_child();
-    while let Some(c) = child {
-        out.push(c.widget_name().to_string());
-        child = c.next_sibling();
+    for (i, l) in text.lines().map(|l| l.trim_end_matches('\r')).filter(|l| !l.trim().is_empty()).enumerate() {
+        if i > 0 && l.starts_with('/') && !l.starts_with("//") {
+            out.push(format!("/{l}"));
+        } else {
+            out.push(l.to_string());
+        }
     }
     out
 }
 
-fn switch_nth(state: &Shared, n: usize) {
-    if let Some(name) = ordered_buffers(state).get(n) {
-        switch_to_key(state, name);
+/// Commands a script may run while attached to a core (the core can send
+/// script events too): nothing that loads or evaluates code.
+pub(super) fn safe_from_core(line: &str) -> bool {
+    let Some(rest) = line.trim_start().strip_prefix('/') else { return true };
+    if rest.starts_with('/') {
+        return true;
+    }
+    let cmd = rest.split_whitespace().next().unwrap_or("").to_lowercase();
+    !matches!(
+        cmd.as_str(),
+        "rb" | "ruby" | "load" | "reload" | "script" | "scripts" | "alias" | "unalias" | "core" | "bouncer" | "trustcert" | "server" | "newserver" | "prefs" | "preferences" | "settings"
+    )
+}
+
+/// Append to an input history, skipping an immediate repeat.
+fn push_history(h: &mut Vec<String>, line: &str, max: usize) {
+    if h.last().map(String::as_str) != Some(line) {
+        h.push(line.to_string());
+    }
+    if h.len() > max {
+        h.drain(..h.len() - max);
     }
 }
 
-fn switch_relative(state: &Shared, delta: i32) {
-    let names = ordered_buffers(state);
-    if names.is_empty() {
-        return;
+fn switch_nth(state: &Shared, n: usize) {
+    let key = super::layout::ordered_keys(&state.borrow()).get(n).cloned();
+    if let Some(k) = key {
+        switch_to_key(state, &k);
     }
-    let cur = state.borrow().current.clone();
-    let idx = names.iter().position(|n| *n == cur).unwrap_or(0) as i32;
-    let next = (idx + delta).rem_euclid(names.len() as i32) as usize;
-    switch_to_key(state, &names[next]);
 }
 
 fn complete_nick(state: &Shared, entry: &gtk::Entry) {
@@ -509,6 +557,9 @@ pub(super) fn run_command(state: &Shared, engine: &Engine, ctx: &Ctx, cmd: &str,
     let raw = |l: String| send_to(state, net, ClientCommand::Raw(l));
     let send = |_s: &Shared, c: ClientCommand| send_to(state, net, c);
 
+    if super::input::run_alias(state, engine, ctx, cmd, args) {
+        return;
+    }
     match cmd {
         "help" => {
             sys(state, net, &cur, "Built-in commands:");
@@ -529,7 +580,13 @@ pub(super) fn run_command(state: &Shared, engine: &Engine, ctx: &Ctx, cmd: &str,
                     }
                 }
             }
-            sys(state, net, &cur, "Keys: Tab completes nicks/#channels//commands, Up/Down history, Alt+1…9 / Ctrl+PgUp/PgDn switch buffers.");
+            if let Some(aliases) = Some(state.borrow().config.interface.aliases.clone()).filter(|a| !a.is_empty()) {
+                sys(state, net, &cur, "Aliases:");
+                for (n, b) in aliases {
+                    sys(state, net, &cur, &format!("  /{n:<45} {b}"));
+                }
+            }
+            sys(state, net, &cur, "Keys: Tab completes nicks/#channels//commands, Up/Down history (Ctrl: all buffers), Alt+1…9 / Alt+←→ / Ctrl+PgUp/PgDn switch buffers, Alt+A next activity, Ctrl+F find, PgUp/PgDn scroll, Shift+Enter new line, Ctrl+B/K/I/U/R/O formatting, Ctrl+±/0 zoom.");
         }
         "server" | "newserver" => {
             let Some(host) = words.next() else {
@@ -1001,7 +1058,16 @@ pub(super) fn run_command(state: &Shared, engine: &Engine, ctx: &Ctx, cmd: &str,
             "NAMES {}",
             if args.is_empty() { &cur } else { args }
         )),
-        "list" => raw(format!("LIST {args}").trim_end().to_string()),
+        "list" => super::chanlist::open(state, net, args),
+        "lastlog" => super::search::lastlog(state, net, &cur, args),
+        "find" | "search" => super::search::find(state, args),
+        "urls" | "links" => super::urls::open(state),
+        "allread" => super::window::mark_all_read(state),
+        "alias" => super::input::alias_command(state, engine, ctx, false, args),
+        "unalias" => super::input::alias_command(state, engine, ctx, true, args),
+        "mute" => notify_level(state, ctx, "mute"),
+        "unmute" => notify_level(state, ctx, "all"),
+        "filter" => filter_command(state, ctx, args),
         "ignore" => {
             if args.is_empty() {
                 let list = state.borrow().config.behavior.ignore.clone();
@@ -1098,8 +1164,10 @@ pub(super) fn run_command(state: &Shared, engine: &Engine, ctx: &Ctx, cmd: &str,
         }
         "buffer" | "buf" => buffer_command(state, ctx, args),
         "clear" => {
-            if let Some(b) = state.borrow().buffer(net, &cur) {
+            if let Some(b) = state.borrow_mut().buffer_mut(net, &cur) {
+                super::activity::remove_marker(b);
                 b.text.set_text("");
+                b.last_day.clear();
             }
         }
         "say" => say(state, engine, ctx, args),
@@ -1129,8 +1197,9 @@ pub(super) fn run_command(state: &Shared, engine: &Engine, ctx: &Ctx, cmd: &str,
                 let st = state.borrow();
                 (st.w.window.clone(), st.config.clone())
             };
-            let (st2, eng2) = (state.clone(), engine.clone());
+            let (st2, eng2, opened) = (state.clone(), engine.clone(), cfg.clone());
             super::prefs::present_network(&window, &cfg, &name, move |c| {
+                let c = super::window::keep_runtime_changes(c, &opened, &st2.borrow().config);
                 super::window::apply_config(&st2, &eng2, c)
             });
         }
@@ -1291,7 +1360,8 @@ fn buffer_command(state: &Shared, ctx: &Ctx, args: &str) {
             super::layout::relayout_buflist(state);
             super::layout::update_status(state);
         }
-        ("", _) => usage(state, ctx, "/buffer <number|name> | /buffer move <number>"),
+        ("notify", lvl) => notify_level(state, ctx, lvl.unwrap_or("")),
+        ("", _) => usage(state, ctx, "/buffer <number|name> | /buffer move <number> | /buffer notify [all|highlights|mute]"),
         (target, _) => {
             let st = state.borrow();
             let found = match target.parse::<usize>() {
@@ -1311,6 +1381,63 @@ fn buffer_command(state: &Shared, ctx: &Ctx, args: &str) {
             }
         }
     }
+}
+
+/// `/buffer notify [level]`, `/mute`, `/unmute`.
+fn notify_level(state: &Shared, ctx: &Ctx, arg: &str) {
+    use zchat::interface::NotifyLevel;
+    if ctx.net == GLOBAL {
+        return sys_err(state, ctx.net, &ctx.buffer, "Notification levels apply to network buffers.");
+    }
+    let cur = super::activity::level(&state.borrow(), ctx.net, &ctx.buffer);
+    if arg.trim().is_empty() {
+        return sys(state, ctx.net, &ctx.buffer, &format!("Notifications here: {} (all | highlights | mute)", cur.label()));
+    }
+    let Some(lvl) = NotifyLevel::parse(arg) else {
+        return usage(state, ctx, "/buffer notify [all|highlights|mute]");
+    };
+    super::activity::set_level(state, ctx.net, &ctx.buffer, lvl);
+    sys(state, ctx.net, &ctx.buffer, &format!("Notifications here: {}", lvl.label()));
+}
+
+/// `/filter [on|off|default|toggle]`: this buffer's smart filter.
+fn filter_command(state: &Shared, ctx: &Ctx, arg: &str) {
+    if !is_channel(&ctx.buffer) {
+        return sys_err(state, ctx.net, &ctx.buffer, "The smart filter works in channels.");
+    }
+    let network = state.borrow().net_name(ctx.net);
+    let (now, global) = {
+        let st = state.borrow();
+        let i = &st.config.interface;
+        (i.smart_filter_for(&network, &ctx.buffer), i.smart_filter)
+    };
+    let set = match arg.trim() {
+        "" | "toggle" => Some(!now),
+        "on" => Some(true),
+        "off" => Some(false),
+        "default" | "reset" => None,
+        _ => return usage(state, ctx, "/filter [on|off|default]"),
+    };
+    {
+        let mut st = state.borrow_mut();
+        // Same as the global setting: no per-buffer entry needed.
+        let value = set.filter(|v| *v != global);
+        st.config.interface.update_buffer(&network, &ctx.buffer, |p| p.smart_filter = value);
+        st.layout_dirty = true;
+        super::activity::apply_filter_visibility(&st);
+    }
+    let on = state.borrow().config.interface.smart_filter_for(&network, &ctx.buffer);
+    let minutes = state.borrow().config.interface.smart_filter_minutes;
+    sys(
+        state,
+        ctx.net,
+        &ctx.buffer,
+        &if on {
+            format!("Smart filter on in {}: joins, parts and quits of people who haven't spoken in {minutes} min are hidden.", ctx.buffer)
+        } else {
+            format!("Smart filter off in {}: all joins, parts and quits are shown.", ctx.buffer)
+        },
+    );
 }
 
 /// `/autoop` — per-channel auto-op/voice lists. The channel defaults to the
@@ -1400,5 +1527,25 @@ fn autoop_command(state: &Shared, engine: &Engine, net: NetId, cur: &str, args: 
             sys(state, net, cur, &format!("Removed +{} {} from the auto-op list for {c}.", e.mode, e.mask));
         }
         _ => usage(state, &ctx, "/autoop [list | add <mask> [o|h|v] | del <n|mask>] [#chan]"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pasted_commands_become_text() {
+        assert_eq!(multiline_safe("/me hi\n/rb system('x')\n\nok"), vec!["/me hi", "//rb system('x')", "ok"]);
+        assert_eq!(multiline_safe("a\n//b"), vec!["a", "//b"]);
+    }
+
+    #[test]
+    fn core_cannot_run_code() {
+        assert!(!safe_from_core("/rb puts 1"));
+        assert!(!safe_from_core("/LOAD x.rb"));
+        assert!(safe_from_core("/msg bob hi"));
+        assert!(safe_from_core("//rb literal"));
+        assert!(safe_from_core("plain text"));
     }
 }

@@ -118,6 +118,35 @@ pub fn can_set(my_prefix: &str, mode: char) -> bool {
     }
 }
 
+/// A copy of `text` with the password hidden if it is a services login or
+/// registration (`IDENTIFY pw`, `REGISTER pw email`, `GHOST nick pw` … sent
+/// to NickServ & co.), or None if there's nothing to hide.
+pub fn mask_secrets(target: &str, text: &str) -> Option<String> {
+    let t = target.to_ascii_lowercase();
+    if !(t.ends_with("serv") || t == "q" || t.starts_with("q@")) {
+        return None;
+    }
+    let mut words = text.trim_start().splitn(2, ' ');
+    let cmd = words.next()?;
+    let rest = words.next().filter(|r| !r.trim().is_empty())?;
+    let secret = matches!(
+        cmd.to_ascii_lowercase().as_str(),
+        "identify"
+            | "id"
+            | "register"
+            | "ghost"
+            | "regain"
+            | "recover"
+            | "release"
+            | "login"
+            | "auth"
+            | "setpass"
+            | "drop"
+    ) || (cmd.eq_ignore_ascii_case("set")
+        && rest.to_ascii_lowercase().starts_with("password"));
+    secret.then(|| format!("{cmd} ********"))
+}
+
 /// (buffer, text) for a chat log line, or None for events not logged.
 pub fn log_line(ev: &AppEvent, me: &str) -> Option<(String, String)> {
     let chan_or = |target: &str, from: &str| {
@@ -132,6 +161,8 @@ pub fn log_line(ev: &AppEvent, me: &str) -> Option<(String, String)> {
             from, target, text, ..
         } => {
             let buf = chan_or(target, from);
+            let masked = mask_secrets(target, text);
+            let text = masked.as_ref().unwrap_or(text);
             match text
                 .strip_prefix("\x01ACTION ")
                 .map(|t| t.trim_end_matches('\x01'))
@@ -188,18 +219,53 @@ mod tests {
 
     #[test]
     fn auto_op_list() {
-        let e = |channel: &str, mask: &str, mode: &str| AutoMode { channel: channel.into(), mask: mask.into(), mode: mode.into() };
+        let e = |channel: &str, mask: &str, mode: &str| AutoMode {
+            channel: channel.into(),
+            mask: mask.into(),
+            mode: mode.into(),
+        };
         let n = Network {
-            auto_modes: vec![e("#ops", "*!*@trusted.example", "v"), e("#ops", "alice", "o"), e("#Other", "bob", "v")],
+            auto_modes: vec![
+                e("#ops", "*!*@trusted.example", "v"),
+                e("#ops", "alice", "o"),
+                e("#Other", "bob", "v"),
+            ],
             ..Network::default()
         };
         // Highest mode wins within a channel.
-        assert_eq!(auto_mode_for(&n, "#OPS", "alice", "alice!a@trusted.example"), Some('o'));
+        assert_eq!(
+            auto_mode_for(&n, "#OPS", "alice", "alice!a@trusted.example"),
+            Some('o')
+        );
         // Lists are per channel: #ops entries don't apply elsewhere.
-        assert_eq!(auto_mode_for(&n, "#other", "alice", "alice!a@trusted.example"), None);
+        assert_eq!(
+            auto_mode_for(&n, "#other", "alice", "alice!a@trusted.example"),
+            None
+        );
         assert_eq!(auto_mode_for(&n, "#other", "bob", "bob!b@else"), Some('v'));
         assert_eq!(auto_mode_for(&n, "#ops", "bob", "bob!b@else"), None);
         assert!(can_set("@", 'o') && can_set("%", 'v') && !can_set("%", 'o') && !can_set("", 'v'));
+    }
+
+    #[test]
+    fn passwords_to_services_are_masked() {
+        assert_eq!(
+            mask_secrets("NickServ", "IDENTIFY acc hunter2").as_deref(),
+            Some("IDENTIFY ********")
+        );
+        assert_eq!(
+            mask_secrets("nickserv", "set password x").as_deref(),
+            Some("set ********")
+        );
+        assert_eq!(mask_secrets("NickServ", "INFO bob"), None);
+        assert_eq!(mask_secrets("#chan", "identify x"), None);
+        let ev = AppEvent::Privmsg {
+            from: "me".into(),
+            mask: String::new(),
+            target: "NickServ".into(),
+            text: "identify hunter2".into(),
+        };
+        assert_eq!(log_line(&ev, "me").unwrap().1, "<me> identify ********");
     }
 
     #[test]

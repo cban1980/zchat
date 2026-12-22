@@ -12,12 +12,18 @@ use std::path::{Path, PathBuf};
 
 use crate::config::Logging;
 
+/// Log files kept open at once; past this they're all closed and reopened
+/// on demand (a long-running core may log to thousands of queries).
+const MAX_OPEN: usize = 64;
+
 pub struct ChatLogger {
     cfg: Logging,
     /// Open log files, keyed by full path.
     files: HashMap<PathBuf, BufWriter<File>>,
     /// Paths that have already produced a warning (warn only once per file).
     warned: HashSet<PathBuf>,
+    /// Paths that got their "BEGIN LOGGING" line this session.
+    started: HashSet<PathBuf>,
 }
 
 impl ChatLogger {
@@ -26,6 +32,7 @@ impl ChatLogger {
             cfg: cfg.clone(),
             files: HashMap::new(),
             warned: HashSet::new(),
+            started: HashSet::new(),
         }
     }
 
@@ -34,6 +41,7 @@ impl ChatLogger {
         // Dropping the writers flushes and closes them.
         self.files.clear();
         self.warned.clear();
+        self.started.clear();
         self.cfg = cfg.clone();
     }
 
@@ -66,13 +74,29 @@ impl ChatLogger {
 
     fn write_line(&mut self, path: &Path, ts: &str, line: &str) -> io::Result<()> {
         if !self.files.contains_key(path) {
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
+            if self.files.len() >= MAX_OPEN {
+                self.files.clear();
             }
-            let file = OpenOptions::new().append(true).create(true).open(path)?;
+            use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+            // Private conversations: owner only (dirs 0700, files 0600).
+            if let Some(parent) = path.parent() {
+                fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(parent)?;
+                let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+            }
+            let file = OpenOptions::new()
+                .append(true)
+                .create(true)
+                .mode(0o600)
+                .open(path)?;
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
             let mut w = BufWriter::new(file);
-            writeln!(w, "**** BEGIN LOGGING AT {ts}")?;
-            w.flush()?;
+            if self.started.insert(path.to_path_buf()) {
+                writeln!(w, "**** BEGIN LOGGING AT {ts}")?;
+                w.flush()?;
+            }
             self.files.insert(path.to_path_buf(), w);
         }
 
@@ -153,6 +177,24 @@ mod tests {
         assert!(!sanitize("...").contains(".."));
         assert!(!sanitize("a....b").contains(".."));
         assert_eq!(sanitize(".."), "._");
+    }
+
+    #[test]
+    fn logs_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("zchat-logtest-{}", std::process::id()));
+        let cfg = crate::config::Logging {
+            enabled: true,
+            directory: dir.display().to_string(),
+            ..Default::default()
+        };
+        let mut l = super::ChatLogger::new(&cfg);
+        l.log("Net", "#chan", "hello");
+        let f = dir.join("net").join("#chan.log");
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&f), 0o600);
+        assert_eq!(mode(&dir.join("net")), 0o700);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

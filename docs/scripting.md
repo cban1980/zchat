@@ -174,6 +174,7 @@ and `:event`. Return `:eat` to stop zchat's default display/handling.
 | `:invite` | `from`, `channel` |
 | `:away` | `who`, `message` (empty = back) |
 | `:numeric` | `code` (3 digits, e.g. `"433"`), `text` |
+| `:notify` | `nick`, `online` (`"true"` / `"false"`) — a nick on the notify list came online / went offline |
 | `:input` | `text`, `buffer` — a plain message you typed (not `/commands`); `:eat` stops it being sent |
 
 ### Commands and menus
