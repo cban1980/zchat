@@ -13,8 +13,9 @@ out=target/macos
 ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
 brew=$(brew --prefix)
 
-export RUBY="$(brew --prefix ruby)/bin/ruby"
-export LIBCLANG_PATH="$(brew --prefix llvm)/lib"
+RUBY="$(brew --prefix ruby)/bin/ruby"
+LIBCLANG_PATH="$(brew --prefix llvm)/lib"
+export RUBY LIBCLANG_PATH
 export PKG_CONFIG_PATH="$brew/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 cargo build --release --locked
 

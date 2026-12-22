@@ -31,21 +31,21 @@ copy_deps() {
 copy_deps "$dest/bin/zchat.exe"
 
 # GDK-Pixbuf loaders (SVG icons), GSettings schemas, icons.
-cp -r "$MINGW_PREFIX/lib/gdk-pixbuf-2.0" "$dest/lib/"
+cp -R "$MINGW_PREFIX/lib/gdk-pixbuf-2.0" "$dest/lib/"
 rm -f "$dest"/lib/gdk-pixbuf-2.0/2.10.0/loaders/*.a
 copy_deps "$dest"/lib/gdk-pixbuf-2.0/2.10.0/loaders/*.dll
 mkdir -p "$dest/share/glib-2.0/schemas"
 cp "$MINGW_PREFIX"/share/glib-2.0/schemas/org.gtk.gtk4.*.xml "$dest/share/glib-2.0/schemas/" 2>/dev/null || true
 glib-compile-schemas "$dest/share/glib-2.0/schemas"
 mkdir -p "$dest/share/icons"
-cp -r "$MINGW_PREFIX/share/icons/Adwaita" "$MINGW_PREFIX/share/icons/hicolor" "$dest/share/icons/"
+cp -R "$MINGW_PREFIX/share/icons/Adwaita" "$MINGW_PREFIX/share/icons/hicolor" "$dest/share/icons/"
 mkdir -p "$dest/share/icons/hicolor/scalable/apps"
 cp data/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg "$dest/share/icons/hicolor/scalable/apps/"
 gtk4-update-icon-cache -q -f "$dest/share/icons/hicolor" 2>/dev/null || true
 
 # Ruby standard library: Windows Ruby finds it relative to its DLL
 # (bin/../lib/ruby/<ver>), so keep the same layout.
-cp -r "$MINGW_PREFIX/lib/ruby" "$dest/lib/"
+cp -R "$MINGW_PREFIX/lib/ruby" "$dest/lib/"
 rm -rf "$dest"/lib/ruby/gems/*/cache "$dest"/lib/ruby/gems/*/doc
 copy_deps "$dest"/lib/ruby/*/*-mingw*/*.so "$dest"/lib/ruby/*/*-mingw*/enc/*.so
 
