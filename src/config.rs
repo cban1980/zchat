@@ -800,7 +800,7 @@ impl Default for Layout {
             nicklist_width: 170,
             buffer_order: Vec::new(),
             show_status_bar: true,
-            status_format: "[${time}] [${network}/${nick}${usermodes}] ${number}:${buffer}${modes}${users}${away} ${hotlist}".into(),
+            status_format: "[${time}] [${network}/${nick}${usermodes}] ${number}:${buffer}${modes}${users}${away}${lag} ${hotlist}".into(),
 
         }
     }

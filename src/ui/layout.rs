@@ -642,7 +642,7 @@ pub(super) fn update_status(state: &Shared) {
         "lag",
         ns.and_then(|n| n.info.lag_ms)
             .filter(|ms| *ms >= 500)
-            .map(|ms| dim(&format!("lag {:.1}s", ms as f64 / 1000.0)))
+            .map(|ms| dim(&format!(" lag {:.1}s", ms as f64 / 1000.0)))
             .unwrap_or_default(),
     );
     // [Act: 3,5,7] — buffers with activity, colored by level, by number.
