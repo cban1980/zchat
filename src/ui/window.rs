@@ -1319,8 +1319,7 @@ pub(super) fn refresh_users(state: &Shared) {
             }
             let row = gtk::ListBoxRow::builder().child(&row_box).build();
             row.set_widget_name(bare);
-            let away = st.act.is_away(b.net, bare)
-                || st.nets.get(&b.net).is_some_and(|n| n.info.is_away(bare));
+            let away = st.nets.get(&b.net).is_some_and(|n| n.info.is_away(bare));
             if away {
                 row.add_css_class("away");
                 row.set_tooltip_text(Some(&format!("{u} (away)")));
@@ -3031,7 +3030,6 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
             if let Some(servers) = split.filter(|_| !eaten && bh.show_quits) {
                 super::activity::split_quit(state, net, &who, &servers, &chans);
             }
-            state.borrow_mut().act.set_away(net, &who, false);
             forget_host_if_gone(state, net, &who);
             refresh_users_soon(state);
         }
@@ -3078,13 +3076,6 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                         &format!("{old} is now known as {new}"),
                         hide.then_some(new.as_str()),
                     );
-                }
-            }
-            {
-                let mut st = state.borrow_mut();
-                if st.act.is_away(net, &old) {
-                    st.act.set_away(net, &old, false);
-                    st.act.set_away(net, &new, true);
                 }
             }
             let old_key = bkey(net, &old);
@@ -3171,8 +3162,7 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
             }
         }
         AppEvent::Away { who, message } => {
-            let away = message.as_deref().is_some_and(|m| !m.is_empty());
-            state.borrow_mut().act.set_away(net, &who, away);
+            // NetInfo (applied above) tracks who is away.
             refresh_users_soon(state);
             if !eaten
                 && state
@@ -3197,12 +3187,8 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                             .insert(f[4].to_lowercase(), format!("{}@{}", f[1], f[2]));
                     }
                 }
-                // Flags: H(ere) / G(one).
-                if let Some(flags) = f.get(5) {
-                    state
-                        .borrow_mut()
-                        .act
-                        .set_away(net, f[4], flags.starts_with('G'));
+                // Flags H(ere) / G(one): NetInfo (applied above) tracks away.
+                if f.len() > 5 {
                     refresh_users_soon(state);
                 }
             }
