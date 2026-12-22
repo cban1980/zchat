@@ -252,7 +252,6 @@ pub(super) fn ordered_keys(st: &State) -> Vec<String> {
     statuses.sort_by_key(|b| (b.order, b.net));
     let mut children: Vec<&Buffer> = st.buffers.values().filter(|b| b.kind != BufKind::Status).collect();
     let net_rank: HashMap<u32, usize> = statuses.iter().enumerate().map(|(i, b)| (b.net, i)).collect();
-    let rank = |b: &Buffer| net_rank.get(&b.net).copied().unwrap_or(usize::MAX);
     match lay.buflist_sort {
         BufSort::Number => children.sort_by_key(|b| (b.order, sort_name(b))),
         BufSort::Name => children.sort_by_key(|b| (sort_name(b), b.order)),
@@ -268,7 +267,6 @@ pub(super) fn ordered_keys(st: &State) -> Vec<String> {
             }
             // Children of networks without a status buffer (shouldn't happen).
             out.extend(children.iter().filter(|c| !net_rank.contains_key(&c.net)).map(|c| bkey(c.net, &c.name)));
-            let _ = rank;
         }
         BufGrouping::Flat => {
             out.extend(statuses.iter().map(|s| bkey(s.net, &s.name)));

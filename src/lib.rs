@@ -7,6 +7,7 @@ pub mod config;
 pub mod core;
 pub mod event;
 pub mod format;
+pub mod interface;
 pub mod irc;
 pub mod logging;
 pub mod sshauth;
