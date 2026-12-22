@@ -48,9 +48,7 @@ SCRIPT = Path(__file__).with_name("smoke_script.rb")
 
 # Noise caused by the isolated test environment, not by zchat.
 ENV_NOISE_RX = re.compile(r"xdg-desktop-portal|org\.a11y\.atspi|RealtimeKit|ServiceUnknown|"
-                          r"Unable to register the application|accessibility bus|gdk_frame_timings_submitted|"
-                          # GTK 4.24.2 bug: every GtkImage reports INT_MIN baselines (gtk4-widget-factory too).
-                          r"GtkImage \S+ reported baselines of minimum -2147483648")
+                          r"Unable to register the application|accessibility bus|gdk_frame_timings_submitted")
 WARN_RX = re.compile(r"(Gtk|Gdk|GLib|GLib-GObject|Adwaita|Pango|GLib-GIO)-(WARNING|CRITICAL)|"
                      r"\bpanicked\b|RUST_BACKTRACE|\bERROR\b|Segmentation|\[script error", re.I)
 
