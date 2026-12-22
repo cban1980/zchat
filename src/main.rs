@@ -92,6 +92,7 @@ fn main() -> gtk::glib::ExitCode {
         let config = config.clone();
         app.connect_startup(move |_| ui::theme::apply(&config.appearance));
     }
+    app.connect_shutdown(|_| tray::remove_status_file());
 
     // The receiver can only be handed to one window; keep it in a cell.
     let ui_rx = std::cell::RefCell::new(Some(ui_rx));

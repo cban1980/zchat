@@ -1167,8 +1167,9 @@ pub(super) fn run_command(state: &Shared, engine: &Engine, ctx: &Ctx, cmd: &str,
                 let st = state.borrow();
                 (st.w.window.clone(), st.config.clone())
             };
-            let (st2, eng2) = (state.clone(), engine.clone());
+            let (st2, eng2, opened) = (state.clone(), engine.clone(), cfg.clone());
             super::prefs::present_network(&window, &cfg, &name, move |c| {
+                let c = super::window::keep_runtime_changes(c, &opened, &st2.borrow().config);
                 super::window::apply_config(&st2, &eng2, c)
             });
         }
