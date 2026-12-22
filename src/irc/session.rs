@@ -774,13 +774,17 @@ impl Session {
                 } else if req.iter().any(|c| c == "sasl") {
                     self.sasl_requested = true;
                 }
-                if want_sasl && sub == "LS" && cleartext {
-                    self.events.push(AppEvent::Sasl {
-                        ok: false,
-                        message: "not sending the SASL password over an unencrypted connection \
-                                  (use TLS, or set allow_plaintext_sasl for this network)"
-                            .into(),
-                    });
+                if want_sasl && cleartext {
+                    // Any subcommand (LS, NEW…): never over plaintext.
+                    if sub == "LS" {
+                        self.events.push(AppEvent::Sasl {
+                            ok: false,
+                            message:
+                                "not sending the SASL password over an unencrypted connection \
+                                      (use TLS, or set allow_plaintext_sasl for this network)"
+                                    .into(),
+                        });
+                    }
                 } else if want_sasl && !self.registered && sasl_offered && !self.has_cap("sasl") {
                     req.push("sasl".into());
                     self.sasl_requested = true;
@@ -817,6 +821,15 @@ impl Session {
                     {
                         start_sasl = true;
                     }
+                }
+                // Second guard: SASL PLAIN never starts on plaintext.
+                let net = &self.params.network;
+                if start_sasl
+                    && !self.params.server().tls
+                    && net.sasl == SaslMechanism::Plain
+                    && !net.allow_plaintext_sasl
+                {
+                    start_sasl = false;
                 }
                 if start_sasl {
                     self.sasl_busy = true;
@@ -1569,6 +1582,41 @@ mod tests {
         assert!(s.has_cap("away-notify") && !s.has_cap("echo-message"));
         feed(&mut s, &mut m, &[":srv CAP me ACK :-away-notify"]);
         assert!(!s.has_cap("away-notify"));
+    }
+
+    #[test]
+    fn cap_new_sasl_on_plaintext_never_sends_the_password() {
+        let mut net = Network {
+            sasl: SaslMechanism::Plain,
+            sasl_password: Some("hunter2".into()),
+            sts: false,
+            ..Network::default()
+        };
+        net.servers[0].tls = false;
+        let (mut s, mut m) = session(net);
+        s.start();
+        feed(
+            &mut s,
+            &mut m,
+            &[
+                ":srv CAP * LS :server-time",
+                ":srv CAP * NEW :sasl",
+                ":srv CAP * ACK :sasl",
+                "AUTHENTICATE +",
+            ],
+        );
+        let all: Vec<String> = s
+            .out_now
+            .iter()
+            .chain(s.out_queue.iter())
+            .chain(s.out_background.iter())
+            .cloned()
+            .collect();
+        assert!(
+            all.iter()
+                .all(|l| !l.starts_with("AUTHENTICATE") && !l.contains("sasl")),
+            "{all:?}"
+        );
     }
 
     #[test]

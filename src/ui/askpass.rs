@@ -88,10 +88,12 @@ async fn ask(app: &adw::Application, req: &Request) -> Option<Reply> {
                 PromptKind::Passphrase => "Key Passphrase",
                 _ => "SSH Login",
             }));
-            alert.set_body(&if kind == PromptKind::Password {
+            // Name the core only when ssh is really asking for the core
+            // login; a jump host or other prompt is shown as ssh wrote it.
+            alert.set_body(&if req.is_core_login() {
                 format!("Log in to {target} for the zchat core.")
             } else {
-                prompt.clone()
+                format!("ssh asks: {prompt}")
             });
             let e = gtk::PasswordEntry::builder()
                 .show_peek_icon(true)
@@ -104,7 +106,7 @@ async fn ask(app: &adw::Application, req: &Request) -> Option<Reply> {
                 .build();
             let bx = gtk::Box::new(gtk::Orientation::Vertical, 8);
             bx.append(&e);
-            if kind == PromptKind::Password && sshauth::keyring_available() {
+            if req.is_core_login() && sshauth::keyring_available() {
                 let c = gtk::CheckButton::with_label("Save in the keyring");
                 c.set_tooltip_text(Some(
                     "Store the password in your desktop keyring (Secret Service) so zchat can reconnect without asking",
