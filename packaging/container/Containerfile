@@ -7,7 +7,10 @@
 FROM docker.io/library/rust:1-alpine AS build
 RUN apk add --no-cache musl-dev
 WORKDIR /src
-COPY Cargo.toml Cargo.lock ./
+# No .git in the build context: pass the commit for `zchat-core version`.
+ARG ZCHAT_GIT_HASH=
+ENV ZCHAT_GIT_HASH=$ZCHAT_GIT_HASH
+COPY Cargo.toml Cargo.lock build.rs ./
 COPY src ./src
 COPY data ./data
 RUN cargo build --release --locked --no-default-features --bin zchat-core \
