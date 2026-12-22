@@ -99,7 +99,7 @@ metainfo and icons. Rebuild after a `ruby` soname bump.
 
 ## Flatpak
 
-`packaging/flatpak/io.github.cban1980.zchat.yml` — GNOME 48 runtime, Rust
+`packaging/flatpak/io.github.cban1980.zchat.yml` — GNOME 51 runtime, Rust
 and LLVM (libclang for the Ruby bindings) SDK extensions; Ruby 3.4 and the
 OpenSSH client are built as modules.
 
@@ -110,7 +110,7 @@ python3 flatpak-cargo-generator.py Cargo.lock -o packaging/flatpak/cargo-sources
 # 2. cores to bundle (built outside the sandbox)
 make cores
 # 3. build and install for this user
-flatpak install --user flathub org.gnome.Sdk//48 org.freedesktop.Sdk.Extension.rust-stable//24.08 org.freedesktop.Sdk.Extension.llvm19//24.08
+flatpak install --user flathub org.gnome.Sdk//51 org.freedesktop.Sdk.Extension.rust-stable//26.08 org.freedesktop.Sdk.Extension.llvm22//26.08
 flatpak-builder --user --install --force-clean build-flatpak packaging/flatpak/io.github.cban1980.zchat.yml
 flatpak run io.github.cban1980.zchat
 ```

@@ -210,7 +210,11 @@ impl TrayHandle {
                     state: TrayState::default(),
                     tx: actions,
                 };
-                let handle = match tray.spawn() {
+                // A Flatpak may not own the spec's StatusNotifierItem-PID-ID
+                // name (finish-args can't express that pattern); hosts
+                // accept the unique name instead.
+                let sandboxed = std::env::var_os("FLATPAK_ID").is_some();
+                let handle = match tray.disable_dbus_name(sandboxed).spawn() {
                     Ok(h) => h,
                     Err(e) => {
                         log::warn!("tray: StatusNotifierItem unavailable: {e}");

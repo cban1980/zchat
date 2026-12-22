@@ -7,7 +7,7 @@ pkgdesc="XChat/HexChat-style IRC client with Ruby scripting (GTK4/libadwaita)"
 url="https://github.com/cban1980/zchat"
 arch="all"
 license="GPL-2.0-or-later"
-depends="openssh-client"
+depends="openssh-client $pkgname-core=$pkgver-r$pkgrel"
 makedepends="cargo gtk4.0-dev libadwaita-dev ruby-dev clang-dev"
 subpackages="$pkgname-core $pkgname-core-openrc:core_openrc:noarch"
 source="$pkgname-$pkgver.tar.gz::https://github.com/cban1980/zchat/archive/v$pkgver.tar.gz
