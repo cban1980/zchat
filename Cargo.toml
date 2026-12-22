@@ -2,7 +2,7 @@
 name = "zchat"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.82"
+rust-version = "1.85"
 description = "An XChat/HexChat-like IRC client with Ruby scripting, written in Rust with a GTK4 UI"
 license = "GPL-2.0-or-later"
 repository = "https://github.com/cban1980/zchat"
@@ -15,6 +15,7 @@ default = ["gui"]
 # The desktop client. Without it only the headless `zchat-core` bouncer
 # builds (no GTK/Ruby needed — it can be a static musl binary).
 gui = ["dep:gtk", "dep:adw", "dep:magnus", "dep:ksni"]
+# (ksni is only a dependency on Linux/BSD, see the target section below.)
 
 [lib]
 name = "zchat"
@@ -47,7 +48,7 @@ encoding_rs = "0.8"
 async-channel = "2"
 
 # Ruby scripting (embedded MRI)
-magnus = { version = "0.7", features = ["embed"], optional = true }
+magnus = { version = "0.9", features = ["embed"], optional = true }
 
 # Misc
 anyhow = "1"
@@ -58,10 +59,56 @@ serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# OS randomness for the askpass token (already used by ring).
+getrandom = "0.2"
 
-# Tray (StatusNotifierItem over D-Bus, pure Rust)
+# Tray (StatusNotifierItem over D-Bus, pure Rust): Linux and the BSDs only.
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 ksni = { version = "0.3", features = ["blocking"], optional = true }
+
+# Windows: owner-only security descriptor for the core's named pipe.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization"] }
 
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# --- Debian/Ubuntu packages: `cargo deb` (GUI) and `cargo deb --variant core`
+# (headless bouncer, no GTK/Ruby). See packaging/README.md.
+[package.metadata.deb]
+maintainer = "cban1980 <cban1980@users.noreply.github.com>"
+copyright = "cban1980"
+license-file = ["LICENSE", "0"]
+extended-description = """\
+zchat is an XChat/HexChat-style IRC client with a GTK4/libadwaita UI and \
+embedded Ruby scripting. It can attach to a zchat-core bouncer over SSH."""
+section = "net"
+priority = "optional"
+# zchat-core is its own package (also installable alone on servers).
+depends = "$auto, zchat-core"
+recommends = "openssh-client"
+assets = [
+  ["target/release/zchat", "usr/bin/", "755"],
+  ["data/io.github.cban1980.zchat.desktop", "usr/share/applications/", "644"],
+  ["data/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+  ["data/icons/hicolor/symbolic/apps/io.github.cban1980.zchat-symbolic.svg", "usr/share/icons/hicolor/symbolic/apps/", "644"],
+  ["data/io.github.cban1980.zchat.metainfo.xml", "usr/share/metainfo/", "644"],
+  ["README.md", "usr/share/doc/zchat/", "644"],
+  ["data/scripts/*.rb", "usr/share/zchat/scripts/", "644"],
+]
+
+[package.metadata.deb.variants.core]
+name = "zchat-core"
+default-features = false
+features = []
+extended-description = """\
+zchat-core is the headless bouncer of the zchat IRC client: it stays \
+connected to your networks and keeps backlog; zchat attaches to it over SSH."""
+depends = "$auto"
+recommends = ""
+assets = [
+  ["target/release/zchat-core", "usr/bin/", "755"],
+  ["packaging/systemd/zchat-core@.service", "usr/lib/systemd/system/", "644"],
+  ["README.md", "usr/share/doc/zchat-core/", "644"],
+]

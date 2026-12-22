@@ -11,7 +11,6 @@ use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Context, Result};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc;
 
 use super::proto::{line, FromCore, Missed, ToCore, Welcome, PROTOCOL, REVISION};
@@ -20,6 +19,7 @@ use crate::automation;
 use crate::config::Config;
 use crate::event::{AppEvent, ClientCommand, ConnectParams, NetCommand, NetEvent, NetId};
 use crate::logging::ChatLogger;
+use crate::platform;
 use crate::util::now;
 
 /// Events kept per network (in memory and on disk).
@@ -45,10 +45,6 @@ fn config_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
         .join("zchat-core")
         .join("config.toml")
-}
-
-fn socket_path() -> PathBuf {
-    data_dir().join("core.sock")
 }
 
 fn session_path() -> PathBuf {
@@ -126,10 +122,9 @@ fn save_config(cfg: &Config) -> Result<()> {
 }
 
 fn private_config(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    let _ = platform::set_private_path(path);
     if let Some(dir) = path.parent() {
-        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        let _ = platform::set_private_dir(dir);
         // Only removed while empty.
         let _ = std::fs::remove_dir(dir.join("scripts"));
     }
@@ -138,21 +133,19 @@ fn private_config(path: &Path) {
 /// Write a file readable by the owner only (created 0600, mode fixed if
 /// it already existed).
 fn write_private(path: &Path, body: &[u8]) -> std::io::Result<()> {
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let mut f = std::fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)?;
-    f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    let mut f = platform::private_options(
+        std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true),
+    )
+    .open(path)?;
+    platform::set_private_file(&f)?;
     f.write_all(body)
 }
 
 fn ensure_private_dir(p: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::create_dir_all(p)?;
-    std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o700))?;
+    platform::create_private_dir(p)?;
     Ok(())
 }
 
@@ -226,15 +219,10 @@ impl Backlog {
             if let Some(dir) = self.path.parent() {
                 let _ = std::fs::create_dir_all(dir);
             }
-            self.file = {
-                use std::os::unix::fs::OpenOptionsExt;
-                std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .mode(0o600)
+            self.file =
+                platform::private_options(std::fs::OpenOptions::new().create(true).append(true))
                     .open(&self.path)
-                    .ok()
-            };
+                    .ok();
         }
         match self.file.as_mut().map(|f| writeln!(f, "{rec}")) {
             Some(Ok(())) => self.file_lines += 1,
@@ -996,17 +984,7 @@ fn parse_command(line: &str) -> Option<ClientCommand> {
 /// Run the daemon until SIGTERM/SIGINT.
 pub async fn serve() -> Result<()> {
     ensure_private_dir(&data_dir())?;
-    let sock = socket_path();
-    if UnixStream::connect(&sock).await.is_ok() {
-        bail!("zchat-core is already running ({})", sock.display());
-    }
-    let _ = std::fs::remove_file(&sock);
-    let listener =
-        UnixListener::bind(&sock).with_context(|| format!("binding {}", sock.display()))?;
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600))?;
-    }
+    let mut listener = super::ipc::Listener::bind().await?;
 
     let mut config = Config::load_from(&config_path());
     private_config(&config_path());
@@ -1031,18 +1009,9 @@ pub async fn serve() -> Result<()> {
     {
         let actor_tx = actor_tx.clone();
         tokio::spawn(async move {
-            use tokio::signal::unix::{signal, SignalKind};
-            let (Ok(mut term), Ok(mut int)) = (
-                signal(SignalKind::terminate()),
-                signal(SignalKind::interrupt()),
-            ) else {
-                return;
-            };
-            tokio::select! {
-                _ = term.recv() => {}
-                _ = int.recv() => {}
+            if shutdown_signal().await {
+                let _ = actor_tx.send(Msg::Shutdown);
             }
-            let _ = actor_tx.send(Msg::Shutdown);
         });
     }
 
@@ -1106,7 +1075,11 @@ pub async fn serve() -> Result<()> {
         core.rejoin.insert(id, channels);
         core.connect(id, p);
     }
-    log::info!("zchat-core {} listening on {}", version(), sock.display());
+    log::info!(
+        "zchat-core {} listening on {}",
+        version(),
+        listener.describe()
+    );
 
     let mut next_client: u64 = 1;
     let mut tick = tokio::time::interval(std::time::Duration::from_secs(90));
@@ -1114,7 +1087,14 @@ pub async fn serve() -> Result<()> {
         tokio::select! {
             _ = tick.tick() => core.keep_nick_tick(),
             accepted = listener.accept() => {
-                let Ok((stream, _)) = accepted else { continue };
+                let stream = match accepted {
+                    Ok(s) => s,
+                    Err(e) => {
+                        log::warn!("accept: {e}");
+                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                        continue;
+                    }
+                };
                 let id = next_client;
                 next_client += 1;
                 tokio::spawn(client_task(id, stream, actor_tx.clone()));
@@ -1148,12 +1128,48 @@ pub async fn serve() -> Result<()> {
         }
     }
     tokio::time::sleep(std::time::Duration::from_millis(800)).await;
-    let _ = std::fs::remove_file(&sock);
+    drop(listener); // removes the socket file
     Ok(())
 }
 
-async fn client_task(id: u64, stream: UnixStream, actor: mpsc::UnboundedSender<Msg>) {
-    let (read, mut write) = stream.into_split();
+/// SIGTERM/SIGINT (Unix) or Ctrl-C / console close / shutdown (Windows).
+/// `false` if no handler could be installed.
+async fn shutdown_signal() -> bool {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let (Ok(mut term), Ok(mut int)) = (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::interrupt()),
+        ) else {
+            return false;
+        };
+        tokio::select! {
+            _ = term.recv() => {}
+            _ = int.recv() => {}
+        }
+        true
+    }
+    #[cfg(windows)]
+    {
+        use tokio::signal::windows::{ctrl_break, ctrl_close, ctrl_shutdown};
+        let (Ok(mut brk), Ok(mut close), Ok(mut shut)) =
+            (ctrl_break(), ctrl_close(), ctrl_shutdown())
+        else {
+            return false;
+        };
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = brk.recv() => {}
+            _ = close.recv() => {}
+            _ = shut.recv() => {}
+        }
+        true
+    }
+}
+
+async fn client_task<S: super::ipc::Conn>(id: u64, stream: S, actor: mpsc::UnboundedSender<Msg>) {
+    let (read, mut write) = tokio::io::split(stream);
     let mut reader = BufReader::new(read);
     let mut buf = Vec::new();
     let (raw_tx, mut rx) = mpsc::unbounded_channel::<String>();
@@ -1233,20 +1249,16 @@ async fn client_task(id: u64, stream: UnixStream, actor: mpsc::UnboundedSender<M
 }
 
 /// Bridge stdin/stdout to the daemon's socket (what clients run over SSH).
-/// Starts the systemd service if the core isn't running yet.
+/// Starts the core (service manager, else detached) if it isn't running yet.
 pub async fn attach() -> Result<()> {
-    let sock = socket_path();
-    let stream = match UnixStream::connect(&sock).await {
+    let stream = match super::ipc::connect().await {
         Ok(s) => s,
         Err(_) => {
-            let _ = tokio::process::Command::new("systemctl")
-                .args(["--user", "start", "zchat-core.service"])
-                .status()
-                .await;
+            let _ = tokio::task::spawn_blocking(super::service::start).await;
             let mut found = None;
             for _ in 0..30 {
                 tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-                if let Ok(s) = UnixStream::connect(&sock).await {
+                if let Ok(s) = super::ipc::connect().await {
                     found = Some(s);
                     break;
                 }
@@ -1263,7 +1275,7 @@ pub async fn attach() -> Result<()> {
             }
         }
     };
-    let (mut r, mut w) = stream.into_split();
+    let (mut r, mut w) = tokio::io::split(stream);
     let mut stdin = tokio::io::stdin();
     let mut stdout = tokio::io::stdout();
     // Client -> core until the client hangs up, then half-close so the
@@ -1286,10 +1298,10 @@ pub async fn attach() -> Result<()> {
 
 /// Print a one-line summary of the running core.
 pub async fn status() -> Result<()> {
-    let stream = UnixStream::connect(socket_path())
+    let stream = super::ipc::connect()
         .await
         .map_err(|_| anyhow!("not running"))?;
-    let (r, mut w) = stream.into_split();
+    let (r, mut w) = tokio::io::split(stream);
     w.write_all(
         line(&ToCore::Hello {
             protocol: PROTOCOL,
@@ -1349,100 +1361,9 @@ pub fn import_config() -> Result<()> {
     Ok(())
 }
 
-const UNIT: &str = "[Unit]
-Description=zchat IRC core (bouncer)
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-ExecStart=\"{exe}\" serve
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=default.target
-";
-
-/// Install + (re)start the systemd user service and enable lingering so the
-/// core keeps running without a login session.
+/// Install + (re)start the per-user service (see [`super::service`]).
 pub fn install() -> Result<()> {
-    let exe = std::env::current_exe()?.canonicalize()?;
-    let unit_dir = dirs::config_dir()
-        .ok_or_else(|| anyhow!("no config dir"))?
-        .join("systemd/user");
-    std::fs::create_dir_all(&unit_dir)?;
-    let unit = unit_dir.join("zchat-core.service");
-    // systemd: quote the path, escape '%' specifiers and quotes/backslashes.
-    let exe_q = exe
-        .to_string_lossy()
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('%', "%%");
-    std::fs::write(&unit, UNIT.replace("{exe}", &exe_q))?;
-    println!("wrote {}", unit.display());
-
-    let run = |args: &[&str]| -> bool {
-        match std::process::Command::new(args[0])
-            .args(&args[1..])
-            .output()
-        {
-            Ok(o) => {
-                let err = String::from_utf8_lossy(&o.stderr);
-                if !err.trim().is_empty() {
-                    println!("  {}", err.trim());
-                }
-                o.status.success()
-            }
-            Err(e) => {
-                println!("  {}: {e}", args[0]);
-                false
-            }
-        }
-    };
-
-    let have_systemd = run(&["systemctl", "--user", "daemon-reload"]);
-    if have_systemd {
-        run(&["systemctl", "--user", "enable", "zchat-core.service"]);
-        if run(&["systemctl", "--user", "restart", "zchat-core.service"]) {
-            println!("service started (systemctl --user status zchat-core)");
-        } else {
-            println!("could not start the service: journalctl --user -u zchat-core");
-        }
-        let user = std::env::var("USER").unwrap_or_default();
-        let linger = std::process::Command::new("loginctl")
-            .args(["show-user", &user, "-p", "Linger", "--value"])
-            .output();
-        if linger
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "yes")
-            .unwrap_or(false)
-        {
-            println!("lingering already enabled — the core keeps running after logout");
-        } else if run(&["loginctl", "enable-linger", &user]) {
-            println!("enabled lingering — the core keeps running after logout and starts at boot");
-        } else {
-            println!("WARNING: could not enable lingering; ask an admin to run: sudo loginctl enable-linger {user}");
-        }
-    } else {
-        // No systemd user session: start it detached instead.
-        use std::os::unix::process::CommandExt;
-        std::process::Command::new(&exe)
-            .arg("serve")
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .process_group(0)
-            .spawn()?;
-        println!("no systemd user instance; started the core in the background (it will not survive a reboot)");
-    }
-    // Wait for the socket so the caller can attach right away.
-    for _ in 0..25 {
-        if std::os::unix::net::UnixStream::connect(socket_path()).is_ok() {
-            println!("core is up");
-            return Ok(());
-        }
-        std::thread::sleep(std::time::Duration::from_millis(200));
-    }
-    bail!("the core did not come up — check: journalctl --user -u zchat-core")
+    super::service::install()
 }
 
 #[cfg(test)]
@@ -1483,6 +1404,7 @@ mod tests {
         assert!(parse_command("/msg nobody").is_none());
     }
 
+    #[cfg(unix)]
     #[test]
     fn config_and_state_files_are_private() {
         use std::os::unix::fs::PermissionsExt;
@@ -1497,11 +1419,6 @@ mod tests {
         write_private(&f, b"new").unwrap();
         assert_eq!(mode(&f), 0o600);
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn unit_quotes_the_binary_path() {
-        assert!(UNIT.contains("ExecStart=\"{exe}\" serve"));
     }
 
     #[test]

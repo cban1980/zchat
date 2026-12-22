@@ -1,0 +1,32 @@
+#!/bin/ksh
+#
+# zchat-core bouncer for one account (its ~/.config/zchat-core is used):
+#   rcctl enable zchat_core
+#   rcctl set zchat_core user alice
+#   rcctl start zchat_core
+# Output goes to syslog (tag zchat-core). Without root, `zchat-core install`
+# uses an @reboot crontab entry instead; use one or the other per account.
+
+daemon="${TRUEPREFIX}/bin/zchat-core"
+daemon_flags="serve"
+daemon_user=""
+
+. /etc/rc.d/rc.subr
+
+pexp="${daemon} serve"
+rc_bg=YES
+rc_reload=NO
+
+rc_pre() {
+	if [ -z "${daemon_user}" -o "${daemon_user}" = root ]; then
+		echo "zchat_core: rcctl set zchat_core user <account>" >&2
+		return 1
+	fi
+}
+
+rc_start() {
+	# rc_exec runs a login shell as daemon_user, so HOME is set.
+	rc_exec "${daemon} ${daemon_flags} 2>&1 | logger -t zchat-core"
+}
+
+rc_cmd $1

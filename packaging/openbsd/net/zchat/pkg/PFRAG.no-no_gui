@@ -1,0 +1,17 @@
+@bin bin/zchat
+share/applications/io.github.cban1980.zchat.desktop
+@tag update-desktop-database
+share/metainfo/io.github.cban1980.zchat.metainfo.xml
+share/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg
+share/icons/hicolor/symbolic/apps/io.github.cban1980.zchat-symbolic.svg
+@tag gtk-update-icon-cache %D/share/icons/hicolor
+share/zchat/
+share/zchat/scripts/
+share/zchat/scripts/autogreet.rb
+share/zchat/scripts/autoreplace.rb
+share/zchat/scripts/ctcp_extras.rb
+share/zchat/scripts/highlights.rb
+share/zchat/scripts/ignore_bots.rb
+share/zchat/scripts/nowplaying.rb
+share/zchat/scripts/slap.rb
+share/zchat/scripts/url_titles.rb
