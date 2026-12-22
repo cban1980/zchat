@@ -11,8 +11,6 @@ pub mod layout;
 pub use zchat::format;
 pub mod menus;
 pub mod prefs;
-pub mod prefs_bouncer;
-pub mod prefs_theme;
 mod script_host;
 pub mod scripts_ui;
 pub mod search;

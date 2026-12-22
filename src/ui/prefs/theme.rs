@@ -8,9 +8,9 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, gio};
 
-use super::theme;
-use super::themes::{self, Theme, Variant};
 use crate::config::{Config, ThemeMode};
+use crate::ui::theme;
+use crate::ui::themes::{self, Theme, Variant};
 
 type Cfg = Rc<RefCell<Config>>;
 
