@@ -63,7 +63,7 @@ impl Codec {
     }
 
     /// Encoded byte length of `s`.
-    pub fn encoded_len(&self, s: &str) -> usize {
+    fn encoded_len(&self, s: &str) -> usize {
         if self.enc == encoding_rs::UTF_8 {
             s.len()
         } else {

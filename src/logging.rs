@@ -37,6 +37,7 @@ impl ChatLogger {
     }
 
     /// Replace settings (e.g. after Preferences change); closes cached files.
+    #[cfg(feature = "gui")]
     pub fn set_config(&mut self, cfg: &Logging) {
         // Dropping the writers flushes and closes them.
         self.files.clear();
@@ -104,7 +105,7 @@ impl ChatLogger {
 
 /// Current local time formatted with `fmt`. Empty string if formatting fails.
 fn timestamp(fmt: &str) -> String {
-    crate::util::format_local(chrono::Local::now().timestamp(), fmt)
+    crate::util::format_local(crate::util::now(), fmt)
 }
 
 /// Make a network or buffer name safe to use as a single path component.

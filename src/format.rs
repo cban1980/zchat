@@ -30,6 +30,7 @@ pub struct Span {
 }
 
 /// Extended mIRC colors for codes 16..=98.
+#[cfg(feature = "gui")]
 const EXTENDED: [&str; 83] = [
     "470000", "472100", "474700", "324700", "004700", "00472c", "004747", "002747", "000047",
     "2e0047", "470047", "47002a", "740000", "743a00", "747400", "517400", "007400", "007449",
@@ -45,6 +46,7 @@ const EXTENDED: [&str; 83] = [
 
 /// Convert a color to a CSS color string. `palette16` supplies codes 0–15.
 /// Returns `None` for code 99 (default), out-of-range codes, or a missing palette entry.
+#[cfg(feature = "gui")]
 pub fn color_css(c: Color, palette16: &[String]) -> Option<String> {
     match c {
         Color::Rgb(r, g, b) => Some(format!("#{r:02x}{g:02x}{b:02x}")),
@@ -436,6 +438,7 @@ mod tests {
         assert!(find_urls("awww.example.com").is_empty());
     }
 
+    #[cfg(feature = "gui")]
     #[test]
     fn color_css_palette_and_extended() {
         let pal: Vec<String> = (0..16).map(|i| format!("#p{i}")).collect();

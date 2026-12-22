@@ -268,7 +268,6 @@ module Zchat
 
     # Version of the Ruby running the scripts, e.g. "3.3.6".
     def ruby_version = RUBY_VERSION
-    def __ruby_description = RUBY_DESCRIPTION
 
     # :embedded (Ruby inside zchat) or :external (a separate ruby process).
     def backend = (__host("backend") || "embedded").to_sym

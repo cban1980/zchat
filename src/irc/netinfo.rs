@@ -27,14 +27,11 @@ pub struct NetInfo {
 }
 
 impl NetInfo {
-    pub fn has_cap(&self, cap: &str) -> bool {
-        self.caps.iter().any(|c| c.eq_ignore_ascii_case(cap))
-    }
-
     pub fn is_away(&self, nick: &str) -> bool {
         !self.away.is_empty() && self.away.contains(&self.isupport.casefold(nick))
     }
 
+    #[cfg(any(feature = "gui", test))]
     pub fn is_online(&self, nick: &str) -> bool {
         let k = self.isupport.casefold(nick);
         self.online.iter().any(|n| self.isupport.casefold(n) == k)

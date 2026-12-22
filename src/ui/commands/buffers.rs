@@ -9,7 +9,7 @@ use crate::ui::window::{
 use super::*;
 
 /// `/buffer <number|name>` jumps; `/buffer move <number>` reorders.
-pub(in crate::ui) fn buffer_command(state: &Shared, ctx: &Ctx, args: &str) {
+fn buffer_command(state: &Shared, ctx: &Ctx, args: &str) {
     let mut it = args.split_whitespace();
     let (first, rest) = (it.next().unwrap_or(""), it.next());
     let keys = crate::ui::layout::ordered_keys(&state.borrow());
@@ -88,7 +88,7 @@ pub(in crate::ui) fn buffer_command(state: &Shared, ctx: &Ctx, args: &str) {
 }
 
 /// `/buffer notify [level]`, `/mute`, `/unmute`.
-pub(in crate::ui) fn notify_level(state: &Shared, ctx: &Ctx, arg: &str) {
+fn notify_level(state: &Shared, ctx: &Ctx, arg: &str) {
     use crate::interface::NotifyLevel;
     if ctx.net == GLOBAL {
         return sys_err(
@@ -123,7 +123,7 @@ pub(in crate::ui) fn notify_level(state: &Shared, ctx: &Ctx, arg: &str) {
 }
 
 /// `/filter [on|off|default|toggle]`: this buffer's smart filter.
-pub(in crate::ui) fn filter_command(state: &Shared, ctx: &Ctx, arg: &str) {
+fn filter_command(state: &Shared, ctx: &Ctx, arg: &str) {
     if !is_channel(&ctx.buffer) {
         return sys_err(
             state,

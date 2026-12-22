@@ -213,7 +213,7 @@ impl Memory {
 static MEMORY: Mutex<Option<Memory>> = Mutex::new(None);
 
 /// Forget the in-memory password for `target` (e.g. after editing the login).
-pub fn forget_password(target: &str) {
+fn forget_password(target: &str) {
     if let Some(m) = MEMORY.lock().unwrap().as_mut() {
         m.passwords.remove(target);
     }
@@ -637,7 +637,7 @@ pub fn explain(line: &str, port: u16) -> String {
 }
 
 /// The login methods listed in "Permission denied (publickey,password)."
-pub fn auth_methods(line: &str) -> Vec<String> {
+fn auth_methods(line: &str) -> Vec<String> {
     line.split_once("denied (")
         .and_then(|(_, r)| r.split_once(')'))
         .map(|(m, _)| {
@@ -980,7 +980,7 @@ fn secret_tool(args: &[&str], stdin: Option<&[u8]>) -> Output {
 }
 
 /// The saved password for `target`, if any.
-pub fn keyring_lookup(target: &str) -> Option<String> {
+fn keyring_lookup(target: &str) -> Option<String> {
     if !keyring_available() {
         return None;
     }
@@ -993,7 +993,7 @@ pub fn keyring_lookup(target: &str) -> Option<String> {
 }
 
 /// Save the password for `target` (it goes to secret-tool's stdin).
-pub fn keyring_store(target: &str, password: &str) -> Result<(), String> {
+fn keyring_store(target: &str, password: &str) -> Result<(), String> {
     let label = format!("zchat: SSH password for {target}");
     let o = secret_tool(
         &[

@@ -21,8 +21,10 @@ pub enum NotifyLevel {
 }
 
 impl NotifyLevel {
+    #[cfg(feature = "gui")]
     pub const ALL: [NotifyLevel; 3] =
         [NotifyLevel::All, NotifyLevel::Highlights, NotifyLevel::Mute];
+    #[cfg(feature = "gui")]
     pub fn label(self) -> &'static str {
         match self {
             NotifyLevel::All => "All messages",
@@ -30,6 +32,7 @@ impl NotifyLevel {
             NotifyLevel::Mute => "Muted",
         }
     }
+    #[cfg(feature = "gui")]
     pub fn name(self) -> &'static str {
         match self {
             NotifyLevel::All => "all",
@@ -37,6 +40,7 @@ impl NotifyLevel {
             NotifyLevel::Mute => "mute",
         }
     }
+    #[cfg(feature = "gui")]
     pub fn parse(s: &str) -> Option<NotifyLevel> {
         match s.trim().to_ascii_lowercase().as_str() {
             "all" | "on" | "default" => Some(NotifyLevel::All),
@@ -58,6 +62,7 @@ pub struct BufferPrefs {
 }
 
 impl BufferPrefs {
+    #[cfg(feature = "gui")]
     pub fn is_default(&self) -> bool {
         *self == BufferPrefs::default()
     }
@@ -157,10 +162,12 @@ impl Default for Interface {
 
 impl Interface {
     /// Key for [`Interface::buffers`].
-    pub fn buffer_key(network: &str, buffer: &str) -> String {
+    #[cfg(feature = "gui")]
+    fn buffer_key(network: &str, buffer: &str) -> String {
         format!("{}/{}", network.to_lowercase(), buffer.to_lowercase())
     }
 
+    #[cfg(feature = "gui")]
     pub fn buffer(&self, network: &str, buffer: &str) -> BufferPrefs {
         self.buffers
             .get(&Self::buffer_key(network, buffer))
@@ -169,6 +176,7 @@ impl Interface {
     }
 
     /// Change one buffer's settings; entries back at the defaults are dropped.
+    #[cfg(feature = "gui")]
     pub fn update_buffer(&mut self, network: &str, buffer: &str, f: impl FnOnce(&mut BufferPrefs)) {
         let key = Self::buffer_key(network, buffer);
         let mut p = self.buffers.get(&key).cloned().unwrap_or_default();
@@ -180,6 +188,7 @@ impl Interface {
         }
     }
 
+    #[cfg(feature = "gui")]
     pub fn smart_filter_for(&self, network: &str, buffer: &str) -> bool {
         self.buffer(network, buffer)
             .smart_filter
@@ -191,6 +200,7 @@ impl Interface {
 /// the end, `$*` all of `args`; `$nick`, `$chan`, `$network` come from
 /// `vars`; `$$` is a literal `$`. Commands are separated by `;` (`\;` for a
 /// literal semicolon). Lines that don't start with `/` are sent as text.
+#[cfg(feature = "gui")]
 pub fn expand_alias(body: &str, args: &str, vars: &[(&str, &str)]) -> Vec<String> {
     // Split the *body* into commands before filling in anything, so a `;`
     // inside an argument, channel name or nick can never start a new
@@ -224,6 +234,7 @@ pub fn expand_alias(body: &str, args: &str, vars: &[(&str, &str)]) -> Vec<String
 }
 
 /// Fills `$…` placeholders in one command of an alias body.
+#[cfg(feature = "gui")]
 fn fill_alias(body: &str, args: &str, vars: &[(&str, &str)], used_args: &mut bool) -> String {
     let words: Vec<&str> = args.split_whitespace().collect();
     let mut out = String::new();
@@ -281,7 +292,7 @@ fn fill_alias(body: &str, args: &str, vars: &[(&str, &str)], used_args: &mut boo
     out.replace(['\r', '\n'], " ")
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "gui"))]
 mod tests {
     use super::*;
 

@@ -14,7 +14,7 @@ use ksni::blocking::TrayMethods;
 use ksni::menu::{MenuItem, StandardItem, SubMenu};
 use std::sync::mpsc;
 
-pub const ICON_NAME: &str = "io.github.cban1980.zchat";
+const ICON_NAME: &str = "io.github.cban1980.zchat";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrayAction {

@@ -11,5 +11,6 @@ pub mod interface;
 pub mod irc;
 pub mod logging;
 pub mod platform;
+#[cfg(feature = "gui")]
 pub mod sshauth;
 pub mod util;

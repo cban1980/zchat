@@ -375,7 +375,7 @@ pub(super) fn ctcp_reply(cmd: &str, args: &str, version: &str) -> Option<String>
 
 /// How a CTCP reply (NOTICE \x01…\x01) is shown. A PING reply carrying the
 /// microsecond timestamp `/ctcp PING` sent shows the round-trip time.
-pub(super) fn ctcp_reply_text(from: &str, body: &str, now_us: i64) -> String {
+fn ctcp_reply_text(from: &str, body: &str, now_us: i64) -> String {
     let (cmd, rest) = body.split_once(' ').unwrap_or((body, ""));
     let cmd = cmd.to_ascii_uppercase();
     if cmd == "PING" {
