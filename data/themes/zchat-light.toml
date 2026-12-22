@@ -1,0 +1,24 @@
+name = "zchat Light"
+author = "zchat"
+description = "libadwaita's light window with your desktop accent and a readable, darker chat palette."
+variant = "light"
+
+[colors]
+timestamp = "#8a8f98"
+system = "#5c6370"
+error = "#c62828"
+event = "#3f7d3f"
+notice = "#9a6700"
+action = "#8e44ad"
+script = "#7d5a86"
+highlight_background = "rgba(224,108,117,0.20)"
+link = "#0969da"
+hotlist_low = "#8a8f98"
+hotlist_message = "#24292f"
+hotlist_private = "#1a7f37"
+hotlist_highlight = "#bf3989"
+bar_background = "#e4e8ee"
+bar_foreground = "#24292f"
+bar_dim = "#6e7781"
+nicks = ["#c0392b", "#b35900", "#8a6d00", "#2e7d32", "#00838f", "#1565c0", "#7b1fa2", "#ad1457", "#00695c", "#5d7a00", "#bf360c", "#3949ab"]
+mirc = ["#ffffff", "#000000", "#00007f", "#009300", "#ff0000", "#7f0000", "#9c009c", "#fc7f00", "#c8a800", "#00b000", "#009393", "#00a8c8", "#0000fc", "#d000d0", "#7f7f7f", "#b0b0b0"]
