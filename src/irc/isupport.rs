@@ -215,20 +215,6 @@ impl Isupport {
         }
     }
 
-    /// Update a member's prefix string (e.g. "@+" with multi-prefix, or "@")
-    /// for a `+mode`/`-mode` of a membership mode. Keeps highest first.
-    pub fn update_member_prefix(&self, prefixes: &str, mode: char, adding: bool) -> String {
-        let Some(sym) = self.prefix_symbol(mode) else {
-            return prefixes.to_string();
-        };
-        let mut set: Vec<char> = prefixes.chars().filter(|c| *c != sym).collect();
-        if adding {
-            set.push(sym);
-        }
-        set.sort_by_key(|s| self.rank(Some(*s)));
-        set.into_iter().collect()
-    }
-
     /// Fold a nick or channel name for case-insensitive comparison per
     /// `CASEMAPPING`.
     pub fn casefold(&self, s: &str) -> String {
@@ -341,9 +327,6 @@ mod tests {
     fn member_prefixes() {
         let mut i = Isupport::default();
         i.apply(["PREFIX=(qaohv)~&@%+"]);
-        assert_eq!(i.update_member_prefix("+", 'o', true), "@+");
-        assert_eq!(i.update_member_prefix("@+", 'o', false), "+");
-        assert_eq!(i.update_member_prefix("@", 'q', true), "~@");
         assert_eq!(i.split_prefixes("@+bob"), ("@+", "bob"));
         assert_eq!(i.split_prefixes("bob"), ("", "bob"));
         assert_eq!(i.rank(Some('@')), 2);

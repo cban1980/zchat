@@ -86,9 +86,6 @@ impl PromptKind {
             PromptKind::Other
         }
     }
-    pub fn is_secret(self) -> bool {
-        !matches!(self, PromptKind::HostKey | PromptKind::Confirm)
-    }
 }
 
 /// One prompt from ssh, as shown to the user.
@@ -967,7 +964,6 @@ mod tests {
             PromptKind::of("Verification code: ", None),
             PromptKind::Other
         );
-        assert!(!PromptKind::HostKey.is_secret());
     }
 
     #[test]

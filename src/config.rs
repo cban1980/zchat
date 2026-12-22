@@ -1155,15 +1155,6 @@ impl Default for CoreLink {
 }
 
 impl CoreLink {
-    /// `ssh` arguments to run `remote_cmd` on the core host without any
-    /// prompts (BatchMode) — for callers that can't answer them.
-    pub fn ssh_command(&self, remote_cmd: &str) -> Vec<String> {
-        let mut a = self.ssh_options(false);
-        a.extend(self.destination_args());
-        a.push(remote_cmd.to_string());
-        a
-    }
-
     /// `user@host` (or just `host`), for display.
     pub fn destination(&self) -> String {
         if self.user.trim().is_empty() {
@@ -1494,7 +1485,9 @@ mod tests {
             ssh_args: "-o BatchMode=no -J jump".into(),
             ..CoreLink::default()
         };
-        let a = l.ssh_command("cmd");
+        let mut a = l.ssh_options(false);
+        a.extend(l.destination_args());
+        a.push("cmd".into());
         // User arguments come first, so ssh keeps their values.
         assert_eq!(&a[..4], ["-o", "BatchMode=no", "-J", "jump"]);
         assert!(a.contains(&"PasswordAuthentication=no".to_string()));
