@@ -46,11 +46,20 @@ jobs:
         run: CARGO_FLAGS=--locked packaging/build-cores.sh ${{ matrix.arch }}
       - name: Smoke test (qemu for ARM)
         run: |
+          # The cores are static, so plain qemu-user runs them. Newer Ubuntu
+          # images only ship qemu-user (qemu-user-static was folded into it).
           case ${{ matrix.arch }} in
-            aarch64) sudo apt-get install -y -qq qemu-user-static >/dev/null; run=qemu-aarch64-static ;;
-            armv7) sudo apt-get install -y -qq qemu-user-static >/dev/null; run=qemu-arm-static ;;
-            *) run= ;;
+            aarch64) q=aarch64 ;;
+            armv7) q=arm ;;
+            *) q= ;;
           esac
+          run=
+          if [ -n "$q" ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq qemu-user >/dev/null 2>&1 \
+              || sudo apt-get install -y -qq qemu-user-static >/dev/null
+            run=$(command -v "qemu-$q" || command -v "qemu-$q-static")
+          fi
           $run target/cores/zchat-core-${{ matrix.arch }} version
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
