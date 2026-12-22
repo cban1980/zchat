@@ -107,12 +107,15 @@ pub fn build(
                 );
                 *engine.borrow_mut() = Some(eng);
             }
-            Err(e) => sys_err(
-                &state,
-                GLOBAL,
-                STATUS,
-                &format!("Ruby scripting disabled: {e}"),
-            ),
+            Err(e) => {
+                log::warn!("Ruby scripting disabled: {e}");
+                sys_err(
+                    &state,
+                    GLOBAL,
+                    STATUS,
+                    &format!("Ruby scripting disabled: {e}"),
+                )
+            }
         }
     } else {
         sys(
