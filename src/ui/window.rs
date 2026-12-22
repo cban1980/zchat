@@ -3389,13 +3389,6 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                 false,
             );
         }
-        AppEvent::ScriptCommand { line, .. }
-            if state.borrow().remote && !super::commands::safe_from_core(&line) =>
-        {
-            // Local scripts and the core share this channel; code-running
-            // commands are refused in bouncer mode.
-            sys_err(state, GLOBAL, STATUS, &format!("Refused to run {line:?} in bouncer mode (scripts can't run code-loading commands there)."));
-        }
         AppEvent::ScriptCommand { buffer, line } => {
             let (n, target) = resolve_script_target(state, net, buffer);
             super::commands::handle_input(

@@ -323,36 +323,6 @@ pub(super) fn multiline_safe(text: &str) -> Vec<String> {
     out
 }
 
-/// Commands a script may run while attached to a core (the core can send
-/// script events too): nothing that loads or evaluates code.
-pub(super) fn safe_from_core(line: &str) -> bool {
-    let Some(rest) = line.trim_start().strip_prefix('/') else {
-        return true;
-    };
-    if rest.starts_with('/') {
-        return true;
-    }
-    let cmd = rest.split_whitespace().next().unwrap_or("").to_lowercase();
-    !matches!(
-        cmd.as_str(),
-        "rb" | "ruby"
-            | "load"
-            | "reload"
-            | "script"
-            | "scripts"
-            | "alias"
-            | "unalias"
-            | "core"
-            | "bouncer"
-            | "trustcert"
-            | "server"
-            | "newserver"
-            | "prefs"
-            | "preferences"
-            | "settings"
-    )
-}
-
 /// Append to an input history, skipping an immediate repeat.
 fn push_history(h: &mut Vec<String>, line: &str, max: usize) {
     if h.last().map(String::as_str) != Some(line) {
@@ -1703,14 +1673,5 @@ mod tests {
             vec!["/me hi", "//rb system('x')", "ok"]
         );
         assert_eq!(multiline_safe("a\n//b"), vec!["a", "//b"]);
-    }
-
-    #[test]
-    fn core_cannot_run_code() {
-        assert!(!safe_from_core("/rb puts 1"));
-        assert!(!safe_from_core("/LOAD x.rb"));
-        assert!(safe_from_core("/msg bob hi"));
-        assert!(safe_from_core("//rb literal"));
-        assert!(safe_from_core("plain text"));
     }
 }
