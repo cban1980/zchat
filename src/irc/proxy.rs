@@ -137,7 +137,7 @@ pub async fn http_connect(
     if !user.is_empty() {
         req.push_str(&format!(
             "Proxy-Authorization: Basic {}\r\n",
-            super::client::base64(format!("{user}:{pass}").as_bytes())
+            super::codec::base64(format!("{user}:{pass}").as_bytes())
         ));
     }
     req.push_str("\r\n");

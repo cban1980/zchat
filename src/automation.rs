@@ -188,15 +188,29 @@ mod tests {
 
     #[test]
     fn auto_op_list() {
-        let e = |channel: &str, mask: &str, mode: &str| AutoMode { channel: channel.into(), mask: mask.into(), mode: mode.into() };
+        let e = |channel: &str, mask: &str, mode: &str| AutoMode {
+            channel: channel.into(),
+            mask: mask.into(),
+            mode: mode.into(),
+        };
         let n = Network {
-            auto_modes: vec![e("#ops", "*!*@trusted.example", "v"), e("#ops", "alice", "o"), e("#Other", "bob", "v")],
+            auto_modes: vec![
+                e("#ops", "*!*@trusted.example", "v"),
+                e("#ops", "alice", "o"),
+                e("#Other", "bob", "v"),
+            ],
             ..Network::default()
         };
         // Highest mode wins within a channel.
-        assert_eq!(auto_mode_for(&n, "#OPS", "alice", "alice!a@trusted.example"), Some('o'));
+        assert_eq!(
+            auto_mode_for(&n, "#OPS", "alice", "alice!a@trusted.example"),
+            Some('o')
+        );
         // Lists are per channel: #ops entries don't apply elsewhere.
-        assert_eq!(auto_mode_for(&n, "#other", "alice", "alice!a@trusted.example"), None);
+        assert_eq!(
+            auto_mode_for(&n, "#other", "alice", "alice!a@trusted.example"),
+            None
+        );
         assert_eq!(auto_mode_for(&n, "#other", "bob", "bob!b@else"), Some('v'));
         assert_eq!(auto_mode_for(&n, "#ops", "bob", "bob!b@else"), None);
         assert!(can_set("@", 'o') && can_set("%", 'v') && !can_set("%", 'o') && !can_set("", 'v'));
