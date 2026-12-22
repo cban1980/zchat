@@ -21,7 +21,7 @@
 | `src/bin/zchat-core.rs` | Headless core binary (`cargo build --no-default-features --bin zchat-core`; static: `--target x86_64-unknown-linux-musl`) |
 | `src/tray.rs` | StatusNotifierItem tray icon and `$XDG_RUNTIME_DIR/zchat/status.json` |
 | `data/prelude.rb` | The public Ruby `Zchat` API |
-| `scripts/` | Example user scripts |
+| `data/scripts/` | Bundled example scripts (embedded; installable from the Script Manager) |
 
 ## Workflow
 
@@ -29,7 +29,7 @@
 cargo fmt
 cargo clippy --all-targets
 cargo test
-ruby -c scripts/*.rb
+ruby -c data/scripts/*.rb && ruby src/scripting/prelude_test.rb
 ```
 
 New settings go in `src/config.rs` with a default (`#[serde(default)]` keeps old configs working) and should be mirrored in the README config summary. New built-in commands go in `BUILTIN_HELP` in `src/ui/commands.rs` and the README command table. New script-visible events are added in `script_view` in `src/ui/window.rs` and documented in the README event table; new Ruby API goes in `data/prelude.rb`.
