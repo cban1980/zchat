@@ -81,7 +81,7 @@ impl NetTrack {
             })
     }
 
-    fn is_me(&self, nick: &str) -> bool {
+    pub fn is_me(&self, nick: &str) -> bool {
         nick.eq_ignore_ascii_case(&self.nick)
     }
 
