@@ -5,8 +5,8 @@
 #   packaging/build-cores.sh [x86_64] [aarch64] [armv7]   (default: all three)
 #
 # Needs `rustup target add <triple>` for each arch (or your distro's Rust musl
-# target packages), gcc for x86_64 and clang + rust-lld (or ld.lld) for the
-# ARM ones — see .cargo/config.toml and packaging/README.md.
+# target packages) and clang + rust-lld (or ld.lld) — see .cargo/config.toml
+# and packaging/README.md.
 # Extra cargo flags can be passed in CARGO_FLAGS (e.g. --locked / --frozen).
 set -eu
 
@@ -15,6 +15,8 @@ cd "$(dirname "$0")/.."
 target_dir=${CARGO_TARGET_DIR:-target}
 out="$target_dir/cores"
 mkdir -p "$out"
+# Host CFLAGS (e.g. makepkg's -march=x86-64) would break the cross builds.
+unset CFLAGS CXXFLAGS LDFLAGS
 
 for arch in "$@"; do
   case "$arch" in
@@ -25,7 +27,7 @@ for arch in "$@"; do
   esac
   # Fall back to the system ld.lld when the toolchain has no rust-lld.
   linker_var=CARGO_TARGET_$(echo "$triple" | tr 'a-z-' 'A-Z_')_LINKER
-  if [ "$arch" != x86_64 ] && ! eval "[ -n \"\${$linker_var:-}\" ]"; then
+  if ! eval "[ -n \"\${$linker_var:-}\" ]"; then
     sysroot=$(rustc --print sysroot)
     if ! ls "$sysroot"/lib/rustlib/*/bin/rust-lld >/dev/null 2>&1 && command -v ld.lld >/dev/null; then
       export "$linker_var=ld.lld"
