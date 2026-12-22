@@ -12,12 +12,18 @@ use std::path::{Path, PathBuf};
 
 use crate::config::Logging;
 
+/// Log files kept open at once; past this they're all closed and reopened
+/// on demand (a long-running core may log to thousands of queries).
+const MAX_OPEN: usize = 64;
+
 pub struct ChatLogger {
     cfg: Logging,
     /// Open log files, keyed by full path.
     files: HashMap<PathBuf, BufWriter<File>>,
     /// Paths that have already produced a warning (warn only once per file).
     warned: HashSet<PathBuf>,
+    /// Paths that got their "BEGIN LOGGING" line this session.
+    started: HashSet<PathBuf>,
 }
 
 impl ChatLogger {
@@ -26,6 +32,7 @@ impl ChatLogger {
             cfg: cfg.clone(),
             files: HashMap::new(),
             warned: HashSet::new(),
+            started: HashSet::new(),
         }
     }
 
@@ -34,6 +41,7 @@ impl ChatLogger {
         // Dropping the writers flushes and closes them.
         self.files.clear();
         self.warned.clear();
+        self.started.clear();
         self.cfg = cfg.clone();
     }
 
@@ -66,13 +74,18 @@ impl ChatLogger {
 
     fn write_line(&mut self, path: &Path, ts: &str, line: &str) -> io::Result<()> {
         if !self.files.contains_key(path) {
+            if self.files.len() >= MAX_OPEN {
+                self.files.clear();
+            }
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent)?;
             }
             let file = OpenOptions::new().append(true).create(true).open(path)?;
             let mut w = BufWriter::new(file);
-            writeln!(w, "**** BEGIN LOGGING AT {ts}")?;
-            w.flush()?;
+            if self.started.insert(path.to_path_buf()) {
+                writeln!(w, "**** BEGIN LOGGING AT {ts}")?;
+                w.flush()?;
+            }
             self.files.insert(path.to_path_buf(), w);
         }
 
