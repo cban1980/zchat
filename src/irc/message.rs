@@ -1,59 +1,72 @@
 //! A small, allocation-light parser for RFC 1459 / RFC 2812 style IRC
-//! messages (IRCv3 tags are tolerated and skipped). This is deliberately
-//! self-contained so the client has no heavy protocol dependency.
+//! messages with IRCv3 message tags. Deliberately self-contained so the
+//! client has no heavy protocol dependency.
 
 /// A parsed inbound IRC line.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct IrcMessage {
+    /// IRCv3 message tags (`@key=value;…`), values unescaped. A tag without
+    /// a value has an empty string.
+    pub tags: Vec<(String, String)>,
     /// The source prefix without the leading `:` (e.g. `nick!user@host`), if any.
     pub prefix: Option<String>,
-    /// The command or three-digit numeric (e.g. `PRIVMSG`, `001`).
+    /// The command or three-digit numeric (e.g. `PRIVMSG`, `001`), uppercase.
     pub command: String,
-    /// Middle parameters (everything before the trailing parameter).
+    /// All parameters; the trailing (`:`-prefixed) one, if any, is last.
     pub params: Vec<String>,
-    /// The trailing parameter (the part after ` :`), if any.
-    pub trailing: Option<String>,
 }
 
 impl IrcMessage {
-    /// Parse one line (without the terminating CRLF).
+    /// Parse one line (the terminating CRLF is optional). Returns `None` for
+    /// empty or malformed lines (e.g. tags or a prefix without a command).
     pub fn parse(line: &str) -> Option<IrcMessage> {
-        let mut rest = line.trim_end_matches(['\r', '\n']);
+        let mut rest = line.trim_end_matches(['\r', '\n']).trim_start_matches(' ');
         if rest.is_empty() {
             return None;
         }
-
-        // IRCv3 message tags: "@tag=value;... " — skip for now.
-        if let Some(stripped) = rest.strip_prefix('@') {
-            match stripped.split_once(' ') {
-                Some((_tags, after)) => rest = after.trim_start(),
-                None => return None,
-            }
-        }
-
         let mut msg = IrcMessage::default();
 
-        // Optional prefix.
-        if let Some(stripped) = rest.strip_prefix(':') {
-            match stripped.split_once(' ') {
-                Some((prefix, after)) => {
-                    msg.prefix = Some(prefix.to_string());
-                    rest = after.trim_start();
-                }
-                None => return None,
-            }
+        if let Some(stripped) = rest.strip_prefix('@') {
+            let (tags, after) = stripped.split_once(' ')?;
+            msg.tags = tags
+                .split(';')
+                .filter(|t| !t.is_empty())
+                .map(|t| match t.split_once('=') {
+                    Some((k, v)) => (k.to_string(), unescape_tag(v)),
+                    None => (t.to_string(), String::new()),
+                })
+                .collect();
+            rest = after.trim_start_matches(' ');
         }
 
-        // Trailing parameter.
-        let (head, trailing) = match rest.split_once(" :") {
-            Some((h, t)) => (h, Some(t.to_string())),
-            None => (rest, None),
-        };
-        msg.trailing = trailing;
+        if let Some(stripped) = rest.strip_prefix(':') {
+            let (prefix, after) = stripped.split_once(' ')?;
+            if !prefix.is_empty() {
+                msg.prefix = Some(prefix.to_string());
+            }
+            rest = after.trim_start_matches(' ');
+        }
 
-        let mut parts = head.split_whitespace();
-        msg.command = parts.next()?.to_ascii_uppercase();
-        msg.params = parts.map(|s| s.to_string()).collect();
+        // Middle params are separated by (possibly repeated) spaces; a
+        // param starting with ':' is the trailing one and runs to the end.
+        let mut first = true;
+        while !rest.is_empty() {
+            if !first && rest.starts_with(':') {
+                msg.params.push(rest[1..].to_string());
+                break;
+            }
+            let (word, after) = rest.split_once(' ').unwrap_or((rest, ""));
+            if first {
+                msg.command = word.to_ascii_uppercase();
+                first = false;
+            } else {
+                msg.params.push(word.to_string());
+            }
+            rest = after.trim_start_matches(' ');
+        }
+        if msg.command.is_empty() {
+            return None;
+        }
         Some(msg)
     }
 
@@ -64,27 +77,75 @@ impl IrcMessage {
             .map(|p| p.split(['!', '@']).next().unwrap_or(p))
     }
 
-    /// Convenience: parameter at `idx`, or the trailing param if `idx` is the
-    /// one just past the middle params.
+    /// Parameter at `idx` (the trailing one counts like any other).
     pub fn param(&self, idx: usize) -> Option<&str> {
-        if idx < self.params.len() {
-            Some(&self.params[idx])
-        } else if idx == self.params.len() {
-            self.trailing.as_deref()
-        } else {
-            None
-        }
+        self.params.get(idx).map(String::as_str)
     }
 
-    /// The last parameter, whether it was trailing or middle.
+    /// The last parameter.
     pub fn last_param(&self) -> Option<&str> {
-        self.trailing
-            .as_deref()
-            .or_else(|| self.params.last().map(|s| s.as_str()))
+        self.params.last().map(String::as_str)
+    }
+
+    /// Parameters from `from` on, joined with spaces (numerics' text).
+    pub fn params_from(&self, from: usize) -> String {
+        self.params.get(from..).unwrap_or_default().join(" ")
+    }
+
+    /// Value of a message tag (`Some("")` for a tag without a value).
+    pub fn tag(&self, key: &str) -> Option<&str> {
+        self.tags
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// The `server-time` tag as unix seconds, if present and valid.
+    pub fn server_time(&self) -> Option<i64> {
+        self.tag("time")
+            .and_then(parse_server_time_ms)
+            .map(|ms| ms.div_euclid(1000))
     }
 }
 
-/// True if `target` looks like a channel name rather than a nick.
+/// Undo IRCv3 tag value escaping (`\:` `\s` `\\` `\r` `\n`).
+fn unescape_tag(v: &str) -> String {
+    let mut out = String::with_capacity(v.len());
+    let mut chars = v.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some(':') => out.push(';'),
+            Some('s') => out.push(' '),
+            Some('r') => out.push('\r'),
+            Some('n') => out.push('\n'),
+            Some(other) => out.push(other),
+            None => {}
+        }
+    }
+    out
+}
+
+/// Parse a `server-time` value (`2024-01-02T03:04:05.678Z`) to unix ms.
+pub fn parse_server_time_ms(v: &str) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(v.trim())
+        .ok()
+        .map(|d| d.timestamp_millis())
+}
+
+/// Format unix milliseconds as a `server-time` / CHATHISTORY timestamp.
+pub fn format_server_time(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms)
+        .map(|d| d.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
+        .unwrap_or_default()
+}
+
+/// True if `target` looks like a channel name rather than a nick (default
+/// channel types; see [`super::isupport::Isupport::is_channel`] for the
+/// server's actual `CHANTYPES`).
 pub fn is_channel(target: &str) -> bool {
     target.starts_with(['#', '&', '+', '!'])
 }
@@ -98,22 +159,61 @@ mod tests {
         let m = IrcMessage::parse(":alice!a@host PRIVMSG #chan :hello world").unwrap();
         assert_eq!(m.source_nick(), Some("alice"));
         assert_eq!(m.command, "PRIVMSG");
-        assert_eq!(m.params, vec!["#chan".to_string()]);
-        assert_eq!(m.trailing.as_deref(), Some("hello world"));
+        assert_eq!(m.params, vec!["#chan", "hello world"]);
+        assert_eq!(m.last_param(), Some("hello world"));
     }
 
     #[test]
-    fn parses_numeric_without_prefix() {
+    fn parses_without_prefix_and_trailing_colon() {
         let m = IrcMessage::parse("PING :server1").unwrap();
         assert_eq!(m.command, "PING");
-        assert_eq!(m.trailing.as_deref(), Some("server1"));
+        assert_eq!(m.param(0), Some("server1"));
+        // A bare trailing word without ':' is just a param.
+        let m = IrcMessage::parse(":a!b@c PRIVMSG #x hi").unwrap();
+        assert_eq!(m.param(1), Some("hi"));
+        // Empty trailing.
+        let m = IrcMessage::parse(":a TOPIC #x :").unwrap();
+        assert_eq!(m.params, vec!["#x", ""]);
+        // ':' inside a middle param and " :" inside the trailing one.
+        let m = IrcMessage::parse("CMD a:b :c :d").unwrap();
+        assert_eq!(m.params, vec!["a:b", "c :d"]);
+        // Repeated spaces.
+        let m = IrcMessage::parse(":s  001   me  :Welcome").unwrap();
+        assert_eq!(m.command, "001");
+        assert_eq!(m.params, vec!["me", "Welcome"]);
     }
 
     #[test]
-    fn skips_ircv3_tags() {
-        let m = IrcMessage::parse("@time=now :x!y@z JOIN #a").unwrap();
+    fn parses_tags() {
+        let m = IrcMessage::parse(
+            "@time=2024-01-02T03:04:05.678Z;msgid=x\\sy\\:z;+draft/flag :x!y@z JOIN #a",
+        )
+        .unwrap();
         assert_eq!(m.command, "JOIN");
         assert_eq!(m.source_nick(), Some("x"));
+        assert_eq!(m.tag("msgid"), Some("x y;z"));
+        assert_eq!(m.tag("+draft/flag"), Some(""));
+        assert_eq!(m.server_time(), Some(1_704_164_645));
+        assert_eq!(
+            format_server_time(1_704_164_645_678),
+            "2024-01-02T03:04:05.678Z"
+        );
+    }
+
+    #[test]
+    fn rejects_malformed() {
+        for l in [
+            "",
+            "\r\n",
+            "@tags-only",
+            ":prefix-only",
+            ":p ",
+            "@a=b :p",
+            "   ",
+        ] {
+            assert!(IrcMessage::parse(l).is_none(), "{l:?}");
+        }
+        assert_eq!(unescape_tag("a\\"), "a");
     }
 
     #[test]
