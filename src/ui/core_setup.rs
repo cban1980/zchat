@@ -20,28 +20,50 @@ enum Log {
     Done(bool),
 }
 
-/// Where to find a zchat-core binary to upload: an explicit override, the
-/// packaged static build, or the dev build next to this executable.
-pub(super) fn find_core_binary() -> Option<PathBuf> {
+/// Where to find a zchat-core binary to upload for a server whose `uname -m`
+/// is `uname_m`: an explicit override, the packaged per-arch static builds
+/// (`<prefix>/lib/zchat/zchat-core-<arch>`, arch = x86_64, aarch64 or armv7),
+/// or a dev build. Errors name the arch when nothing fits.
+pub(super) fn find_core_binary(uname_m: &str) -> Result<PathBuf, String> {
     if let Some(p) = std::env::var_os("ZCHAT_CORE_BINARY")
         .map(PathBuf::from)
         .filter(|p| p.is_file())
     {
-        return Some(p);
+        return Ok(p);
     }
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
-    let triple = format!("{}-unknown-linux-musl", std::env::consts::ARCH);
-    let mut cands = vec![
-        PathBuf::from("/usr/lib/zchat/zchat-core"),
-        dir.join("zchat-core-static"),
-    ];
-    if let Some(target) = dir.parent() {
-        cands.push(target.join(&triple).join("release/zchat-core"));
-        cands.push(target.join(&triple).join("debug/zchat-core"));
+    let (arch, triple) = match uname_m.trim() {
+        "x86_64" | "amd64" => ("x86_64", "x86_64-unknown-linux-musl"),
+        "aarch64" | "arm64" => ("aarch64", "aarch64-unknown-linux-musl"),
+        // armv8l: 32-bit userland on a 64-bit ARM kernel.
+        "armv7l" | "armv7" | "armv8l" => ("armv7", "armv7-unknown-linux-musleabihf"),
+        other => return Err(format!("zchat has no core build for “{other}” servers (supported: x86_64, aarch64, armv7). Build zchat-core for it and set ZCHAT_CORE_BINARY.")),
+    };
+    let native =
+        arch == std::env::consts::ARCH || (arch == "armv7" && std::env::consts::ARCH == "arm");
+    let name = format!("zchat-core-{arch}");
+    let mut cands = vec![PathBuf::from("/usr/lib/zchat").join(&name)];
+    let exe = std::env::current_exe().ok();
+    let dir = exe.as_deref().and_then(|e| e.parent());
+    if let Some(dir) = dir {
+        // <prefix>/bin/zchat → <prefix>/lib/zchat (/usr/local, ~/.local, Flatpak /app)
+        // and target/<profile>/zchat → target/<triple>/<profile>/zchat-core (dev).
+        cands.push(dir.join(&name));
+        if let Some(up) = dir.parent() {
+            cands.push(up.join("lib/zchat").join(&name));
+            cands.push(up.join(triple).join("release/zchat-core"));
+            cands.push(up.join(triple).join("debug/zchat-core"));
+        }
     }
-    cands.push(dir.join("zchat-core"));
-    cands.into_iter().find(|p| p.is_file())
+    if native {
+        cands.push(PathBuf::from("/usr/lib/zchat/zchat-core"));
+        if let Some(dir) = dir {
+            cands.push(dir.join("zchat-core-static"));
+            cands.push(dir.join("zchat-core"));
+        }
+    }
+    cands.into_iter().find(|p| p.is_file()).ok_or_else(|| {
+        format!("No zchat-core binary for {arch} found to upload. Build one with: cargo build --release --target {triple} --no-default-features --bin zchat-core (or set ZCHAT_CORE_BINARY).")
+    })
 }
 
 /// Run a shell command on the core host; returns (success, stdout+stderr lines).
@@ -129,13 +151,12 @@ fn run_steps(link: CoreLink, setup: bool, import: Option<String>, tx: async_chan
         send(Log::Line(format!("server architecture: {arch}")));
 
         if setup {
-            if arch.trim() != std::env::consts::ARCH {
-                send(Log::Err(format!("The server is {arch}, but this zchat ships a {} core. Build zchat-core for {arch} and set ZCHAT_CORE_BINARY.", std::env::consts::ARCH)));
-                return false;
-            }
-            let Some(bin) = find_core_binary() else {
-                send(Log::Err("No zchat-core binary found to upload. Build one with: cargo build --release --target x86_64-unknown-linux-musl --no-default-features --bin zchat-core (or set ZCHAT_CORE_BINARY).".into()));
-                return false;
+            let bin = match find_core_binary(&arch) {
+                Ok(b) => b,
+                Err(e) => {
+                    send(Log::Err(e));
+                    return false;
+                }
             };
             let data = match std::fs::read(&bin) {
                 Ok(d) => d,
