@@ -310,6 +310,7 @@ jobs:
           if-no-files-found: error
 
   appimage:
+    needs: cores
     runs-on: ubuntu-latest
     container: debian@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
     steps:
@@ -320,6 +321,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+      # Bundled for "Set up core on server…".
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: core-*
+          path: target/cores
+          merge-multiple: true
       - name: Build
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
