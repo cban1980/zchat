@@ -23,8 +23,10 @@ use crate::util::now;
 /// Events kept per network (in memory and on disk).
 const BACKLOG_CAP: usize = 5000;
 
+/// Cargo version plus the git commit when known (see build.rs); the client
+/// reports the same string for `zchat --version`.
 pub fn version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
+    env!("ZCHAT_VERSION")
 }
 
 pub fn data_dir() -> PathBuf {
