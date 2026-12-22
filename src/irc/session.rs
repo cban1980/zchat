@@ -46,7 +46,7 @@ const CAP_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long a plaintext connection waits for CAP LS before registering anyway.
 const REG_WAIT: Duration = Duration::from_secs(4);
 /// CTCP replies allowed per window (more are dropped).
-const CTCP_REPLIES: usize = 3;
+const CTCP_REPLIES: usize = 5;
 const CTCP_WINDOW: Duration = Duration::from_secs(10);
 /// Background lines queued at most (automatic traffic is dropped past this).
 pub const BACKGROUND_CAP: usize = 2000;
@@ -387,7 +387,7 @@ impl Session {
     /// so the server's echo (echo-message) isn't shown twice.
     fn send_message(&mut self, verb: &str, target: &str, text: &str, codec: &Codec) {
         let echo = self.has_cap("echo-message");
-        // CTCP replies (NOTICE \x01…): rate-limited, behind the user's lines.
+        // CTCP replies (NOTICE \x01…): rate-limited.
         let ctcp_reply = verb == "NOTICE" && text.starts_with('\x01');
         if ctcp_reply {
             let now = Instant::now();
@@ -411,11 +411,9 @@ impl Session {
                     text: body,
                 });
             }
-            if ctcp_reply {
-                self.out_background.push(line);
-            } else {
-                self.out_queue.push(line);
-            }
+            // CTCP replies are already rate-limited above; they go with the
+            // user's lines so a PING reply isn't held behind WHO/CHATHISTORY.
+            self.out_queue.push(line);
         }
     }
 
@@ -1622,8 +1620,8 @@ mod tests {
                 &mut m,
             );
         }
-        assert_eq!(s.out_background.len(), CTCP_REPLIES);
-        assert!(s.out_queue.is_empty());
+        assert_eq!(s.out_queue.len(), CTCP_REPLIES);
+        assert!(s.out_background.is_empty());
     }
 
     #[test]
