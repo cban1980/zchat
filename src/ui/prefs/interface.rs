@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::config::{BufGrouping, BufSort, Side, UiStyle};
-use zchat::interface::{Interface, NotifyLevel};
+use crate::interface::{Interface, NotifyLevel};
 
 const SIDES: &[Side] = &[Side::Left, Side::Right];
 

@@ -8,7 +8,6 @@ pub mod emoji;
 mod events;
 pub mod input;
 pub mod layout;
-pub use zchat::format;
 pub mod menus;
 pub mod prefs;
 mod script_host;

@@ -96,7 +96,7 @@ pub(super) fn load(r: &Run) {
     } = *r;
     let net = ctx.net;
     let cur = ctx.buffer.clone();
-    let path = std::path::PathBuf::from(zchat::util::expand_tilde(args));
+    let path = std::path::PathBuf::from(crate::util::expand_tilde(args));
     let res = match engine.borrow_mut().as_mut() {
         Some(e) => e.load_file(&path),
         None => Err("Ruby scripting is disabled".into()),

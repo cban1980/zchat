@@ -15,7 +15,7 @@ use gtk::prelude::*;
 use super::window::{print, BufKind, Buffer, Part, Shared, State, GLOBAL, STATUS};
 use crate::config::Behavior;
 use crate::event::NetId;
-use zchat::interface::{Interface, NotifyLevel};
+use crate::interface::{Interface, NotifyLevel};
 
 /// Lines of a netsplit or netjoin waiting to be printed as one.
 #[derive(Default)]
@@ -89,7 +89,7 @@ pub(super) fn may_open_query(state: &Shared, net: NetId, from: &str) -> bool {
     if st.buffer(net, from).is_some() || st.replay_ts.is_some() {
         return true;
     }
-    let now = zchat::util::now();
+    let now = crate::util::now();
     let q = &mut st.act.new_queries;
     while q.front().is_some_and(|t| now - t >= 60) {
         q.pop_front();
@@ -178,7 +178,7 @@ pub(super) fn spoke(state: &Shared, net: NetId, buffer: &str, nick: &str) {
         return;
     }
     let k = nick.to_lowercase();
-    b.spoke.insert(k.clone(), zchat::util::now());
+    b.spoke.insert(k.clone(), crate::util::now());
     // Unmask lines hidden for this nick (their join, nick change).
     let table = b.text.tag_table();
     let (Some(tag), Some(filtered)) = (table.lookup(&format!("sf:{k}")), table.lookup("filtered"))
@@ -205,7 +205,7 @@ pub(super) fn spoke(state: &Shared, net: NetId, buffer: &str, nick: &str) {
 
 /// Should a join/part/quit/nick line for `nick` in `chan` be hidden?
 pub(super) fn smart_filtered(st: &State, net: NetId, chan: &str, nick: &str) -> bool {
-    if net == GLOBAL || !zchat::irc::is_channel(chan) {
+    if net == GLOBAL || !crate::irc::is_channel(chan) {
         return false;
     }
     let i = &st.config.interface;
@@ -218,7 +218,7 @@ pub(super) fn smart_filtered(st: &State, net: NetId, chan: &str, nick: &str) -> 
     let window = i64::from(i.smart_filter_minutes.max(1)) * 60;
     !st.buffer(net, chan)
         .and_then(|b| b.spoke.get(&nick.to_lowercase()))
-        .is_some_and(|t| zchat::util::now() - t <= window)
+        .is_some_and(|t| crate::util::now() - t <= window)
 }
 
 /// Show or hide already-filtered lines per the buffers' current settings.
@@ -262,7 +262,7 @@ pub(super) fn split_quit(state: &Shared, net: NetId, who: &str, servers: &str, c
         let mut st = state.borrow_mut();
         st.act
             .split_nicks
-            .insert((net, who.to_lowercase()), zchat::util::now());
+            .insert((net, who.to_lowercase()), crate::util::now());
         let p = st.act.splits.entry(net).or_default();
         let first = p.chans.is_empty();
         p.servers = servers.to_string();
@@ -289,7 +289,7 @@ pub(super) fn netjoin(state: &Shared, net: NetId, who: &str, chan: &str) -> bool
             .act
             .split_nicks
             .get(&k)
-            .is_some_and(|t| zchat::util::now() - t < 30 * 60);
+            .is_some_and(|t| crate::util::now() - t < 30 * 60);
         if !recent {
             return false;
         }
@@ -354,7 +354,7 @@ fn flush_later(state: &Shared, net: NetId, split: bool) {
                 .borrow_mut()
                 .act
                 .split_nicks
-                .retain(|_, t| zchat::util::now() - *t < 30 * 60);
+                .retain(|_, t| crate::util::now() - *t < 30 * 60);
         }
     });
 }
@@ -397,7 +397,7 @@ pub(super) fn is_highlight(
     from: &str,
     text: &str,
 ) -> bool {
-    if zchat::automation::is_highlight(bh, me, from, text) {
+    if crate::automation::is_highlight(bh, me, from, text) {
         return true;
     }
     if bh
@@ -411,7 +411,7 @@ pub(super) fn is_highlight(
     if st.act.hl_regex.is_empty() {
         return false;
     }
-    let plain = glib::GString::from(zchat::format::strip(text));
+    let plain = glib::GString::from(crate::format::strip(text));
     st.act.hl_regex.iter().any(|r| {
         r.match_(plain.as_gstr(), glib::RegexMatchFlags::empty())
             .is_some()
@@ -436,7 +436,7 @@ pub(super) fn play_sound(i: &Interface) {
             ],
         )]
     } else {
-        let f = zchat::util::expand_tilde(file);
+        let f = crate::util::expand_tilde(file);
         vec![
             ("pw-play", vec![f.clone()]),
             ("paplay", vec![f.clone()]),

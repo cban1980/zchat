@@ -4,9 +4,9 @@ use gtk::{gdk, gio, glib};
 
 use crate::config::Behavior;
 use crate::event::NetId;
+use crate::format;
+use crate::interface::NotifyLevel;
 use crate::tray::{TrayAction, TrayHandle, TrayState};
-use crate::ui::format;
-use zchat::interface::NotifyLevel;
 
 use super::*;
 

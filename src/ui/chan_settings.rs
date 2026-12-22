@@ -565,7 +565,7 @@ pub(super) fn open(state: &Shared, engine: &Engine, net: NetId, channel: &str, p
                     let nick = strip_prefix(pnick).to_string();
                     let full = format!("{nick}!{uh}");
                     let auto = netcfg.as_ref().and_then(|n| {
-                        zchat::automation::auto_mode_for(n, &h.channel, &nick, &full)
+                        crate::automation::auto_mode_for(n, &h.channel, &nick, &full)
                     });
                     let row = adw::ActionRow::builder()
                         .title(super::esc(pnick))

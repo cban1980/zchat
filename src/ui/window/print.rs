@@ -3,10 +3,10 @@
 use gtk::{gdk, glib};
 
 use crate::event::NetId;
+use crate::format;
+use crate::interface::NotifyLevel;
 use crate::irc::is_channel;
-use crate::ui::format;
 use crate::ui::theme::{self, nick_color_index};
-use zchat::interface::NotifyLevel;
 
 use super::*;
 
@@ -228,7 +228,7 @@ pub(in crate::ui) fn print_ex(
                     insert_formatted(&text, &mut iter, s, extra, a, iface.emoji_size_percent);
                     // Own messages to services: no passwords in the log.
                     let masked = (*extra == "self")
-                        .then(|| zchat::automation::mask_secrets(buffer, s))
+                        .then(|| crate::automation::mask_secrets(buffer, s))
                         .flatten();
                     plain.push_str(&format::strip(masked.as_deref().unwrap_or(s)));
                 }

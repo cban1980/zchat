@@ -592,7 +592,7 @@ pub(super) fn update_status(state: &Shared) {
     let mut vars: HashMap<&str, String> = HashMap::new();
     vars.insert(
         "time",
-        esc(&zchat::util::format_local(zchat::util::now(), "%H:%M")),
+        esc(&crate::util::format_local(crate::util::now(), "%H:%M")),
     );
     vars.insert("number", esc(&number.to_string()));
     vars.insert(

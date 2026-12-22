@@ -2,9 +2,9 @@
 
 use gtk::glib;
 
+use crate::automation::is_ignored;
 use crate::event::{AppEvent, ClientCommand, NetId};
 use crate::irc::is_channel;
-use zchat::automation::is_ignored;
 
 use super::*;
 

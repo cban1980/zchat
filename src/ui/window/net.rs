@@ -9,7 +9,7 @@ use crate::irc::tls::{normalize_fp, pretty_fp};
 use super::*;
 
 /// The server's ISUPPORT settings for `net` (defaults if unknown).
-pub(in crate::ui) fn isupport(state: &Shared, net: NetId) -> zchat::irc::Isupport {
+pub(in crate::ui) fn isupport(state: &Shared, net: NetId) -> crate::irc::Isupport {
     state
         .borrow()
         .nets

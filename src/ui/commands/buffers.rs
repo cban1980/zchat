@@ -89,7 +89,7 @@ pub(in crate::ui) fn buffer_command(state: &Shared, ctx: &Ctx, args: &str) {
 
 /// `/buffer notify [level]`, `/mute`, `/unmute`.
 pub(in crate::ui) fn notify_level(state: &Shared, ctx: &Ctx, arg: &str) {
-    use zchat::interface::NotifyLevel;
+    use crate::interface::NotifyLevel;
     if ctx.net == GLOBAL {
         return sys_err(
             state,

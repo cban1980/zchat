@@ -77,7 +77,7 @@ fn expand_cmd(cmd: &str) -> String {
     if cmd.is_empty() {
         "ruby".into()
     } else {
-        zchat::util::expand_tilde(cmd)
+        crate::util::expand_tilde(cmd)
     }
 }
 
