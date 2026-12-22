@@ -11,9 +11,11 @@ pub type Members = BTreeMap<String, String>;
 /// The usual prefix symbols, highest first, for code that has no ISUPPORT
 /// at hand (the client's member lists, sorting, stripping). The core uses
 /// `Isupport::prefix_symbols()`.
+#[cfg(any(feature = "gui", test))]
 pub const DEFAULT_PREFIXES: &str = "~&@%+";
 
 /// Sort rank of a member entry by its prefix: 0 = `~` … 4 = `+`, 5 = none.
+#[cfg(feature = "gui")]
 pub fn rank(entry: &str) -> u8 {
     entry
         .chars()
@@ -23,11 +25,13 @@ pub fn rank(entry: &str) -> u8 {
 }
 
 /// The nick without prefix symbols ("@alice" → "alice").
+#[cfg(feature = "gui")]
 pub fn strip_prefix(entry: &str) -> &str {
     entry.trim_start_matches(|c| DEFAULT_PREFIXES.contains(c))
 }
 
 /// The prefix symbols of an entry ("@alice" → "@").
+#[cfg(feature = "gui")]
 pub fn prefix(entry: &str) -> &str {
     &entry[..entry.len() - strip_prefix(entry).len()]
 }
@@ -90,6 +94,7 @@ pub fn apply_modes(isup: &Isupport, users: &mut Members, modes: &str) {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "gui")]
     #[test]
     fn prefixes() {
         assert_eq!(rank("~a"), 0);

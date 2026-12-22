@@ -24,7 +24,9 @@ pub enum ThemeMode {
 }
 
 impl ThemeMode {
+    #[cfg(feature = "gui")]
     pub const ALL: [ThemeMode; 3] = [ThemeMode::Dark, ThemeMode::Light, ThemeMode::System];
+    #[cfg(feature = "gui")]
     pub fn label(self) -> &'static str {
         match self {
             ThemeMode::Dark => "Dark",
@@ -45,6 +47,7 @@ pub enum IpFamily {
 }
 
 impl IpFamily {
+    #[cfg(feature = "gui")]
     pub const ALL: [IpFamily; 3] = [IpFamily::Any, IpFamily::V4, IpFamily::V6];
     pub fn label(self) -> &'static str {
         match self {
@@ -68,11 +71,13 @@ pub enum SaslMechanism {
 }
 
 impl SaslMechanism {
+    #[cfg(feature = "gui")]
     pub const ALL: [SaslMechanism; 3] = [
         SaslMechanism::None,
         SaslMechanism::Plain,
         SaslMechanism::External,
     ];
+    #[cfg(feature = "gui")]
     pub fn label(self) -> &'static str {
         match self {
             SaslMechanism::None => "None",
@@ -98,12 +103,14 @@ pub enum TlsVerify {
 }
 
 impl TlsVerify {
+    #[cfg(feature = "gui")]
     pub const ALL: [TlsVerify; 4] = [
         TlsVerify::System,
         TlsVerify::Tofu,
         TlsVerify::Pinned,
         TlsVerify::Insecure,
     ];
+    #[cfg(feature = "gui")]
     pub fn label(self) -> &'static str {
         match self {
             TlsVerify::System => "Verify with system CAs (recommended)",
@@ -124,7 +131,9 @@ pub enum TlsVersion {
 }
 
 impl TlsVersion {
+    #[cfg(feature = "gui")]
     pub const ALL: [TlsVersion; 2] = [TlsVersion::Tls12, TlsVersion::Tls13];
+    #[cfg(feature = "gui")]
     pub fn label(self) -> &'static str {
         match self {
             TlsVersion::Tls12 => "TLS 1.2 or newer",
@@ -143,6 +152,7 @@ pub enum ProxyType {
 }
 
 impl ProxyType {
+    #[cfg(feature = "gui")]
     pub const ALL: [ProxyType; 3] = [ProxyType::None, ProxyType::Socks5, ProxyType::Http];
     pub fn label(self) -> &'static str {
         match self {
@@ -154,6 +164,7 @@ impl ProxyType {
 }
 
 /// Common encodings offered in Preferences (any WHATWG label also works).
+#[cfg(feature = "gui")]
 pub const COMMON_ENCODINGS: &[&str] = &[
     "UTF-8",
     "windows-1252",
@@ -262,6 +273,7 @@ impl ServerAddr {
             password: None,
         }
     }
+    #[cfg(feature = "gui")]
     pub fn label(&self) -> String {
         format!(
             "{}:{}{}",
@@ -578,6 +590,7 @@ colors_struct! {
 
 impl Colors {
     /// `base` with every non-empty value of `self` on top.
+    #[cfg(feature = "gui")]
     pub fn over(&self, base: &Colors) -> Colors {
         let mut out = base.clone();
         for key in Self::KEYS {
@@ -598,6 +611,7 @@ impl Colors {
     }
 
     /// True if nothing is set (everything follows the theme).
+    #[cfg(feature = "gui")]
     pub fn is_empty(&self) -> bool {
         self == &Colors::default()
     }
@@ -718,7 +732,9 @@ pub enum UiStyle {
 }
 
 impl UiStyle {
+    #[cfg(feature = "gui")]
     pub const ALL: [UiStyle; 2] = [UiStyle::Weechat, UiStyle::Modern];
+    #[cfg(feature = "gui")]
     pub fn label(self) -> &'static str {
         match self {
             UiStyle::Weechat => "WeeChat (compact)",
@@ -1156,6 +1172,7 @@ impl Default for CoreLink {
 
 impl CoreLink {
     /// `user@host` (or just `host`), for display.
+    #[cfg(feature = "gui")]
     fn destination(&self) -> String {
         if self.user.trim().is_empty() {
             self.host.trim().to_string()
@@ -1167,6 +1184,7 @@ impl CoreLink {
     /// The destination as ssh arguments: `-l user -- host`. The `--` ends
     /// option parsing, so neither the host nor the remote command can be
     /// taken for an ssh option (see also [`CoreLink::validate`]).
+    #[cfg(feature = "gui")]
     pub fn destination_args(&self) -> Vec<String> {
         let mut a = vec![];
         if !self.user.trim().is_empty() {
@@ -1180,6 +1198,7 @@ impl CoreLink {
 
     /// Reject host / user values ssh could misread (options, spaces,
     /// control characters).
+    #[cfg(feature = "gui")]
     pub fn validate(&self) -> Result<(), String> {
         let bad =
             |s: &str| s.starts_with('-') || s.chars().any(|c| c.is_whitespace() || c.is_control());
@@ -1198,6 +1217,7 @@ impl CoreLink {
     }
 
     /// A stable name for this login, e.g. for the keyring: `user@host:port`.
+    #[cfg(feature = "gui")]
     pub fn target(&self) -> String {
         format!("{}:{}", self.destination(), self.port)
     }
@@ -1205,6 +1225,7 @@ impl CoreLink {
     /// ssh options (everything before the destination). `interactive`: an
     /// askpass helper or a terminal can answer prompts (passwords, key
     /// passphrases, unknown host keys); otherwise ssh runs in BatchMode.
+    #[cfg(feature = "gui")]
     pub fn ssh_options(&self, interactive: bool) -> Vec<String> {
         // ssh keeps the first value it sees for an option: the user's own
         // arguments go first so they can override ours.
@@ -1246,6 +1267,7 @@ impl CoreLink {
     }
 
     /// The remote binary path as a shell word (keeps a leading ~ expandable).
+    #[cfg(feature = "gui")]
     pub fn remote_bin(&self) -> String {
         let p = self.remote_path.trim();
         let p = if p.is_empty() {
@@ -1261,6 +1283,7 @@ impl CoreLink {
 }
 
 /// Quote for a POSIX shell.
+#[cfg(feature = "gui")]
 pub fn shell_quote(s: &str) -> String {
     if !s.is_empty()
         && s.chars()
@@ -1312,16 +1335,19 @@ impl Default for Config {
 }
 
 impl Config {
+    #[cfg(feature = "gui")]
     pub fn config_dir() -> PathBuf {
         dirs::config_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join("zchat")
     }
 
+    #[cfg(feature = "gui")]
     pub fn path() -> PathBuf {
         Self::config_dir().join("config.toml")
     }
 
+    #[cfg(feature = "gui")]
     pub fn scripts_dir(&self) -> PathBuf {
         if self.scripting.directory.is_empty() {
             Self::config_dir().join("scripts")
@@ -1400,6 +1426,7 @@ impl Config {
         self.networks.get_mut(idx)
     }
 
+    #[cfg(feature = "gui")]
     pub fn default_network(&self) -> Option<&Network> {
         self.network(&self.behavior.default_network)
             .or_else(|| self.networks.first())
@@ -1407,6 +1434,7 @@ impl Config {
 
     /// Load the config, writing a default one if none exists. Parse errors
     /// are logged and fall back to defaults rather than aborting startup.
+    #[cfg(feature = "gui")]
     pub fn load() -> Config {
         Self::load_from(&Self::path())
     }
@@ -1435,6 +1463,7 @@ impl Config {
         }
     }
 
+    #[cfg(feature = "gui")]
     pub fn save(&self) -> std::io::Result<()> {
         self.save_to(&Self::path())
     }
@@ -1475,6 +1504,7 @@ impl Config {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "gui")]
     #[test]
     fn core_link_ssh_options() {
         let mut l = CoreLink {
@@ -1570,6 +1600,7 @@ mod tests {
         assert_eq!(cfg.appearance.colors.timestamp, "#7f8490");
     }
 
+    #[cfg(feature = "gui")]
     #[test]
     fn colors_overlay() {
         let base = Colors {

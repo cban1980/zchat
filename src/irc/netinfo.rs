@@ -31,6 +31,7 @@ impl NetInfo {
         !self.away.is_empty() && self.away.contains(&self.isupport.casefold(nick))
     }
 
+    #[cfg(any(feature = "gui", test))]
     pub fn is_online(&self, nick: &str) -> bool {
         let k = self.isupport.casefold(nick);
         self.online.iter().any(|n| self.isupport.casefold(n) == k)
