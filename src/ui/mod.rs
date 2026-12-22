@@ -6,5 +6,7 @@ pub mod layout;
 pub use zchat::format;
 pub mod menus;
 pub mod prefs;
+mod script_host;
+pub mod scripts_ui;
 pub mod theme;
 pub mod window;

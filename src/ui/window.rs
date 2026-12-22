@@ -286,13 +286,15 @@ pub fn build(
     // ---- Scripting -------------------------------------------------------
     let engine: Engine = Rc::new(RefCell::new(None));
     if config.scripting.enabled {
-        match ScriptEngine::new() {
+        super::script_host::install(&state);
+        match ScriptEngine::new(&config.scripting) {
             Ok(mut eng) => {
                 let dir = config.scripts_dir();
                 let _ = std::fs::create_dir_all(&dir);
                 let n = if config.scripting.autoload {
-                    eng.load_dir(&dir)
+                    eng.load_dir(&dir, &config.scripting.disabled)
                 } else {
+                    eng.rescan(&dir, &config.scripting.disabled);
                     0
                 };
                 sys(
@@ -300,7 +302,8 @@ pub fn build(
                     GLOBAL,
                     STATUS,
                     &format!(
-                        "Ruby scripting ready: {} — {n} script(s) loaded from {}",
+                        "Ruby scripting ready ({}): {} — {n} script(s) loaded from {} (/scripts to manage)",
+                        eng.backend_kind(),
                         eng.ruby_version(),
                         dir.display()
                     ),
@@ -451,6 +454,7 @@ fn build_widgets(app: &adw::Application) -> Widgets {
     s1.append(Some("Disconnect Current Network"), Some("win.disconnect"));
     menu.append_section(None, &s1);
     let s2 = gio::Menu::new();
+    s2.append(Some("Scripts…"), Some("win.scripts"));
     s2.append(Some("Reload Scripts"), Some("win.reload-scripts"));
     s2.append(Some("Open Scripts Folder"), Some("win.open-scripts"));
     s2.append(Some("Open Logs Folder"), Some("win.open-logs"));
@@ -1721,6 +1725,36 @@ fn script_view(ev: &AppEvent) -> Option<(&'static str, Vec<(&'static str, String
     })
 }
 
+/// Run the scripts' `:display` modifiers over a message's text.
+fn display_modifier(state: &Shared, net: NetId, ev: AppEvent) -> Option<AppEvent> {
+    let notice = matches!(ev, AppEvent::Notice { .. });
+    match ev {
+        AppEvent::Privmsg { from, mask, target, text } | AppEvent::Notice { from, mask, target, text }
+            if !text.starts_with('\x01') || text.starts_with("\x01ACTION ") =>
+        {
+            let buffer = if is_channel(&target) { target.clone() } else { from.clone() };
+            let action = text.strip_prefix("\x01ACTION ").map(|t| t.trim_end_matches('\x01'));
+            let kind = if action.is_some() { "action" } else if notice { "notice" } else { "privmsg" };
+            let info = [
+                ("type", kind.to_string()),
+                ("from", from.clone()),
+                ("mask", mask.clone()),
+                ("target", target.clone()),
+                ("network", state.borrow().net_name(net)),
+            ];
+            let body = action.unwrap_or(&text);
+            let out = crate::scripting::modify("display", net, &buffer, body, &info)?;
+            let text = if action.is_some() { format!("\x01ACTION {out}\x01") } else { out };
+            Some(if notice {
+                AppEvent::Notice { from, mask, target, text }
+            } else {
+                AppEvent::Privmsg { from, mask, target, text }
+            })
+        }
+        other => Some(other),
+    }
+}
+
 fn script_buffer_for(ev: &AppEvent) -> Option<String> {
     match ev {
         AppEvent::Privmsg { from, target, .. } | AppEvent::Notice { from, target, .. } => {
@@ -1895,6 +1929,16 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
         }
     } else {
         false
+    };
+
+    // Scripts may rewrite or drop incoming messages before they are shown.
+    let ev = if eaten || replaying {
+        ev
+    } else {
+        match display_modifier(state, net, ev) {
+            Some(ev) => ev,
+            None => return,
+        }
     };
 
     let me = state.borrow().nick(net);
@@ -2155,7 +2199,7 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                             );
                         }
                     }
-                    _ if replaying => {}
+                    _ if replaying || eaten => {}
                     _ if !bh.reply_to_ctcp => sys(
                         state,
                         net,
@@ -2977,6 +3021,22 @@ pub(super) fn send_to(state: &Shared, net: NetId, cmd: ClientCommand) {
         );
         return;
     }
+    // Scripts may rewrite or drop the IRC lines zchat sends.
+    let cmd = match cmd {
+        ClientCommand::Raw(_) | ClientCommand::Privmsg { .. } | ClientCommand::Notice { .. } => {
+            let line = cmd.to_line().unwrap_or_default();
+            let target = match &cmd {
+                ClientCommand::Privmsg { target, .. } | ClientCommand::Notice { target, .. } => target.clone(),
+                _ => STATUS.to_string(),
+            };
+            match crate::scripting::modify("send", net, &target, &line, &[]) {
+                None => return,
+                Some(new) if new == line => cmd,
+                Some(new) => ClientCommand::Raw(new),
+            }
+        }
+        other => other,
+    };
     let tx = state.borrow().cmd_tx.clone();
     let _ = tx.send_blocking((net, cmd));
 }
@@ -3152,6 +3212,8 @@ pub(super) fn apply_config(state: &Shared, engine: &Engine, new: Config) {
     super::commands::apply_entry_settings(state);
 
     if old.scripting.enabled != new.scripting.enabled
+        || old.scripting.backend != new.scripting.backend
+        || old.scripting.ruby != new.scripting.ruby
         || old.behavior.tray_icon != new.behavior.tray_icon
     {
         toast(state, "Some changes take effect after restarting zchat");
@@ -3295,6 +3357,14 @@ fn wire_window_actions(state: &Shared, engine: &Engine) {
                 let ctx = state.borrow().current_ctx();
                 super::commands::handle_input(&state, &engine, &ctx, "/help");
             }),
+        );
+    }
+    {
+        let state = state.clone();
+        let engine = engine.clone();
+        add(
+            "scripts",
+            Box::new(move || super::scripts_ui::present(&state, &engine)),
         );
     }
     {

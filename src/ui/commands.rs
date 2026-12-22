@@ -117,9 +117,13 @@ pub(super) const BUILTIN_HELP: &[(&str, &str)] = &[
         "/editnet [network]",
         "edit a network's servers and overrides",
     ),
-    ("/rb <ruby code>", "evaluate Ruby"),
-    ("/load <file.rb>", "load a Ruby script"),
-    ("/scripts", "list loaded scripts"),
+    ("/rb <ruby code>", "evaluate Ruby (in the script console's context)"),
+    ("/load <file.rb>", "load (or reload) a Ruby script"),
+    ("/scripts", "open the Script Manager"),
+    (
+        "/script [list|load|unload|reload|enable|disable|install|edit] [name]",
+        "manage scripts from the input line; install adds a bundled example",
+    ),
     ("/reload", "reload all scripts"),
 ];
 
@@ -184,9 +188,15 @@ pub(super) fn wire(state: &Shared, engine: &Engine) {
             for id in was_auto_away {
                 send_to(&state, id, ClientCommand::Raw("AWAY".into()));
             }
-            // Multi-line paste: send each line separately.
+            // Multi-line paste: send each line separately. Scripts' :input
+            // modifiers may rewrite or drop each line first.
             for l in line.lines().filter(|l| !l.is_empty()) {
-                handle_input(&state, &engine, &ctx, l);
+                let info = [("network", state.borrow().net_name(ctx.net))];
+                if let Some(l) = crate::scripting::modify("input", ctx.net, &ctx.buffer, l, &info) {
+                    if !l.is_empty() {
+                        handle_input(&state, &engine, &ctx, &l);
+                    }
+                }
             }
         });
     }
@@ -343,6 +353,12 @@ fn complete_nick(state: &Shared, entry: &gtk::Entry) {
             candidates.sort_by_key(|c| c.to_lowercase());
         }
         candidates.dedup();
+        // Scripts may add, drop or reorder candidates.
+        let (net, buf) = st.cur().map(|b| (b.net, b.name.clone())).unwrap_or((GLOBAL, STATUS.into()));
+        drop(st);
+        let word = text[start..byte_cursor].to_string();
+        candidates = crate::scripting::complete(net, &buf, &word, candidates);
+        st = state.borrow_mut();
         if candidates.is_empty() {
             return;
         }
@@ -407,6 +423,10 @@ fn say(state: &Shared, engine: &Engine, ctx: &Ctx, text: &str) {
         ) {
             return;
         }
+    }
+    // A script-owned buffer takes its own input.
+    if crate::scripting::buffer_input(ctx.net, &ctx.buffer, text) {
+        return;
     }
 
     if kind == Some(BufKind::Status) || kind.is_none() {
@@ -1136,28 +1156,17 @@ pub(super) fn run_command(state: &Shared, engine: &Engine, ctx: &Ctx, cmd: &str,
         }
         "load" => {
             let path = std::path::PathBuf::from(expand_home(args));
-            let ok = engine
-                .borrow_mut()
-                .as_mut()
-                .map(|e| e.load_file(&path))
-                .unwrap_or(false);
-            if ok {
-                sys(state, net, &cur, &format!("Loaded {}", path.display()));
+            let res = match engine.borrow_mut().as_mut() {
+                Some(e) => e.load_file(&path),
+                None => Err("Ruby scripting is disabled".into()),
+            };
+            match res {
+                Ok(()) => sys(state, net, &cur, &format!("Loaded {}", path.display())),
+                Err(e) => sys_err(state, net, &cur, &format!("Could not load {}: {}", path.display(), e.lines().next().unwrap_or(""))),
             }
         }
-        "scripts" => {
-            let list: Vec<String> = engine
-                .borrow()
-                .as_ref()
-                .map(|e| e.loaded().iter().map(|p| p.display().to_string()).collect())
-                .unwrap_or_default();
-            if list.is_empty() {
-                sys(state, net, &cur, "No scripts loaded.");
-            }
-            for s in list {
-                sys(state, net, &cur, &format!("  {s}"));
-            }
-        }
+        "scripts" => super::scripts_ui::present(state, engine),
+        "script" => super::scripts_ui::command(state, engine, ctx, args),
         "reload" => reload_scripts(state, engine),
         other => {
             // Script-defined command?
@@ -1216,16 +1225,19 @@ fn expand_home(p: &str) -> String {
 }
 
 pub(super) fn reload_scripts(state: &Shared, engine: &Engine) {
-    // MRI can't be re-initialised in-process, so clear handlers/commands and
-    // re-evaluate the script directory.
-    let dir = state.borrow().config.scripts_dir();
+    // MRI can't be re-initialised in-process: unload every script (running
+    // their on_unload hooks) and load the directory again.
+    let (dir, disabled) = {
+        let st = state.borrow();
+        (st.config.scripts_dir(), st.config.scripting.disabled.clone())
+    };
     let mut guard = engine.borrow_mut();
     let Some(eng) = guard.as_mut() else {
         sys_err(state, GLOBAL, STATUS, "Ruby scripting is disabled");
         return;
     };
-    eng.eval("Zchat.instance_variable_get(:@handlers).clear; Zchat.instance_variable_get(:@commands).clear; nil");
-    let n = eng.load_dir(&dir);
+    eng.unload_all();
+    let n = eng.load_dir(&dir, &disabled);
     drop(guard);
     sys(
         state,
