@@ -48,8 +48,8 @@ The **client** is the GTK app; the **core** is the headless `zchat-core` bouncer
 |---|---|---|---|
 | Arch, Manjaro, Omarchy | ✓ | ✓ | PKGBUILD |
 | Debian 13, Ubuntu ≥ 24.10 | ✓ (built + installed on Debian 13) | ✓ | `.deb` via cargo-deb (`zchat`, `zchat-core`) |
-| Fedora, RHEL-likes, openSUSE | ✓ (built on Fedora, Ruby 4.0) | ✓ | `.spec` (`zchat`, `zchat-core`) |
-| Alpine | ◐ | ✓ (static musl, no systemd: cron) | APKBUILD (+ OpenRC service) |
+| Fedora, RHEL-likes, openSUSE | ✓ (rpms built + installed on Fedora 45, Ruby 4.0) | ✓ | `.spec` (`zchat`, `zchat-core`) |
+| Alpine | ◐ (abuild package builds) | ✓ (static musl, no systemd: cron) | APKBUILD (+ OpenRC service) |
 | Gentoo, Void | ◐ | ◐ | ebuild (`gui` USE flag) / xbps template (+ runit service) |
 | NixOS / Nix | ◐ | ◐ | `flake.nix` (+ NixOS module for the core) |
 | Any Linux | ◐ AppImage, Flatpak, Snap | ✓ static cores: x86_64, aarch64, armv7, riscv64, ppc64le, loongarch64; s390x (glibc ≥ 2.17) | AppImage script, snapcraft.yaml |
