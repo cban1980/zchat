@@ -119,7 +119,7 @@ pub(super) struct NetState {
     pub hosts: HashMap<String, String>,
     pub away: bool,
     /// ISUPPORT, caps, lag (`info.lag_ms`), away members, notify state.
-    pub info: zchat::irc::NetInfo,
+    pub info: crate::irc::NetInfo,
 }
 
 pub(super) struct Widgets {
@@ -181,7 +181,7 @@ pub(super) struct State {
     /// While replaying core backlog: the replayed event's unix time.
     pub replay_ts: Option<i64>,
     /// Core state to apply once the backlog replay is done.
-    pub pending_welcome: Option<zchat::core::proto::Welcome>,
+    pub pending_welcome: Option<crate::core::proto::Welcome>,
     /// Bouncer mode: the local identity/networks (the core's replace them
     /// in memory; these are what gets saved to the local config).
     pub local_profile: Option<(Identity, Vec<Network>)>,

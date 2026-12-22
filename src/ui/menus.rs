@@ -199,7 +199,7 @@ pub(super) fn show(
         _ => false,
     };
     if own_buffer && ctx.net != super::window::GLOBAL {
-        use zchat::interface::NotifyLevel;
+        use crate::interface::NotifyLevel;
         let (cur, filter) = {
             let st = state.borrow();
             let network = st.net_name(ctx.net);

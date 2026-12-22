@@ -88,7 +88,7 @@ pub(super) fn on_numeric(state: &Shared, net: NetId, code: u16, text: &str) -> b
             let mut it = text.splitn(3, ' ');
             let name = it.next().unwrap_or("").to_string();
             let users = it.next().and_then(|u| u.parse().ok()).unwrap_or(0);
-            let topic = zchat::format::strip(it.next().unwrap_or(""))
+            let topic = crate::format::strip(it.next().unwrap_or(""))
                 .trim()
                 .to_string();
             if name.is_empty() || name == "*" {

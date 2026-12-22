@@ -6,12 +6,12 @@ use std::collections::HashMap;
 use gtk::glib;
 
 use crate::event::{ClientCommand, NetId};
-use crate::ui::format;
+use crate::format;
 
 use super::*;
 
 /// Attached (or re-attached) to the core: rebuild networks from its state.
-pub(in crate::ui) fn core_welcome(state: &Shared, w: zchat::core::proto::Welcome) {
+pub(in crate::ui) fn core_welcome(state: &Shared, w: crate::core::proto::Welcome) {
     // Drop whatever we showed for the core's networks before.
     let old: Vec<NetId> = state.borrow().nets.keys().copied().collect();
     for net in old {

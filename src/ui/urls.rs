@@ -10,7 +10,7 @@ use super::window::{open_url, Shared};
 fn collect(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for line in text.lines().rev() {
-        let mut found: Vec<String> = zchat::format::find_urls(line)
+        let mut found: Vec<String> = crate::format::find_urls(line)
             .into_iter()
             .map(|(s, e)| line[s..e].to_string())
             .collect();

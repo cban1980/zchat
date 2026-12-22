@@ -1,8 +1,8 @@
 //! Who is where: joins, parts, kicks, quits, nick changes, topics, NAMES.
 
 use crate::event::{AppEvent, ClientCommand};
+use crate::format;
 use crate::irc::members;
-use crate::ui::format;
 
 use super::*;
 
@@ -45,9 +45,9 @@ pub(super) fn join(cx: &Cx, ev: AppEvent) {
             )
         };
         if let Some(m) =
-            netcfg.and_then(|n| zchat::automation::auto_mode_for(&n, &channel, &who, &mask))
+            netcfg.and_then(|n| crate::automation::auto_mode_for(&n, &channel, &who, &mask))
         {
-            if zchat::automation::can_set(&my_prefix, m) {
+            if crate::automation::can_set(&my_prefix, m) {
                 send_to(
                     state,
                     net,

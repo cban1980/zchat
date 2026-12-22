@@ -356,7 +356,7 @@ pub(super) fn run_alias(
         let st = state.borrow();
         (st.nick(ctx.net), st.net_name(ctx.net))
     };
-    let lines = zchat::interface::expand_alias(
+    let lines = crate::interface::expand_alias(
         &body,
         args,
         &[

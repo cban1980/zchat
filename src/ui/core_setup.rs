@@ -15,7 +15,7 @@ use gtk::{gio, glib};
 
 use super::window::{apply_config, Engine, Shared};
 use crate::config::{Config, CoreAuth, CoreLink};
-use zchat::sshauth::{self, Session};
+use crate::sshauth::{self, Session};
 
 // ---------------------------------------------------------------------------
 // Progress log
@@ -661,7 +661,7 @@ pub(super) fn on_status(state: &Shared, connected: bool, message: &str) {
 
 /// Hook for `AppEvent::CoreWelcome`: offer to update a core whose version
 /// differs from this zchat's.
-pub(super) fn on_welcome(state: &Shared, w: &zchat::core::proto::Welcome) {
+pub(super) fn on_welcome(state: &Shared, w: &crate::core::proto::Welcome) {
     let mine = env!("CARGO_PKG_VERSION");
     if w.core_version == mine {
         return;
