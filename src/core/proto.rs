@@ -10,6 +10,13 @@ use crate::event::{AppEvent, ClientCommand, ConnectParams, NetId};
 
 /// Bumped on incompatible changes.
 pub const PROTOCOL: u32 = 1;
+/// Bumped on compatible additions. The client announces its revision in
+/// `Hello`; the core doesn't send it events it wouldn't understand (see
+/// [`AppEvent::min_revision`]).
+///
+/// 1: Isupport, Caps, Lag, UserState, Monitor and Netsplit events;
+///    `NetSnap::info`; `ClientCommand::Monitor`.
+pub const REVISION: u32 = 1;
 
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -19,6 +26,9 @@ pub enum ToCore {
         protocol: u32,
         client: String,
         backlog: u32,
+        /// Absent (0) from clients older than revision 1.
+        #[serde(default)]
+        revision: u32,
     },
     Cmd {
         net: NetId,
@@ -81,6 +91,9 @@ pub struct NetSnap {
     pub connected: bool,
     pub params: Option<ConnectParams>,
     pub channels: Vec<ChanSnap>,
+    /// ISUPPORT, caps, lag, away and notify state (revision 1).
+    #[serde(default)]
+    pub info: crate::irc::NetInfo,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -124,8 +137,25 @@ mod tests {
             protocol: PROTOCOL,
             client: "t".into(),
             backlog: 5,
+            revision: REVISION,
         }))
         .unwrap();
-        assert!(matches!(h, ToCore::Hello { backlog: 5, .. }));
+        assert!(matches!(
+            h,
+            ToCore::Hello {
+                backlog: 5,
+                revision: REVISION,
+                ..
+            }
+        ));
+        // A revision-0 client's Hello and snapshot still parse.
+        let old: ToCore =
+            serde_json::from_str(r#"{"t":"Hello","protocol":1,"client":"x","backlog":0}"#).unwrap();
+        assert!(matches!(old, ToCore::Hello { revision: 0, .. }));
+        let snap: NetSnap = serde_json::from_str(
+            r#"{"id":1,"name":"n","nick":"me","connected":true,"params":null,"channels":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(snap.info, crate::irc::NetInfo::default());
     }
 }

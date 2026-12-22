@@ -375,8 +375,18 @@ pub struct Network {
     /// With UTF-8, lines that aren't valid UTF-8 are decoded with this instead.
     pub fallback_encoding: String,
 
-    /// IRCv3 capabilities to request when offered (`sasl` is added automatically).
+    /// IRCv3 capabilities to request when offered (`sasl` is added
+    /// automatically, as are the ones zchat relies on: `batch`,
+    /// `server-time`, `message-tags`, `echo-message`, `cap-notify` and, with
+    /// `chathistory`, `draft/chathistory`). A `-name` entry never requests `name`.
     pub ircv3_caps: Vec<String>,
+    /// Fetch recent channel history on join where the server offers it
+    /// (IRCv3 CHATHISTORY: soju, Ergo, …).
+    pub chathistory: bool,
+    /// How many lines of history to fetch per channel.
+    pub chathistory_lines: u32,
+    /// Notify list: nicks to watch (MONITOR, or ISON polling as a fallback).
+    pub notify: Vec<String>,
 
     // ---- Overrides: `None` (unset) = use the global setting ----
     pub nick: Option<String>,
@@ -444,6 +454,9 @@ impl Default for Network {
             encoding: "UTF-8".into(),
             fallback_encoding: "windows-1252".into(),
             ircv3_caps: DEFAULT_CAPS.iter().map(|c| c.to_string()).collect(),
+            chathistory: true,
+            chathistory_lines: 100,
+            notify: Vec::new(),
             nick: None,
             alt_nicks: None,
             username: None,

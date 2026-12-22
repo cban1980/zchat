@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
-use super::proto::{line, FromCore, ToCore, PROTOCOL};
+use super::proto::{line, FromCore, ToCore, PROTOCOL, REVISION};
 use crate::config::CoreLink;
 use crate::event::{AppEvent, NetCommand, NetEvent};
 
@@ -89,6 +89,7 @@ async fn session(
         protocol: PROTOCOL,
         client: format!("zchat {}", env!("CARGO_PKG_VERSION")),
         backlog: link.backlog_lines,
+        revision: REVISION,
     };
     if stdin.write_all(line(&hello).as_bytes()).await.is_err() {
         return (false, "ssh exited".into());
