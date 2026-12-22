@@ -380,6 +380,14 @@ pub(super) const COMMANDS: &[Cmd] = &[
         run: channel::list,
     },
     Cmd {
+        names: &["notify"],
+        help: &[(
+            "/notify [list|add|del] [nick…]",
+            "the notify list: get told when nicks come online (MONITOR)",
+        )],
+        run: network::notify,
+    },
+    Cmd {
         names: &["ignore"],
         help: &[
             (
