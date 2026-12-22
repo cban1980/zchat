@@ -1,0 +1,129 @@
+# Flatpak manifest for zchat. See packaging/README.md ("Flatpak") for how to
+# build it; in short, from the repository root:
+#
+#   python3 flatpak-cargo-generator.py Cargo.lock -o packaging/flatpak/cargo-sources.json
+#   make cores                     # static bouncer cores -> target/cores/
+#   flatpak-builder --user --install --force-clean build-flatpak \
+#       packaging/flatpak/io.github.cban1980.zchat.yml
+#
+# SSH (for the bouncer core): this manifest bundles the OpenSSH client and
+# gives it ~/.ssh and the ssh-agent socket. The alternative, running the
+# host's ssh through `flatpak-spawn --host`, needs --talk-name=org.freedesktop.Flatpak,
+# which lets the app run any command on the host (no sandbox) — see the
+# commented ssh-host-wrapper module below.
+app-id: io.github.cban1980.zchat
+runtime: org.gnome.Platform
+runtime-version: '48'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  # libclang for bindgen (rb-sys, the Ruby bindings)
+  - org.freedesktop.Sdk.Extension.llvm19
+command: zchat
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # Desktop notifications go through the portal; the tray icon is a
+  # StatusNotifierItem on the session bus.
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --own-name=org.kde.*
+  # Bouncer core over SSH: keys, known_hosts (written for new hosts) and agent.
+  - --filesystem=~/.ssh
+  - --socket=ssh-auth
+  # Config, logs and scripts live in ~/.var/app/io.github.cban1980.zchat/.
+  # waybar status file ($XDG_RUNTIME_DIR/zchat/status.json)
+  - --filesystem=xdg-run/zchat:create
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm19/bin
+  prepend-ld-library-path: /usr/lib/sdk/llvm19/lib
+  env:
+    CARGO_HOME: /run/build/zchat/cargo
+    LIBCLANG_PATH: /usr/lib/sdk/llvm19/lib
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/man
+  - /share/doc/ruby
+  - '*.a'
+modules:
+  # Embedded Ruby (MRI) — the GNOME SDK has none. zchat links libruby.so.
+  - name: ruby
+    config-opts:
+      - --enable-shared
+      - --disable-install-doc
+      - --disable-install-rdoc
+      - --without-gmp
+    cleanup:
+      - /share/ri
+    sources:
+      - type: archive
+        url: https://cache.ruby-lang.org/pub/ruby/3.4/ruby-3.4.9.tar.xz
+        sha256: 4231c54072601a171faed1699f105985e9971c94cd382b78feb4eb44eec2dd1a
+        x-checker-data:
+          type: anitya
+          project-id: 4223
+          stable-only: true
+          url-template: https://cache.ruby-lang.org/pub/ruby/$major.$minor/ruby-$version.tar.xz
+
+  # OpenSSH client only (the runtime has none).
+  - name: openssh
+    config-opts:
+      - --sysconfdir=/app/etc/ssh
+      - --without-pam
+      - --without-selinux
+      - --with-privsep-path=/app/var/empty
+      - --with-privsep-user=nobody
+    make-args:
+      - ssh
+    no-make-install: true
+    post-install:
+      - install -Dm755 ssh /app/bin/ssh
+    sources:
+      - type: archive
+        url: https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.6p2.tar.gz
+        sha256: 9ae44872090cf2f06b3cf9ff147e7f16f309671340763ed2f99248398ae29d5b
+
+  # Alternative to the bundled ssh: use the host's (needs the commented
+  # finish-arg; drop the openssh module and the ~/.ssh / ssh-auth args).
+  # - name: ssh-host-wrapper
+  #   buildsystem: simple
+  #   build-commands:
+  #     - install -Dm755 ssh-host /app/bin/ssh
+  #   sources:
+  #     - type: script
+  #       dest-filename: ssh-host
+  #       commands:
+  #         - exec flatpak-spawn --host ssh "$@"
+  # finish-args: --talk-name=org.freedesktop.Flatpak
+
+  - name: zchat
+    buildsystem: simple
+    build-options:
+      env:
+        ZCHAT_GIT_HASH: flatpak
+    build-commands:
+      - cargo --offline fetch --manifest-path Cargo.toml --verbose
+      - cargo --offline build --release --bin zchat
+      - install -Dm755 target/release/zchat /app/bin/zchat
+      - for c in cores/zchat-core-*; do [ -f "$c" ] && install -Dm755 "$c" "/app/lib/zchat/${c##*/}"; done; true
+      - install -Dm644 data/io.github.cban1980.zchat.desktop /app/share/applications/io.github.cban1980.zchat.desktop
+      - install -Dm644 data/io.github.cban1980.zchat.metainfo.xml /app/share/metainfo/io.github.cban1980.zchat.metainfo.xml
+      - install -Dm644 data/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg /app/share/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg
+      - install -Dm644 data/icons/hicolor/symbolic/apps/io.github.cban1980.zchat-symbolic.svg /app/share/icons/hicolor/symbolic/apps/io.github.cban1980.zchat-symbolic.svg
+      - for s in data/scripts/*.rb; do install -Dm644 "$s" "/app/share/zchat/scripts/${s##*/}"; done
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - target
+          - build-flatpak
+          - .flatpak-builder
+      # Pre-built static cores to upload to servers (built outside the
+      # sandbox: `make cores`, or the zchat-core-<arch> release assets).
+      - type: dir
+        path: ../../target/cores
+        dest: cores
+      - cargo-sources.json

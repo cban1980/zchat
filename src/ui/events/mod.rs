@@ -1183,7 +1183,7 @@ pub(in crate::ui) fn ctcp_reply(cmd: &str, args: &str, version: &str) -> Option<
     Some(match cmd {
         "VERSION" => {
             let v = if version.trim().is_empty() {
-                format!("zchat {} (Rust + GTK4 + Ruby)", env!("CARGO_PKG_VERSION"))
+                format!("zchat {} (Rust + GTK4 + Ruby)", env!("ZCHAT_VERSION"))
             } else {
                 version.trim().to_string()
             };

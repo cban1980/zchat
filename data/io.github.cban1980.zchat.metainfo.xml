@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright 2026 cban1980 -->
+<component type="desktop-application">
+  <id>io.github.cban1980.zchat</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-2.0-or-later</project_license>
+  <name>zchat</name>
+  <summary>IRC client with Ruby scripting and a bouncer core</summary>
+  <developer id="io.github.cban1980">
+    <name>cban1980</name>
+  </developer>
+  <description>
+    <p>
+      zchat is an XChat/HexChat-style IRC client with a GTK4 and libadwaita
+      interface, scriptable in Ruby.
+    </p>
+    <ul>
+      <li>Several networks at once, with per-network server lists and failover</li>
+      <li>TLS with trust-on-first-use or pinned certificates, client certificates, SASL and proxies</li>
+      <li>Ruby scripts can add commands, menu items and react to events</li>
+      <li>Numbered buffer list, activity hotlist and status bar</li>
+      <li>An optional headless core keeps you connected and stores backlog, reached over SSH</li>
+      <li>Tray icon with unread and highlight counts</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.cban1980.zchat.desktop</launchable>
+  <icon type="stock">io.github.cban1980.zchat</icon>
+  <url type="homepage">https://github.com/cban1980/zchat</url>
+  <url type="bugtracker">https://github.com/cban1980/zchat/issues</url>
+  <url type="vcs-browser">https://github.com/cban1980/zchat</url>
+  <categories>
+    <category>Network</category>
+    <category>Chat</category>
+    <category>IRCClient</category>
+  </categories>
+  <keywords>
+    <keyword>irc</keyword>
+    <keyword>chat</keyword>
+    <keyword>bouncer</keyword>
+    <keyword>ruby</keyword>
+    <keyword>xchat</keyword>
+    <keyword>hexchat</keyword>
+  </keywords>
+  <provides>
+    <binary>zchat</binary>
+    <binary>zchat-core</binary>
+  </provides>
+  <requires>
+    <internet>always</internet>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+  </content_rating>
+  <releases>
+    <release version="0.1.0" date="2026-12-22">
+      <description>
+        <p>First release.</p>
+      </description>
+    </release>
+  </releases>
+</component>
