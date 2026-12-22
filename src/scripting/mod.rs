@@ -14,6 +14,7 @@
 //! a thread-local, so they work while the UI's `Engine` cell is borrowed.
 
 mod backend;
+mod bus;
 mod embedded;
 mod examples;
 mod external;
@@ -35,7 +36,9 @@ use serde_json::{json, Value as Json};
 
 use backend::{EVAL_TIMEOUT, HOOK_TIMEOUT, LOAD_TIMEOUT};
 
-use crate::event::{emit_app_event, emit_command, AppEvent, ClientCommand, NetId};
+use crate::event::{AppEvent, ClientCommand, NetId};
+pub use bus::install_globals;
+use bus::{emit_app_event, emit_command};
 
 const PRELUDE: &str = include_str!("../../data/prelude.rb");
 /// Lines kept in the script console log.
