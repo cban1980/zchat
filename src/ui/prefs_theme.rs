@@ -24,8 +24,8 @@ struct Gallery {
     cards: RefCell<Vec<(String, gtk::Widget)>>,
 }
 
-/// The "Theme" group for the Appearance page.
-pub fn theme_group(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> adw::PreferencesGroup {
+/// Add the "Theme" (mode + gallery) and "Manage themes" groups to `page`.
+pub fn add_groups(page: &adw::PreferencesPage, dialog: &adw::PreferencesDialog, cfg: &Cfg) {
     let group = adw::PreferencesGroup::builder()
         .title("Theme")
         .description(
@@ -44,7 +44,7 @@ pub fn theme_group(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> adw::Preferenc
     let flow = gtk::FlowBox::builder()
         .selection_mode(gtk::SelectionMode::None)
         .homogeneous(true)
-        .min_children_per_line(2)
+        .min_children_per_line(3)
         .max_children_per_line(4)
         .column_spacing(10)
         .row_spacing(10)
@@ -87,9 +87,13 @@ pub fn theme_group(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> adw::Preferenc
     }
 
     // ---- file actions ----
-    let actions = adw::ExpanderRow::builder()
+    page.add(&group);
+    let actions = adw::PreferencesGroup::builder()
         .title("Manage themes")
-        .subtitle("Custom themes, import/export and your own CSS")
+        .description(format!(
+            "Theme files live in {} and reload when saved",
+            themes::themes_dir().display()
+        ))
         .build();
     let action_row = |title: &str, subtitle: &str, icon: &str| {
         let row = adw::ActionRow::builder()
@@ -98,7 +102,7 @@ pub fn theme_group(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> adw::Preferenc
             .activatable(true)
             .build();
         row.add_suffix(&gtk::Image::from_icon_name(icon));
-        actions.add_row(&row);
+        actions.add(&row);
         row
     };
 
@@ -134,7 +138,7 @@ pub fn theme_group(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> adw::Preferenc
     }
     let folder = action_row(
         "Open themes folder",
-        &themes::themes_dir().display().to_string(),
+        "Browse your theme files in the file manager",
         "folder-open-symbolic",
     );
     {
@@ -182,9 +186,7 @@ pub fn theme_group(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> adw::Preferenc
             }
         });
     }
-    group.add(&actions);
-
-    group
+    page.add(&actions);
 }
 
 /// Apply the dialog's (unsaved) appearance live and refresh the marks.
@@ -258,8 +260,8 @@ fn card(t: &Theme) -> gtk::Widget {
     let c = t.colors.clone();
     let light = t.variant == Variant::Light;
     let area = gtk::DrawingArea::builder()
-        .content_width(168)
-        .content_height(84)
+        .content_width(150)
+        .content_height(78)
         .build();
     area.set_draw_func(move |_, cr, w, h| {
         let (w, h) = (w as f64, h as f64);

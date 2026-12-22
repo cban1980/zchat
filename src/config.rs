@@ -1350,6 +1350,7 @@ impl Config {
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         let header = "# zchat configuration — edit here or via the Preferences window.\n\
                       # appearance.theme = \"dark\" | \"light\" | \"system\" (system follows your GTK/desktop scheme)\n\
+                      # appearance.theme_name / theme_name_light pick the dark / light theme (/theme list, ~/.config/zchat/themes/)\n\
                       # Colors accept any CSS color (\"#rrggbb\", \"rgba(...)\", names); empty = follow the theme.\n\n";
         // Write atomically so a crash mid-save can't truncate the config.
         let tmp = path.with_extension("toml.tmp");

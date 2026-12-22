@@ -2440,7 +2440,7 @@ fn multiline_editor(initial: &str, on_change: impl Fn(&str) + 'static) -> gtk::W
 fn appearance_page(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> adw::PreferencesPage {
     let page = page("Appearance", "applications-graphics-symbolic");
 
-    page.add(&super::prefs_theme::theme_group(dialog, cfg));
+    super::prefs_theme::add_groups(&page, dialog, cfg);
 
     let fonts = group("Fonts", None);
     fonts.add(&font_row(cfg, "Chat font", None, g!(appearance.chat_font)));
