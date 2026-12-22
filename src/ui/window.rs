@@ -2580,60 +2580,42 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                         }
                     }
                     _ if replaying => {}
-                    _ if !bh.reply_to_ctcp => sys(
-                        state,
-                        net,
-                        STATUS,
-                        &format!("CTCP {cmd} from {from} (ignored)"),
-                    ),
-                    "VERSION" => {
-                        let reply = if bh.ctcp_version_reply.trim().is_empty() {
-                            format!("zchat {} (Rust + GTK4 + Ruby)", env!("CARGO_PKG_VERSION"))
-                        } else {
-                            bh.ctcp_version_reply.clone()
+                    upper => {
+                        let shown = current_name(state);
+                        let note = |what: &str| {
+                            let msg = format!("CTCP {upper} from {from}{what}");
+                            sys(state, net, STATUS, &msg);
+                            if shown != STATUS {
+                                sys(state, net, &shown, &msg);
+                            }
                         };
-                        send_to(
-                            state,
-                            net,
-                            ClientCommand::Notice {
-                                target: from.clone(),
-                                text: format!("\x01VERSION {reply}\x01"),
-                            },
-                        );
-                        sys(state, net, STATUS, &format!("CTCP VERSION from {from}"));
+                        // Channel CTCPs are never answered: one line in a big
+                        // channel would make every client reply at once.
+                        if !private {
+                            return note(&format!(" to {target} (not answered)"));
+                        }
+                        if eaten {
+                            return note(" (handled by a script)");
+                        }
+                        if !bh.reply_to_ctcp {
+                            return note(" (replies are turned off)");
+                        }
+                        let reply = ctcp_reply(upper, rest, &bh.ctcp_version_reply);
+                        match reply {
+                            Some(body) => {
+                                send_to(
+                                    state,
+                                    net,
+                                    ClientCommand::Notice {
+                                        target: from.clone(),
+                                        text: format!("\x01{body}\x01"),
+                                    },
+                                );
+                                note("");
+                            }
+                            None => note(" (unknown, not answered)"),
+                        }
                     }
-                    "PING" => send_to(
-                        state,
-                        net,
-                        ClientCommand::Notice {
-                            target: from.clone(),
-                            text: format!("\x01PING {rest}\x01"),
-                        },
-                    ),
-                    "TIME" => {
-                        let now = glib::DateTime::now_local()
-                            .ok()
-                            .and_then(|d| d.format("%a %b %d %H:%M:%S %Y").ok())
-                            .map(|s| s.to_string())
-                            .unwrap_or_default();
-                        send_to(
-                            state,
-                            net,
-                            ClientCommand::Notice {
-                                target: from.clone(),
-                                text: format!("\x01TIME {now}\x01"),
-                            },
-                        );
-                    }
-                    "CLIENTINFO" => send_to(
-                        state,
-                        net,
-                        ClientCommand::Notice {
-                            target: from.clone(),
-                            text: "\x01CLIENTINFO ACTION CLIENTINFO PING TIME VERSION\x01".into(),
-                        },
-                    ),
-                    other => sys(state, net, STATUS, &format!("CTCP {other} from {from}")),
                 }
                 return;
             }
@@ -2674,12 +2656,12 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                 .strip_prefix('\x01')
                 .map(|t| t.trim_end_matches('\x01'))
             {
-                sys(
-                    state,
-                    net,
-                    STATUS,
-                    &format!("CTCP reply from {from}: {ctcp}"),
-                );
+                let msg = ctcp_reply_text(&from, ctcp, glib::real_time());
+                let shown = current_name(state);
+                sys(state, net, &shown, &msg);
+                if shown != STATUS {
+                    sys(state, net, STATUS, &msg);
+                }
                 return;
             }
             let server_notice = from.is_empty() || from.contains('.');
@@ -4088,8 +4070,75 @@ fn start_auto_away_timer(state: &Shared) {
     });
 }
 
+/// The answer to a CTCP request (without the \x01 framing), or None for
+/// requests zchat doesn't answer.
+fn ctcp_reply(cmd: &str, args: &str, version: &str) -> Option<String> {
+    Some(match cmd {
+        "VERSION" => {
+            let v = if version.trim().is_empty() {
+                format!("zchat {} (Rust + GTK4 + Ruby)", env!("CARGO_PKG_VERSION"))
+            } else {
+                version.trim().to_string()
+            };
+            format!("VERSION {v}")
+        }
+        // Echo the token back unchanged; keep it short so it can't be abused.
+        "PING" => {
+            let token: String = args.chars().filter(|c| !c.is_control()).take(64).collect();
+            if token.is_empty() {
+                "PING".into()
+            } else {
+                format!("PING {token}")
+            }
+        }
+        "TIME" => format!("TIME {}", chrono::Local::now().format("%a %b %d %H:%M:%S %Y")),
+        "CLIENTINFO" => "CLIENTINFO ACTION CLIENTINFO PING TIME VERSION".into(),
+        _ => return None,
+    })
+}
+
+/// How a CTCP reply (NOTICE \x01…\x01) is shown. A PING reply carrying the
+/// microsecond timestamp `/ctcp PING` sent shows the round-trip time.
+fn ctcp_reply_text(from: &str, body: &str, now_us: i64) -> String {
+    let (cmd, rest) = body.split_once(' ').unwrap_or((body, ""));
+    let cmd = cmd.to_ascii_uppercase();
+    if cmd == "PING" {
+        if let Ok(sent) = rest.trim().parse::<i64>() {
+            let ms = (now_us - sent) / 1000;
+            if (0..3_600_000).contains(&ms) {
+                return format!("CTCP PING reply from {from}: {}.{:03} s", ms / 1000, ms % 1000);
+            }
+        }
+    }
+    if rest.is_empty() {
+        format!("CTCP {cmd} reply from {from}")
+    } else {
+        format!("CTCP {cmd} reply from {from}: {rest}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ctcp_replies() {
+        use super::{ctcp_reply, ctcp_reply_text};
+        assert_eq!(ctcp_reply("PING", "123", "").as_deref(), Some("PING 123"));
+        assert_eq!(ctcp_reply("VERSION", "", " custom ").as_deref(), Some("VERSION custom"));
+        assert!(ctcp_reply("VERSION", "", "").unwrap().starts_with("VERSION zchat "));
+        assert!(ctcp_reply("TIME", "", "").unwrap().starts_with("TIME "));
+        assert_eq!(ctcp_reply("DCC", "SEND x", ""), None);
+        assert_eq!(ctcp_reply("PING", &"9".repeat(500), "").unwrap().len(), 5 + 64);
+        assert_eq!(
+            ctcp_reply_text("bob", "PING 1000000", 1_250_000),
+            "CTCP PING reply from bob: 0.250 s"
+        );
+        assert_eq!(ctcp_reply_text("bob", "PING abc", 0), "CTCP PING reply from bob: abc");
+        assert_eq!(
+            ctcp_reply_text("bob", "VERSION irssi 1.4", 0),
+            "CTCP VERSION reply from bob: irssi 1.4"
+        );
+    }
+
     use super::*;
     use zchat::automation::{glob_match, mentions};
 
