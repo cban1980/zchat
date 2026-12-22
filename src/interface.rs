@@ -234,6 +234,7 @@ pub fn expand_alias(body: &str, args: &str, vars: &[(&str, &str)]) -> Vec<String
 }
 
 /// Fills `$…` placeholders in one command of an alias body.
+#[cfg(feature = "gui")]
 fn fill_alias(body: &str, args: &str, vars: &[(&str, &str)], used_args: &mut bool) -> String {
     let words: Vec<&str> = args.split_whitespace().collect();
     let mut out = String::new();
