@@ -39,7 +39,7 @@ HOOK
 install -Dm755 target/release/zchat-core "$appdir/usr/bin/zchat-core"
 musl="target/$arch-unknown-linux-musl/release/zchat-core"
 [ -f "$musl" ] && install -Dm755 "$musl" "$appdir/usr/lib/zchat/zchat-core"
-install -Dm644 scripts/*.rb -t "$appdir/usr/share/zchat/scripts/"
+install -Dm644 data/scripts/*.rb -t "$appdir/usr/share/zchat/scripts/"
 
 export DEPLOY_GTK_VERSION=4
 export OUTPUT="zchat-$arch.AppImage"

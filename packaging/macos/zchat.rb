@@ -27,7 +27,7 @@ class Zchat < Formula
     ENV["LIBCLANG_PATH"] = Formula["llvm"].opt_lib
     system "cargo", "install", *std_cargo_args
     share.install "data/icons"
-    (share/"zchat/scripts").install Dir["scripts/*.rb"]
+    (share/"zchat/scripts").install Dir["data/scripts/*.rb"]
   end
 
   service do

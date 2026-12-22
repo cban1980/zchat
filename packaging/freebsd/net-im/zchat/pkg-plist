@@ -2,8 +2,13 @@ bin/zchat-core
 %%GUI%%bin/zchat
 %%GUI%%share/applications/io.github.cban1980.zchat.desktop
 %%GUI%%share/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg
+%%GUI%%share/icons/hicolor/symbolic/apps/io.github.cban1980.zchat-symbolic.svg
+%%GUI%%share/metainfo/io.github.cban1980.zchat.metainfo.xml
 %%GUI%%%%DATADIR%%/scripts/autogreet.rb
-%%GUI%%%%DATADIR%%/scripts/highlight_logger.rb
+%%GUI%%%%DATADIR%%/scripts/autoreplace.rb
+%%GUI%%%%DATADIR%%/scripts/ctcp_extras.rb
+%%GUI%%%%DATADIR%%/scripts/highlights.rb
 %%GUI%%%%DATADIR%%/scripts/ignore_bots.rb
 %%GUI%%%%DATADIR%%/scripts/nowplaying.rb
 %%GUI%%%%DATADIR%%/scripts/slap.rb
+%%GUI%%%%DATADIR%%/scripts/url_titles.rb

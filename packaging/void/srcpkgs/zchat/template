@@ -20,7 +20,10 @@ do_install() {
 	vinstall data/io.github.cban1980.zchat.desktop 644 usr/share/applications
 	vinstall data/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg 644 \
 		usr/share/icons/hicolor/scalable/apps
-	for f in scripts/*.rb; do
+	vinstall data/icons/hicolor/symbolic/apps/io.github.cban1980.zchat-symbolic.svg 644 \
+		usr/share/icons/hicolor/symbolic/apps
+	vinstall data/io.github.cban1980.zchat.metainfo.xml 644 usr/share/metainfo
+	for f in data/scripts/*.rb; do
 		vinstall "$f" 644 usr/share/zchat/scripts
 	done
 }

@@ -43,7 +43,10 @@ rustPlatform.buildRustPackage {
     install -Dm644 data/io.github.cban1980.zchat.desktop -t $out/share/applications
     install -Dm644 data/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg \
       -t $out/share/icons/hicolor/scalable/apps
-    install -Dm644 scripts/*.rb -t $out/share/zchat/scripts
+    install -Dm644 data/icons/hicolor/symbolic/apps/io.github.cban1980.zchat-symbolic.svg \
+      -t $out/share/icons/hicolor/symbolic/apps
+    install -Dm644 data/io.github.cban1980.zchat.metainfo.xml -t $out/share/metainfo
+    install -Dm644 data/scripts/*.rb -t $out/share/zchat/scripts
   '';
 
   meta = {

@@ -45,8 +45,12 @@ do-install-GUI-on:
 	@${MKDIR} ${STAGEDIR}${PREFIX}/share/icons/hicolor/scalable/apps
 	${INSTALL_DATA} ${WRKSRC}/data/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg \
 		${STAGEDIR}${PREFIX}/share/icons/hicolor/scalable/apps
+	@${MKDIR} ${STAGEDIR}${PREFIX}/share/icons/hicolor/symbolic/apps ${STAGEDIR}${PREFIX}/share/metainfo
+	${INSTALL_DATA} ${WRKSRC}/data/icons/hicolor/symbolic/apps/io.github.cban1980.zchat-symbolic.svg \
+		${STAGEDIR}${PREFIX}/share/icons/hicolor/symbolic/apps
+	${INSTALL_DATA} ${WRKSRC}/data/io.github.cban1980.zchat.metainfo.xml ${STAGEDIR}${PREFIX}/share/metainfo
 	@${MKDIR} ${STAGEDIR}${DATADIR}/scripts
-	${INSTALL_DATA} ${WRKSRC}/scripts/*.rb ${STAGEDIR}${DATADIR}/scripts
+	${INSTALL_DATA} ${WRKSRC}/data/scripts/*.rb ${STAGEDIR}${DATADIR}/scripts
 
 .include "${.CURDIR}/Makefile.crates"
 .include <bsd.port.mk>
