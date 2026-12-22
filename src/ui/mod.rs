@@ -5,6 +5,7 @@ pub mod chanlist;
 pub mod commands;
 pub mod core_setup;
 pub mod emoji;
+mod events;
 pub mod input;
 pub mod layout;
 pub use zchat::format;
