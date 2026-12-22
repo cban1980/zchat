@@ -70,8 +70,10 @@ install -Dm644 packaging/systemd/zchat-core@.service %{buildroot}%{_unitdir}/zch
 install -Dm755 target/release/zchat %{buildroot}%{_bindir}/zchat
 install -Dm644 data/io.github.cban1980.zchat.desktop %{buildroot}%{_datadir}/applications/io.github.cban1980.zchat.desktop
 install -Dm644 data/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg
+install -Dm644 data/icons/hicolor/symbolic/apps/io.github.cban1980.zchat-symbolic.svg %{buildroot}%{_datadir}/icons/hicolor/symbolic/apps/io.github.cban1980.zchat-symbolic.svg
+install -Dm644 data/io.github.cban1980.zchat.metainfo.xml %{buildroot}%{_metainfodir}/io.github.cban1980.zchat.metainfo.xml
 install -d %{buildroot}%{_datadir}/zchat/scripts
-install -m644 scripts/*.rb %{buildroot}%{_datadir}/zchat/scripts/
+install -m644 data/scripts/*.rb %{buildroot}%{_datadir}/zchat/scripts/
 %endif
 
 %check
@@ -96,6 +98,8 @@ cargo test --release --offline --locked --no-default-features --lib
 %{_bindir}/zchat
 %{_datadir}/applications/io.github.cban1980.zchat.desktop
 %{_datadir}/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg
+%{_datadir}/icons/hicolor/symbolic/apps/io.github.cban1980.zchat-symbolic.svg
+%{_metainfodir}/io.github.cban1980.zchat.metainfo.xml
 %{_datadir}/zchat/
 %endif
 

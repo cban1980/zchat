@@ -69,8 +69,11 @@ src_install() {
 		dobin "$(cargo_target_dir)"/zchat
 		domenu data/io.github.cban1980.zchat.desktop
 		doicon -s scalable data/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg
+		doicon -s symbolic data/icons/hicolor/symbolic/apps/io.github.cban1980.zchat-symbolic.svg
+		insinto /usr/share/metainfo
+		doins data/io.github.cban1980.zchat.metainfo.xml
 		insinto /usr/share/zchat/scripts
-		doins scripts/*.rb
+		doins data/scripts/*.rb
 	fi
 	dodoc README.md
 }

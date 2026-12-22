@@ -50,7 +50,7 @@ rm -rf "$dest"/lib/ruby/gems/*/cache "$dest"/lib/ruby/gems/*/doc
 copy_deps "$dest"/lib/ruby/*/*-mingw*/*.so "$dest"/lib/ruby/*/*-mingw*/enc/*.so
 
 mkdir -p "$dest/share/zchat/scripts"
-cp scripts/*.rb "$dest/share/zchat/scripts/"
+cp data/scripts/*.rb "$dest/share/zchat/scripts/"
 cp LICENSE README.md "$dest/"
 
 # Icon for the installer and shortcuts.

@@ -51,12 +51,16 @@ do-install:
 .if !${FLAVOR:Mno_gui}
 	${INSTALL_PROGRAM} ${MODCARGO_TARGET_DIR}/release/zchat ${PREFIX}/bin/
 	${INSTALL_DATA_DIR} ${PREFIX}/share/applications \
-		${PREFIX}/share/icons/hicolor/scalable/apps ${PREFIX}/share/zchat/scripts
+		${PREFIX}/share/icons/hicolor/scalable/apps ${PREFIX}/share/zchat/scripts \
+		${PREFIX}/share/icons/hicolor/symbolic/apps ${PREFIX}/share/metainfo
 	${INSTALL_DATA} ${WRKSRC}/data/io.github.cban1980.zchat.desktop \
 		${PREFIX}/share/applications/
 	${INSTALL_DATA} ${WRKSRC}/data/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg \
 		${PREFIX}/share/icons/hicolor/scalable/apps/
-	${INSTALL_DATA} ${WRKSRC}/scripts/*.rb ${PREFIX}/share/zchat/scripts/
+	${INSTALL_DATA} ${WRKSRC}/data/icons/hicolor/symbolic/apps/io.github.cban1980.zchat-symbolic.svg \
+		${PREFIX}/share/icons/hicolor/symbolic/apps/
+	${INSTALL_DATA} ${WRKSRC}/data/io.github.cban1980.zchat.metainfo.xml ${PREFIX}/share/metainfo/
+	${INSTALL_DATA} ${WRKSRC}/data/scripts/*.rb ${PREFIX}/share/zchat/scripts/
 .endif
 
 .include <bsd.port.mk>

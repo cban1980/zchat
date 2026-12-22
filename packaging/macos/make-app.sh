@@ -33,7 +33,7 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/scripts"
 install -m755 target/release/zchat "$app/Contents/MacOS/zchat-bin"
 install -m755 "$out/zchat-core-macos-universal" "$app/Contents/MacOS/zchat-core"
-install -m644 scripts/*.rb "$app/Contents/Resources/scripts/"
+install -m644 data/scripts/*.rb "$app/Contents/Resources/scripts/"
 cat > "$app/Contents/MacOS/zchat" <<'SH'
 #!/bin/sh
 # Finder starts apps with a minimal PATH; make Homebrew (ssh, ruby) reachable.
