@@ -87,6 +87,12 @@ pub enum ClientCommand {
     Nick(String),
     Quit(Option<String>),
     Disconnect,
+    /// Add/remove nicks on the notify list (MONITOR, or ISON polling where
+    /// the server lacks MONITOR) for this session.
+    Monitor {
+        add: Vec<String>,
+        remove: Vec<String>,
+    },
     /// Bouncer mode: replace the core's identity + network list (sent to
     /// net 0). Ignored by a local IRC core.
     CoreSync {
@@ -117,6 +123,7 @@ impl ClientCommand {
             }),
             ClientCommand::Connect(_)
             | ClientCommand::Disconnect
+            | ClientCommand::Monitor { .. }
             | ClientCommand::CoreSync { .. } => None,
         }
     }
@@ -267,6 +274,35 @@ pub enum AppEvent {
         message: Option<String>,
     },
 
+    // ---- Since core protocol revision 1 (see `min_revision`) ----
+    /// The server's ISUPPORT (005) settings changed.
+    Isupport(Box<crate::irc::isupport::Isupport>),
+    /// The IRCv3 capabilities now enabled on this connection.
+    Caps(Vec<String>),
+    /// Round-trip time to the server, measured with PING. Also sent while a
+    /// reply is overdue, with the time waited so far.
+    Lag {
+        ms: u32,
+    },
+    /// Something learned about a user (WHO on join, extended-join, ACCOUNT,
+    /// CHGHOST). `None` = unchanged; `account: Some("")` = logged out.
+    UserState {
+        nick: String,
+        userhost: Option<String>,
+        away: Option<bool>,
+        account: Option<String>,
+    },
+    /// A nick on the notify list came online / went offline.
+    Monitor {
+        nick: String,
+        online: bool,
+    },
+    /// A netsplit (IRCv3 `netsplit` batch): these nicks quit at once.
+    Netsplit {
+        servers: String,
+        nicks: Vec<String>,
+    },
+
     /// Printed by a Ruby script via `Zchat.print`.
     Script {
         buffer: Option<String>,
@@ -279,6 +315,23 @@ pub enum AppEvent {
     },
     /// Non-fatal error worth surfacing in the status buffer.
     Error(String),
+}
+
+impl AppEvent {
+    /// The core protocol revision a client needs to understand this event
+    /// (the core doesn't send newer events to older clients).
+    pub fn min_revision(&self) -> u32 {
+        match self {
+            AppEvent::Replay { ev, .. } => ev.min_revision(),
+            AppEvent::Isupport(_)
+            | AppEvent::Caps(_)
+            | AppEvent::Lag { .. }
+            | AppEvent::UserState { .. }
+            | AppEvent::Monitor { .. }
+            | AppEvent::Netsplit { .. } => 1,
+            _ => 0,
+        }
+    }
 }
 
 /// Identifies one network connection. 0 is the global "zchat" context
