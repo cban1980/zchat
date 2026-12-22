@@ -162,3 +162,63 @@ module Zchat
     end
   end
 end
+
+# --- theming ---------------------------------------------------------------
+# Native: __theme_info, __theme_list, __theme_exists, __define_theme,
+# __add_css, __remove_css (src/scripting/theme_api.rs).
+module Zchat
+  THEME_META = %i[author description variant inherits base css font chat_font input_font list_font].freeze
+
+  class << self
+    # The active theme: { id:, name:, variant: :dark|:light, author:,
+    # description:, source: :builtin|:user|:script,
+    # colors: { "background" => "#…", … }, nicks: [...], mirc: [16 colors] }.
+    # Colors include the user's [appearance.colors] overrides.
+    def theme
+      __theme_info
+    end
+
+    # Every theme: [{ id:, name:, variant:, source: }, …]
+    def themes
+      __theme_list
+    end
+
+    # Switch theme by id or name, like /theme (saved to the config).
+    # Applies on the next main-loop turn.
+    def set_theme(name)
+      name = name.to_s
+      raise ArgumentError, "unknown theme #{name.inspect} (see Zchat.themes)" unless __theme_exists(name)
+      __exec(nil, "/theme #{name}")
+      true
+    end
+
+    # Register a theme from a script; returns its id. Options: author:,
+    # description:, variant: (:dark/:light), inherits: (theme to start from),
+    # css:, font:, input_font:, list_font:, nicks: [...], mirc: [16 colors];
+    # every other key is a color (see Zchat.theme[:colors] for names).
+    #   Zchat.define_theme("Midnight", inherits: "nord", background: "#0b0e14", link: "#ffcc66")
+    def define_theme(name, colors = {}, **opts)
+      all = colors.to_h.merge(opts).transform_keys(&:to_sym)
+      nicks = Array(all.delete(:nicks)).map(&:to_s)
+      mirc = Array(all.delete(:mirc)).map(&:to_s)
+      meta = {}
+      THEME_META.each { |k| meta[k.to_s] = all.delete(k).to_s if all.key?(k) }
+      cols = all.each_with_object({}) { |(k, v), h| h[k.to_s] = v.to_s }
+      __define_theme(name.to_s, meta, cols, nicks, mirc)
+    end
+
+    # Add CSS on top of the theme (before ~/.config/zchat/style.css).
+    # Returns an id for remove_css; passing the same id replaces the block.
+    def add_css(css, id: nil)
+      @css_seq = (@css_seq || 0) + 1
+      id = (id || "script-css-#{@css_seq}").to_s
+      __add_css(id, css.to_s)
+      id
+    end
+
+    # Remove CSS added with add_css; true if it existed.
+    def remove_css(id)
+      __remove_css(id.to_s)
+    end
+  end
+end
