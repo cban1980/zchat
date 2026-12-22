@@ -12,7 +12,9 @@
 
 // Shared with the headless core (see lib.rs); re-exported so `crate::config`
 // etc. keep working inside the GUI modules.
-pub(crate) use zchat::{config, event, irc, logging};
+pub(crate) use zchat::{
+    automation, config, core, event, format, interface, irc, logging, sshauth, util,
+};
 
 mod scripting;
 mod tray;
@@ -33,11 +35,11 @@ mod libc_sig {
 }
 
 fn main() -> gtk::glib::ExitCode {
-    // ssh runs us as its askpass helper (see zchat::sshauth): forward the
+    // ssh runs us as its askpass helper (see crate::sshauth): forward the
     // prompt to the running zchat and print the answer. Nothing else.
-    if std::env::var_os(zchat::sshauth::ENV_SOCK).is_some() {
+    if std::env::var_os(crate::sshauth::ENV_SOCK).is_some() {
         let prompt = std::env::args().nth(1).unwrap_or_default();
-        return gtk::glib::ExitCode::from(zchat::sshauth::askpass_main(&prompt));
+        return gtk::glib::ExitCode::from(crate::sshauth::askpass_main(&prompt));
     }
 
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -83,7 +85,7 @@ fn main() -> gtk::glib::ExitCode {
 
     let (cmd_tx, cmd_rx) = async_channel::unbounded::<event::NetCommand>();
     let (ui_tx, ui_rx) = async_channel::unbounded::<event::NetEvent>();
-    event::install_globals(cmd_tx.clone(), ui_tx.clone());
+    scripting::install_globals(cmd_tx.clone(), ui_tx.clone());
 
     let app = adw::Application::builder().application_id(APP_ID).build();
     // Answer ssh's password / host-key prompts with dialogs (bouncer mode).
@@ -101,7 +103,7 @@ fn main() -> gtk::glib::ExitCode {
                 .expect("failed to build tokio runtime");
             if core_link.enabled {
                 // Bouncer mode: IRC runs in zchat-core on another machine.
-                rt.block_on(zchat::core::link::run(cmd_rx, ui_tx, core_link));
+                rt.block_on(crate::core::link::run(cmd_rx, ui_tx, core_link));
             } else {
                 rt.block_on(irc::client::run(cmd_rx, ui_tx));
             }
@@ -129,9 +131,9 @@ fn main() -> gtk::glib::ExitCode {
             #[cfg(unix)]
             for sig in [libc_sig::SIGTERM, libc_sig::SIGINT, libc_sig::SIGHUP] {
                 let app = app.clone();
-                glib::unix_signal_add_local(sig, move || {
+                gtk::glib::unix_signal_add_local(sig, move || {
                     app.quit();
-                    glib::ControlFlow::Break
+                    gtk::glib::ControlFlow::Break
                 });
             }
         }
@@ -139,7 +141,7 @@ fn main() -> gtk::glib::ExitCode {
 
     // Don't let GTK try to parse our (nonexistent) CLI flags.
     let code = app.run_with_args::<&str>(&[]);
-    zchat::sshauth::stop_server();
+    crate::sshauth::stop_server();
     if RESTART.load(std::sync::atomic::Ordering::SeqCst) {
         if let Ok(exe) = std::env::current_exe() {
             #[cfg(unix)]

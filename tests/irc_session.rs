@@ -11,7 +11,11 @@ use zchat::irc::session::{message_lines, Memory, Session};
 fn net(name: &str, tls: bool) -> Network {
     Network {
         name: name.into(),
-        servers: vec![ServerAddr::new("irc.test", if tls { 6697 } else { 6667 }, tls)],
+        servers: vec![ServerAddr::new(
+            "irc.test",
+            if tls { 6697 } else { 6667 },
+            tls,
+        )],
         autojoin: vec!["#test".into()],
         ..Network::default()
     }
@@ -32,7 +36,10 @@ fn params(n: &Network) -> ConnectParams {
 
 fn feed(s: &mut Session, m: &mut Memory, lines: &[&str]) {
     for l in lines {
-        s.on_message(&IrcMessage::parse(l).unwrap_or_else(|| panic!("parse {l}")), m);
+        s.on_message(
+            &IrcMessage::parse(l).unwrap_or_else(|| panic!("parse {l}")),
+            m,
+        );
     }
 }
 
@@ -75,8 +82,17 @@ const MODERN: &str = "batch server-time message-tags echo-message cap-notify dra
 #[test]
 fn modern_caps_requested() {
     let (s, _, sent) = register(net("a", true), MODERN);
-    let req = sent.iter().find(|l| l.starts_with("CAP REQ")).expect("CAP REQ");
-    for cap in ["batch", "server-time", "message-tags", "echo-message", "multi-prefix"] {
+    let req = sent
+        .iter()
+        .find(|l| l.starts_with("CAP REQ"))
+        .expect("CAP REQ");
+    for cap in [
+        "batch",
+        "server-time",
+        "message-tags",
+        "echo-message",
+        "multi-prefix",
+    ] {
         assert!(req.contains(cap), "{cap} not requested: {req}");
     }
     assert!(s.registered);
@@ -89,7 +105,10 @@ fn identity_global_with_per_network_override() {
     n.nick = Some("zalpha".into());
     let p = params(&n);
     assert_eq!(p.nick, "zalpha");
-    assert_eq!(p.username, "zqu", "unset override must fall back to [identity]");
+    assert_eq!(
+        p.username, "zqu",
+        "unset override must fall back to [identity]"
+    );
     let mut m = Memory::default();
     let mut s = Session::new(p, &m);
     s.start();
@@ -108,11 +127,21 @@ fn sasl_plain_payload() {
     let mut m = Memory::default();
     let mut s = Session::new(params(&n), &m);
     s.start();
-    feed(&mut s, &mut m, &[":srv CAP * LS :sasl=PLAIN server-time", ":srv CAP zq ACK :sasl server-time"]);
+    feed(
+        &mut s,
+        &mut m,
+        &[
+            ":srv CAP * LS :sasl=PLAIN server-time",
+            ":srv CAP zq ACK :sasl server-time",
+        ],
+    );
     feed(&mut s, &mut m, &["AUTHENTICATE +"]);
     let out = all_out(&mut s);
     // base64("acct\0acct\0pw")
-    assert!(out.iter().any(|l| l == "AUTHENTICATE YWNjdABhY2N0AHB3"), "{out:?}");
+    assert!(
+        out.iter().any(|l| l == "AUTHENTICATE YWNjdABhY2N0AHB3"),
+        "{out:?}"
+    );
 }
 
 #[test]
@@ -143,21 +172,37 @@ fn nick_fallback_alt_then_underscore() {
     feed(&mut s, &mut m, &[":srv 433 * zq2 :in use"]);
     let out = all_out(&mut s);
     assert!(out.iter().any(|l| l == "NICK zq2"), "{out:?}");
-    assert!(out.iter().any(|l| l.starts_with("NICK zq") && l != "NICK zq" && l != "NICK zq2"), "{out:?}");
+    assert!(
+        out.iter()
+            .any(|l| l.starts_with("NICK zq") && l != "NICK zq" && l != "NICK zq2"),
+        "{out:?}"
+    );
 }
 
 #[test]
 fn autojoin_and_rejoin_after_reconnect() {
     let (_, mut m, sent) = register(net("a", true), MODERN);
-    assert!(sent.iter().any(|l| l.starts_with("JOIN") && l.contains("#test")), "{sent:?}");
+    assert!(
+        sent.iter()
+            .any(|l| l.starts_with("JOIN") && l.contains("#test")),
+        "{sent:?}"
+    );
     // A channel joined by hand is remembered across reconnects.
     m.channels.push(("#manual".into(), None));
     let mut s = Session::new(params(&net("a", true)), &m);
     s.start();
-    feed(&mut s, &mut m, &[":srv CAP * LS :", ":srv 001 zq :hi", ":srv 376 zq :end"]);
+    feed(
+        &mut s,
+        &mut m,
+        &[":srv CAP * LS :", ":srv 001 zq :hi", ":srv 376 zq :end"],
+    );
     s.on_ready(&mut m);
     let out = all_out(&mut s);
-    assert!(out.iter().any(|l| l.starts_with("JOIN") && l.contains("#manual")), "{out:?}");
+    assert!(
+        out.iter()
+            .any(|l| l.starts_with("JOIN") && l.contains("#manual")),
+        "{out:?}"
+    );
 }
 
 #[test]
@@ -166,10 +211,18 @@ fn chathistory_requested_on_join() {
     feed(
         &mut s,
         &mut m,
-        &[":zq!u@h JOIN #test", ":srv 353 zq = #test :zq alice", ":srv 366 zq #test :End"],
+        &[
+            ":zq!u@h JOIN #test",
+            ":srv 353 zq = #test :zq alice",
+            ":srv 366 zq #test :End",
+        ],
     );
     let out = all_out(&mut s);
-    assert!(out.iter().any(|l| l.starts_with("CHATHISTORY") && l.contains("#test")), "{out:?}");
+    assert!(
+        out.iter()
+            .any(|l| l.starts_with("CHATHISTORY") && l.contains("#test")),
+        "{out:?}"
+    );
 }
 
 #[test]
@@ -177,7 +230,11 @@ fn monitor_used_for_notify_list() {
     let mut n = net("a", true);
     n.notify = vec!["friend".into()];
     let (_, _, sent) = register(n, MODERN);
-    assert!(sent.iter().any(|l| l.starts_with("MONITOR + ") && l.contains("friend")), "{sent:?}");
+    assert!(
+        sent.iter()
+            .any(|l| l.starts_with("MONITOR + ") && l.contains("friend")),
+        "{sent:?}"
+    );
 }
 
 #[test]
@@ -186,7 +243,10 @@ fn echo_message_not_shown_twice() {
     assert!(s.has_cap("echo-message"));
     let codec = Codec::new("UTF-8", "windows-1252");
     s.on_command(
-        ClientCommand::Privmsg { target: "#test".into(), text: "hello".into() },
+        ClientCommand::Privmsg {
+            target: "#test".into(),
+            text: "hello".into(),
+        },
         &codec,
         &mut m,
     );
@@ -214,7 +274,9 @@ fn server_time_and_netsplit_batch() {
         ],
     );
     assert!(
-        s.events.iter().any(|e| matches!(e, AppEvent::Netsplit { .. })),
+        s.events
+            .iter()
+            .any(|e| matches!(e, AppEvent::Netsplit { .. })),
         "no Netsplit event: {:?}",
         s.events
     );
@@ -228,8 +290,14 @@ fn long_emoji_message_split_fits_and_stays_valid() {
         let lines = message_lines("PRIVMSG", "#test", &text, &codec);
         assert!(lines.len() > 1);
         for (line, _) in &lines {
-            assert!(codec.encode(line).len() + 2 <= 512, "{label}: line too long");
-            assert!(!line.ends_with('\u{200d}'), "{label}: split inside ZWJ sequence");
+            assert!(
+                codec.encode(line).len() + 2 <= 512,
+                "{label}: line too long"
+            );
+            assert!(
+                !line.ends_with('\u{200d}'),
+                "{label}: split inside ZWJ sequence"
+            );
         }
     }
 }
@@ -248,7 +316,9 @@ fn whois_numerics_reach_ui() {
     );
     for code in [311u16, 319, 318] {
         assert!(
-            s.events.iter().any(|e| matches!(e, AppEvent::Numeric { code: c, .. } if *c == code)),
+            s.events
+                .iter()
+                .any(|e| matches!(e, AppEvent::Numeric { code: c, .. } if *c == code)),
             "numeric {code} not forwarded"
         );
     }

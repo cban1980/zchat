@@ -215,6 +215,23 @@ pub fn log_line(ev: &AppEvent, me: &str) -> Option<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mention_detection() {
+        assert!(mentions("hey zed: hi", "zed"));
+        assert!(!mentions("zedd is here", "zed"));
+        assert!(mentions("ZED!", "zed"));
+        assert!(mentions("\x02zed\x02 look", "zed"));
+        assert!(mentions("🦀 zed 🦀", "zed"));
+    }
+
+    #[test]
+    fn globbing() {
+        assert!(glob_match("*!*@*.example.com", "bot!x@host.example.com"));
+        assert!(glob_match("bot?", "Bot1"));
+        assert!(!glob_match("bot?", "bot12"));
+        assert!(glob_match("*", ""));
+    }
     use crate::config::AutoMode;
 
     #[test]

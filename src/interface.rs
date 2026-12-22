@@ -21,7 +21,8 @@ pub enum NotifyLevel {
 }
 
 impl NotifyLevel {
-    pub const ALL: [NotifyLevel; 3] = [NotifyLevel::All, NotifyLevel::Highlights, NotifyLevel::Mute];
+    pub const ALL: [NotifyLevel; 3] =
+        [NotifyLevel::All, NotifyLevel::Highlights, NotifyLevel::Mute];
     pub fn label(self) -> &'static str {
         match self {
             NotifyLevel::All => "All messages",
@@ -180,7 +181,9 @@ impl Interface {
     }
 
     pub fn smart_filter_for(&self, network: &str, buffer: &str) -> bool {
-        self.buffer(network, buffer).smart_filter.unwrap_or(self.smart_filter)
+        self.buffer(network, buffer)
+            .smart_filter
+            .unwrap_or(self.smart_filter)
     }
 }
 
@@ -229,7 +232,10 @@ pub fn expand_alias(body: &str, args: &str, vars: &[(&str, &str)]) -> Vec<String
                 used_args = true;
             }
             Some(a) if a.is_ascii_alphabetic() => {
-                let name: String = chars[i + 1..].iter().take_while(|c| c.is_ascii_alphanumeric()).collect();
+                let name: String = chars[i + 1..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_alphanumeric())
+                    .collect();
                 match vars.iter().find(|(k, _)| *k == name) {
                     Some((_, v)) => out.push_str(v),
                     None => {
@@ -268,13 +274,19 @@ mod tests {
     fn alias_expansion() {
         let vars = [("nick", "zed"), ("chan", "#rust")];
         assert_eq!(expand_alias("/join $1", "#a key", &vars), vec!["/join #a"]);
-        assert_eq!(expand_alias("/msg $1 $2-", "bob hi there", &vars), vec!["/msg bob hi there"]);
+        assert_eq!(
+            expand_alias("/msg $1 $2-", "bob hi there", &vars),
+            vec!["/msg bob hi there"]
+        );
         assert_eq!(expand_alias("/j", "#x", &vars), vec!["/j #x"]);
         assert_eq!(
             expand_alias("/me waves at $*; /msg $chan hi from $nick", "all", &vars),
             vec!["/me waves at all", "/msg #rust hi from zed"]
         );
-        assert_eq!(expand_alias("cost $$5 \\; ok $foo", "", &vars), vec!["cost $5 ; ok $foo"]);
+        assert_eq!(
+            expand_alias("cost $$5 \\; ok $foo", "", &vars),
+            vec!["cost $5 ; ok $foo"]
+        );
         assert_eq!(expand_alias("/say $3", "a", &vars), vec!["/say"]);
     }
 

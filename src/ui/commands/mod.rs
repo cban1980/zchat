@@ -1,0 +1,937 @@
+//! The input line: history, nick completion, plain messages and `/commands`.
+
+use super::window::{
+    print, send_to, set_script_context, sys_err, BufKind, Engine, Part, Shared, STATUS,
+};
+use crate::event::{ClientCommand, NetId};
+use adw::prelude::*;
+
+mod buffers;
+mod channel;
+mod entry;
+mod messaging;
+mod moderation;
+mod network;
+mod scripting;
+mod settings;
+
+pub(super) use entry::{apply_entry_settings, multiline_safe, wire};
+pub(super) use scripting::reload_scripts;
+
+/// Where a command runs: which network, and which buffer of it.
+#[derive(Clone, Debug)]
+pub(super) struct Ctx {
+    pub net: NetId,
+    pub buffer: String,
+}
+
+/// A built-in command: its names (canonical first, then aliases), its
+/// `/help` lines (usage, description) and what it runs.
+pub(super) struct Cmd {
+    pub names: &'static [&'static str],
+    pub help: &'static [(&'static str, &'static str)],
+    pub run: fn(&Run),
+}
+
+/// One invocation of a built-in command.
+pub(super) struct Run<'a> {
+    pub state: &'a Shared,
+    pub engine: &'a Engine,
+    pub ctx: &'a Ctx,
+    /// The name it was invoked as (lowercase).
+    pub cmd: &'a str,
+    pub args: &'a str,
+}
+
+/// The built-in command called `name` (lowercase), if any.
+pub(super) fn lookup(name: &str) -> Option<&'static Cmd> {
+    COMMANDS.iter().find(|c| c.names.contains(&name))
+}
+
+/// Every built-in command, in `/help` order.
+pub(super) const COMMANDS: &[Cmd] = &[
+    Cmd {
+        names: &["server", "newserver"],
+        help: &[
+            (
+                "/server <name|host> [port] [-tls] [nick]",
+                "connect to a configured network or any host",
+            ),
+            (
+                "/newserver <name|host> [port] [-tls]",
+                "open an additional network connection",
+            ),
+        ],
+        run: network::server,
+    },
+    Cmd {
+        names: &["connect"],
+        help: &[
+            (
+                "/connect [network]",
+                "connect to a configured network (default if omitted)",
+            ),
+        ],
+        run: network::connect,
+    },
+    Cmd {
+        names: &["networks"],
+        help: &[
+            (
+                "/networks",
+                "list configured networks",
+            ),
+        ],
+        run: network::networks,
+    },
+    Cmd {
+        names: &["reconnect"],
+        help: &[
+            (
+                "/reconnect",
+                "reconnect to the current network",
+            ),
+        ],
+        run: network::reconnect,
+    },
+    Cmd {
+        names: &["disconnect"],
+        help: &[
+            (
+                "/disconnect",
+                "disconnect this network (and cancel auto-reconnect)",
+            ),
+        ],
+        run: network::disconnect,
+    },
+    Cmd {
+        names: &["trustcert"],
+        help: &[
+            (
+                "/trustcert [fingerprint]",
+                "pin the last rejected (or given) TLS certificate",
+            ),
+        ],
+        run: network::trustcert,
+    },
+    Cmd {
+        names: &["certfp"],
+        help: &[
+            (
+                "/certfp",
+                "show your client certificate's fingerprint (for NickServ CERT ADD)",
+            ),
+        ],
+        run: network::certfp,
+    },
+    Cmd {
+        names: &["join", "j"],
+        help: &[
+            (
+                "/join #chan [key]  (/j)",
+                "join a channel",
+            ),
+        ],
+        run: channel::join,
+    },
+    Cmd {
+        names: &["part", "leave"],
+        help: &[
+            (
+                "/part [#chan] [reason]  (/leave)",
+                "leave a channel",
+            ),
+        ],
+        run: channel::part,
+    },
+    Cmd {
+        names: &["cycle", "rejoin"],
+        help: &[
+            (
+                "/cycle [#chan]",
+                "part and rejoin a channel",
+            ),
+        ],
+        run: channel::cycle,
+    },
+    Cmd {
+        names: &["msg", "privmsg"],
+        help: &[
+            (
+                "/msg <target> <text>",
+                "send a message",
+            ),
+        ],
+        run: messaging::msg,
+    },
+    Cmd {
+        names: &["query"],
+        help: &[
+            (
+                "/query <nick> [text]",
+                "open a private buffer",
+            ),
+        ],
+        run: messaging::query,
+    },
+    Cmd {
+        names: &["me", "action"],
+        help: &[
+            (
+                "/me <action>",
+                "send an action",
+            ),
+        ],
+        run: messaging::me,
+    },
+    Cmd {
+        names: &["notice"],
+        help: &[
+            (
+                "/notice <target> <text>",
+                "send a notice",
+            ),
+        ],
+        run: messaging::notice,
+    },
+    Cmd {
+        names: &["ctcp"],
+        help: &[
+            (
+                "/ctcp <nick> <cmd> [args]",
+                "send a CTCP request (VERSION, PING, TIME…)",
+            ),
+        ],
+        run: messaging::ctcp,
+    },
+    Cmd {
+        names: &["nick"],
+        help: &[
+            (
+                "/nick <newnick>",
+                "change nickname",
+            ),
+        ],
+        run: messaging::nick,
+    },
+    Cmd {
+        names: &["away"],
+        help: &[
+            (
+                "/away [message]  /back",
+                "set or clear away status",
+            ),
+        ],
+        run: messaging::away,
+    },
+    Cmd {
+        names: &["back"],
+        help: &[],
+        run: messaging::back,
+    },
+    Cmd {
+        names: &["topic"],
+        help: &[
+            (
+                "/topic [text]",
+                "show or set the topic",
+            ),
+        ],
+        run: channel::topic,
+    },
+    Cmd {
+        names: &["mode"],
+        help: &[
+            (
+                "/mode [target] <modes>",
+                "set channel or user modes",
+            ),
+        ],
+        run: moderation::mode,
+    },
+    Cmd {
+        names: &["umode"],
+        help: &[
+            (
+                "/umode <modes>",
+                "set your own user modes",
+            ),
+        ],
+        run: moderation::umode,
+    },
+    Cmd {
+        names: &["op"],
+        help: &[
+            (
+                "/op /deop /voice /devoice /hop /dehop <nicks…>",
+                "change member status",
+            ),
+        ],
+        run: moderation::op,
+    },
+    Cmd {
+        names: &["dehop"],
+        help: &[],
+        run: moderation::dehop,
+    },
+    Cmd {
+        names: &["hop"],
+        help: &[],
+        run: moderation::hop,
+    },
+    Cmd {
+        names: &["devoice"],
+        help: &[],
+        run: moderation::devoice,
+    },
+    Cmd {
+        names: &["voice"],
+        help: &[],
+        run: moderation::voice,
+    },
+    Cmd {
+        names: &["deop"],
+        help: &[],
+        run: moderation::deop,
+    },
+    Cmd {
+        names: &["kick", "k"],
+        help: &[
+            (
+                "/kick <nick> [reason]",
+                "kick from the current channel",
+            ),
+        ],
+        run: moderation::kick,
+    },
+    Cmd {
+        names: &["ban", "b"],
+        help: &[
+            (
+                "/ban <nick|mask>  /unban <mask>",
+                "ban or unban",
+            ),
+        ],
+        run: moderation::ban,
+    },
+    Cmd {
+        names: &["unban"],
+        help: &[],
+        run: moderation::unban,
+    },
+    Cmd {
+        names: &["kickban", "kb"],
+        help: &[
+            (
+                "/kickban <nick> [reason]  (/kb)",
+                "ban *!*@host and kick",
+            ),
+        ],
+        run: moderation::kickban,
+    },
+    Cmd {
+        names: &["invite"],
+        help: &[
+            (
+                "/invite <nick> [#chan]",
+                "invite someone",
+            ),
+        ],
+        run: channel::invite,
+    },
+    Cmd {
+        names: &["whois", "wi"],
+        help: &[
+            (
+                "/whois <nick>  /whowas <nick>  /who <mask>",
+                "look someone up",
+            ),
+        ],
+        run: moderation::whois,
+    },
+    Cmd {
+        names: &["who"],
+        help: &[],
+        run: moderation::who,
+    },
+    Cmd {
+        names: &["whowas"],
+        help: &[],
+        run: moderation::whowas,
+    },
+    Cmd {
+        names: &["names"],
+        help: &[
+            (
+                "/names [#chan]",
+                "list members",
+            ),
+        ],
+        run: channel::names,
+    },
+    Cmd {
+        names: &["list"],
+        help: &[
+            (
+                "/list [args]",
+                "browse the server's channel list",
+            ),
+        ],
+        run: channel::list,
+    },
+    Cmd {
+        names: &["notify"],
+        help: &[(
+            "/notify [list|add|del] [nick…]",
+            "the notify list: get told when nicks come online (MONITOR)",
+        )],
+        run: network::notify,
+    },
+    Cmd {
+        names: &["ignore"],
+        help: &[
+            (
+                "/ignore [mask]  /unignore <mask>",
+                "manage the ignore list (nick or nick!user@host globs)",
+            ),
+        ],
+        run: moderation::ignore,
+    },
+    Cmd {
+        names: &["unignore"],
+        help: &[],
+        run: moderation::unignore,
+    },
+    Cmd {
+        names: &["quit"],
+        help: &[
+            (
+                "/quit [reason]",
+                "quit IRC",
+            ),
+        ],
+        run: network::quit,
+    },
+    Cmd {
+        names: &["raw", "quote"],
+        help: &[
+            (
+                "/raw <line>  (/quote)",
+                "send a raw IRC line",
+            ),
+        ],
+        run: network::raw,
+    },
+    Cmd {
+        names: &["close"],
+        help: &[
+            (
+                "/close",
+                "close the current buffer (on a network's status: close the network)",
+            ),
+        ],
+        run: buffers::close,
+    },
+    Cmd {
+        names: &["say"],
+        help: &[
+            (
+                "/say <text>",
+                "send text as a message, even if it starts with /",
+            ),
+        ],
+        run: messaging::say_text,
+    },
+    Cmd {
+        names: &["copy"],
+        help: &[
+            (
+                "/copy <text>  /openurl <url>",
+                "copy to clipboard / open a link",
+            ),
+        ],
+        run: buffers::copy,
+    },
+    Cmd {
+        names: &["openurl", "url"],
+        help: &[],
+        run: buffers::openurl,
+    },
+    Cmd {
+        names: &["clear"],
+        help: &[
+            (
+                "/clear",
+                "clear the current buffer",
+            ),
+        ],
+        run: buffers::clear,
+    },
+    Cmd {
+        names: &["buffer", "buf"],
+        help: &[
+            (
+                "/buffer <n|name>",
+                "jump to a buffer by number or name (alias /buf)",
+            ),
+            (
+                "/buffer move <n>",
+                "move the current buffer to position n",
+            ),
+            (
+                "/buffer notify [all|highlights|mute]",
+                "this buffer's notification level  (/mute, /unmute)",
+            ),
+        ],
+        run: buffers::buffer,
+    },
+    Cmd {
+        names: &["filter"],
+        help: &[
+            (
+                "/filter [on|off|default]",
+                "smart filter: hide joins/parts/quits of people who haven't spoken recently, in this buffer",
+            ),
+        ],
+        run: buffers::filter,
+    },
+    Cmd {
+        names: &["find", "search"],
+        help: &[
+            (
+                "/find [text]  (/search)",
+                "find in this buffer (Ctrl+F)",
+            ),
+        ],
+        run: buffers::find,
+    },
+    Cmd {
+        names: &["lastlog"],
+        help: &[
+            (
+                "/lastlog <text>",
+                "print the lines of this buffer that contain text",
+            ),
+        ],
+        run: buffers::lastlog,
+    },
+    Cmd {
+        names: &["urls", "links"],
+        help: &[
+            (
+                "/urls",
+                "list the links posted in this buffer",
+            ),
+        ],
+        run: buffers::urls,
+    },
+    Cmd {
+        names: &["allread"],
+        help: &[
+            (
+                "/allread",
+                "mark every buffer as read",
+            ),
+        ],
+        run: buffers::allread,
+    },
+    Cmd {
+        names: &["alias"],
+        help: &[
+            (
+                "/alias [name [expansion]]  /unalias <name>",
+                "define a command: $1…$9, $2- (rest), $*, $nick, $chan, $network; ; separates commands",
+            ),
+        ],
+        run: scripting::alias,
+    },
+    Cmd {
+        names: &["unalias"],
+        help: &[],
+        run: scripting::unalias,
+    },
+    Cmd {
+        names: &["prefs", "preferences", "settings"],
+        help: &[
+            (
+                "/prefs",
+                "open Preferences",
+            ),
+        ],
+        run: settings::prefs,
+    },
+    Cmd {
+        names: &["theme"],
+        help: &[
+            (
+                "/theme [name|list|reload]",
+                "show, switch or reload color themes",
+            ),
+        ],
+        run: settings::theme,
+    },
+    Cmd {
+        names: &["core", "bouncer"],
+        help: &[
+            (
+                "/core",
+                "bouncer core settings and server setup",
+            ),
+        ],
+        run: settings::core,
+    },
+    Cmd {
+        names: &["autoop", "aop"],
+        help: &[
+            (
+                "/autoop [list|add|del] [#chan]",
+                "per-channel auto-op/voice list (current channel by default)",
+            ),
+        ],
+        run: channel::autoop,
+    },
+    Cmd {
+        names: &["chanset", "channelsettings", "cs"],
+        help: &[
+            (
+                "/chanset [#chan] [members|autoop|bans]",
+                "channel settings window: modes, topic, members with hosts, auto-op list, bans",
+            ),
+        ],
+        run: channel::chanset,
+    },
+    Cmd {
+        names: &["detach"],
+        help: &[
+            (
+                "/detach",
+                "close zchat, leaving the core connected (bouncer mode)",
+            ),
+        ],
+        run: network::detach,
+    },
+    Cmd {
+        names: &["editnet", "netsettings"],
+        help: &[
+            (
+                "/editnet [network]",
+                "edit a network's servers and overrides",
+            ),
+        ],
+        run: settings::editnet,
+    },
+    Cmd {
+        names: &["rb", "ruby"],
+        help: &[
+            (
+                "/rb <ruby code>",
+                "evaluate Ruby (in the script console's context)",
+            ),
+        ],
+        run: scripting::rb,
+    },
+    Cmd {
+        names: &["load"],
+        help: &[
+            (
+                "/load <file.rb>",
+                "load (or reload) a Ruby script",
+            ),
+        ],
+        run: scripting::load,
+    },
+    Cmd {
+        names: &["scripts"],
+        help: &[
+            (
+                "/scripts",
+                "open the Script Manager",
+            ),
+        ],
+        run: scripting::scripts,
+    },
+    Cmd {
+        names: &["script"],
+        help: &[
+            (
+                "/script [list|load|unload|reload|enable|disable|install|edit] [name]",
+                "manage scripts from the input line; install adds a bundled example",
+            ),
+        ],
+        run: scripting::script,
+    },
+    Cmd {
+        names: &["reload"],
+        help: &[
+            (
+                "/reload",
+                "reload all scripts",
+            ),
+        ],
+        run: scripting::reload,
+    },
+    Cmd {
+        names: &["help"],
+        help: &[],
+        run: settings::help,
+    },
+    Cmd {
+        names: &["mute"],
+        help: &[],
+        run: buffers::mute,
+    },
+    Cmd {
+        names: &["unmute"],
+        help: &[],
+        run: buffers::unmute,
+    },
+];
+
+pub(super) fn handle_input(state: &Shared, engine: &Engine, ctx: &Ctx, line: &str) {
+    // "//text" sends a literal line starting with "/".
+    if let Some(rest) = line.strip_prefix('/') {
+        if !rest.starts_with('/') {
+            let (cmd, args) = rest.split_once(' ').unwrap_or((rest, ""));
+            run_command(state, engine, ctx, &cmd.to_lowercase(), args.trim());
+            return;
+        }
+        say(state, engine, ctx, rest);
+        return;
+    }
+    say(state, engine, ctx, line);
+}
+
+/// Send a message to the context buffer.
+fn say(state: &Shared, engine: &Engine, ctx: &Ctx, text: &str) {
+    let (kind, nick, connected) = {
+        let st = state.borrow();
+        (
+            st.buffer(ctx.net, &ctx.buffer).map(|b| b.kind),
+            st.nick(ctx.net),
+            st.connected(ctx.net),
+        )
+    };
+
+    // Scripts may intercept outgoing input.
+    if let Some(eng) = engine.borrow().as_ref() {
+        set_script_context(state, eng, ctx.net, &ctx.buffer);
+        if eng.dispatch(
+            "input",
+            &[("text", text.to_string()), ("buffer", ctx.buffer.clone())],
+        ) {
+            return;
+        }
+    }
+    // A script-owned buffer takes its own input.
+    if crate::scripting::buffer_input(ctx.net, &ctx.buffer, text) {
+        return;
+    }
+
+    if kind == Some(BufKind::Status) || kind.is_none() {
+        sys_err(
+            state,
+            ctx.net,
+            STATUS,
+            "Not a channel or query. Use /join #channel or /msg nick text.",
+        );
+        return;
+    }
+    if !connected {
+        sys_err(state, ctx.net, &ctx.buffer, "Not connected.");
+        return;
+    }
+    let replaced;
+    let text = if state.borrow().behavior(ctx.net).replace_emoji_shortcodes {
+        replaced = super::emoji::replace_shortcodes(text);
+        replaced.as_str()
+    } else {
+        text
+    };
+    send_to(
+        state,
+        ctx.net,
+        ClientCommand::Privmsg {
+            target: ctx.buffer.clone(),
+            text: text.to_string(),
+        },
+    );
+    print(
+        state,
+        ctx.net,
+        &ctx.buffer,
+        &[Part::Nick(&nick), Part::Tab, Part::Body(text, "self")],
+        false,
+    );
+}
+
+fn usage(state: &Shared, ctx: &Ctx, u: &str) {
+    sys_err(state, ctx.net, &ctx.buffer, &format!("usage: {u}"));
+}
+
+pub(super) fn run_command(state: &Shared, engine: &Engine, ctx: &Ctx, cmd: &str, args: &str) {
+    if super::input::run_alias(state, engine, ctx, cmd, args) {
+        return;
+    }
+    if let Some(c) = lookup(cmd) {
+        return (c.run)(&Run {
+            state,
+            engine,
+            ctx,
+            cmd,
+            args,
+        });
+    }
+    // Script-defined command?
+    let handled = match engine.borrow().as_ref() {
+        Some(eng) => {
+            set_script_context(state, eng, ctx.net, &ctx.buffer);
+            eng.run_command(cmd, args)
+        }
+        None => false,
+    };
+    if !handled {
+        // HexChat behaviour: unknown commands are sent raw.
+        let line = if args.is_empty() {
+            cmd.to_uppercase()
+        } else {
+            format!("{} {args}", cmd.to_uppercase())
+        };
+        send_to(state, ctx.net, ClientCommand::Raw(line));
+    }
+}
+
+/// Identity for a network slot (global settings + that network's overrides).
+fn identity(state: &Shared, net: NetId) -> crate::config::Identity {
+    let st = state.borrow();
+    let name = st.net_name(net);
+    match st.config.network(&name) {
+        Some(n) => st.config.identity_for(n),
+        None => st.config.identity.clone(),
+    }
+}
+
+/// Allocate a new network slot id.
+fn new_slot(state: &Shared) -> Option<NetId> {
+    let mut st = state.borrow_mut();
+    let id = st.next_net;
+    st.next_net += 1;
+    Some(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_table() {
+        // Every name the old match dispatched still resolves.
+        for n in [
+            "help",
+            "server",
+            "newserver",
+            "connect",
+            "networks",
+            "reconnect",
+            "trustcert",
+            "certfp",
+            "disconnect",
+            "join",
+            "j",
+            "part",
+            "leave",
+            "cycle",
+            "rejoin",
+            "msg",
+            "privmsg",
+            "query",
+            "me",
+            "action",
+            "notice",
+            "ctcp",
+            "nick",
+            "away",
+            "back",
+            "topic",
+            "mode",
+            "umode",
+            "op",
+            "deop",
+            "voice",
+            "devoice",
+            "hop",
+            "dehop",
+            "kick",
+            "k",
+            "ban",
+            "b",
+            "unban",
+            "kickban",
+            "kb",
+            "invite",
+            "whois",
+            "wi",
+            "whowas",
+            "who",
+            "names",
+            "list",
+            "lastlog",
+            "find",
+            "search",
+            "urls",
+            "links",
+            "allread",
+            "alias",
+            "unalias",
+            "mute",
+            "unmute",
+            "filter",
+            "ignore",
+            "unignore",
+            "quit",
+            "autoop",
+            "aop",
+            "chanset",
+            "channelsettings",
+            "cs",
+            "detach",
+            "core",
+            "bouncer",
+            "raw",
+            "quote",
+            "close",
+            "buffer",
+            "buf",
+            "clear",
+            "say",
+            "copy",
+            "openurl",
+            "url",
+            "theme",
+            "prefs",
+            "preferences",
+            "settings",
+            "editnet",
+            "netsettings",
+            "rb",
+            "ruby",
+            "load",
+            "scripts",
+            "script",
+            "reload",
+        ] {
+            assert!(lookup(n).is_some(), "/{n}");
+        }
+        // Names are unique, lowercase; every help line starts with a known command.
+        let mut seen = std::collections::HashSet::new();
+        for c in COMMANDS {
+            for n in c.names {
+                assert!(seen.insert(*n), "duplicate /{n}");
+                assert_eq!(*n, n.to_lowercase());
+            }
+            for (usage, _) in c.help {
+                let first = usage.split_whitespace().next().unwrap();
+                assert!(lookup(&first[1..]).is_some(), "{usage}");
+            }
+        }
+    }
+}

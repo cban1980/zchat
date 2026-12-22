@@ -9,9 +9,9 @@ use super::window::{
     ensure_buffer, open_url, remove_buffer, strip_prefix, switch_to, BufKind, Shared, State,
     GLOBAL, STATUS,
 };
+use crate::automation::{is_highlight, is_ignored};
 use crate::event::NetId;
 use crate::scripting::{BufferInfo, Focus, Host, HostAction, NetInfo, UserInfo};
-use zchat::automation::{is_highlight, is_ignored};
 
 pub(super) struct UiHost {
     state: Weak<std::cell::RefCell<State>>,
@@ -184,7 +184,7 @@ fn run(state: &Shared, action: HostAction) {
         HostAction::Notify { title, body } => {
             let st = state.borrow();
             let n = gio::Notification::new(&title);
-            n.set_body(Some(&zchat::format::strip(&body)));
+            n.set_body(Some(&crate::format::strip(&body)));
             n.set_icon(&gio::ThemedIcon::new("io.github.cban1980.zchat"));
             st.app.send_notification(None, &n);
         }
