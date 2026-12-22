@@ -1,0 +1,9 @@
+bin/zchat-core
+%%GUI%%bin/zchat
+%%GUI%%share/applications/io.github.cban1980.zchat.desktop
+%%GUI%%share/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg
+%%GUI%%%%DATADIR%%/scripts/autogreet.rb
+%%GUI%%%%DATADIR%%/scripts/highlight_logger.rb
+%%GUI%%%%DATADIR%%/scripts/ignore_bots.rb
+%%GUI%%%%DATADIR%%/scripts/nowplaying.rb
+%%GUI%%%%DATADIR%%/scripts/slap.rb

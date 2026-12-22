@@ -1,0 +1,35 @@
+# Template file for 'zchat'
+pkgname=zchat
+version=0.1.0
+revision=1
+build_style=cargo
+hostmakedepends="pkg-config ruby clang"
+makedepends="gtk4-devel libadwaita-devel ruby-devel"
+depends="openssh"
+short_desc="XChat/HexChat-style IRC client with Ruby scripting (GTK4)"
+maintainer="cban1980 <cban1980@users.noreply.github.com>"
+license="GPL-2.0-or-later"
+homepage="https://github.com/cban1980/zchat"
+distfiles="https://github.com/cban1980/zchat/archive/v${version}.tar.gz"
+checksum=@REPLACE_WITH_xgensum@
+make_check_args="--lib"
+
+do_install() {
+	vbin target/${RUST_TARGET}/release/zchat
+	vbin target/${RUST_TARGET}/release/zchat-core
+	vinstall data/io.github.cban1980.zchat.desktop 644 usr/share/applications
+	vinstall data/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg 644 \
+		usr/share/icons/hicolor/scalable/apps
+	for f in scripts/*.rb; do
+		vinstall "$f" 644 usr/share/zchat/scripts
+	done
+}
+
+zchat-core_package() {
+	short_desc="Headless IRC bouncer core for zchat"
+	depends=""
+	pkg_install() {
+		vmove usr/bin/zchat-core
+		vsv zchat-core
+	}
+}

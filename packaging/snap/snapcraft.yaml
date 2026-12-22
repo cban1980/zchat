@@ -1,0 +1,46 @@
+# Snap for zchat (UNTESTED). Needs libadwaita >= 1.6, i.e. the gnome extension
+# for core24 built against GNOME 48+ (gnome-48 SDK). Check `snapcraft
+# extensions` for the current name before building:  snapcraft --use-lxd
+name: zchat
+base: core24
+adopt-info: zchat
+summary: XChat/HexChat-style IRC client with Ruby scripting
+description: |
+  zchat is an XChat/HexChat-style IRC client with a GTK4/libadwaita UI and
+  embedded Ruby scripting. It can attach to a zchat-core bouncer over SSH.
+grade: devel
+confinement: strict
+license: GPL-2.0-or-later
+platforms:
+  amd64:
+  arm64:
+
+apps:
+  zchat:
+    command: usr/bin/zchat
+    desktop: usr/share/applications/io.github.cban1980.zchat.desktop
+    extensions: [gnome]
+    plugs: [network, home, ssh-keys, unity7]
+    environment:
+      RUBYLIB: $SNAP/usr/lib/ruby/3.2.0:$SNAP/usr/lib/x86_64-linux-gnu/ruby/3.2.0
+  zchat-core:
+    command: usr/bin/zchat-core
+    plugs: [network, network-bind]
+
+parts:
+  zchat:
+    plugin: rust
+    source: .
+    build-packages: [ruby-dev, libclang-dev, pkg-config]
+    stage-packages: [libruby3.2, ruby3.2, openssh-client]
+    override-pull: |
+      craftctl default
+      craftctl set version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+    override-build: |
+      cargo build --release --locked
+      install -Dm755 target/release/zchat target/release/zchat-core -t $CRAFT_PART_INSTALL/usr/bin/
+      install -Dm644 data/io.github.cban1980.zchat.desktop -t $CRAFT_PART_INSTALL/usr/share/applications/
+      sed -i 's|^Icon=.*|Icon=${SNAP}/usr/share/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg|' \
+        $CRAFT_PART_INSTALL/usr/share/applications/io.github.cban1980.zchat.desktop
+      install -Dm644 data/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg \
+        -t $CRAFT_PART_INSTALL/usr/share/icons/hicolor/scalable/apps/

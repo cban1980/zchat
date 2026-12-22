@@ -1,0 +1,22 @@
+# docker compose -f packaging/container/compose.yaml up -d
+# Import networks once: pipe a zchat config.toml into the container, then restart:
+#   ssh server docker exec -i zchat-core zchat-core import-config < ~/.config/zchat/config.toml
+#   ssh server docker restart zchat-core
+services:
+  zchat-core:
+    build:
+      context: ../..
+      dockerfile: packaging/container/Containerfile
+    image: zchat-core:latest
+    container_name: zchat-core
+    restart: unless-stopped
+    volumes:
+      - zchat-core-data:/data
+    # Outgoing IRC connections only; nothing to publish.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
+
+volumes:
+  zchat-core-data:
