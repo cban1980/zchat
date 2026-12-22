@@ -138,6 +138,65 @@ pub fn install() -> Result<()> {
     bail!("the core did not come up — check: {}", log_hint())
 }
 
+/// `zchat-core start|stop|restart`: through the service manager that
+/// `install` used, else directly. The client's Start/Stop/Restart buttons
+/// run this, so they work on every OS.
+pub fn control(verb: &str) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    if systemd_user()
+        && dirs::config_dir().is_some_and(|c| c.join("systemd/user/zchat-core.service").is_file())
+    {
+        if run(&["systemctl", "--user", verb, "zchat-core.service"]) {
+            return Ok(());
+        }
+        bail!("systemctl --user {verb} zchat-core.service failed");
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(uid) = uid() {
+        for domain in [format!("gui/{uid}"), format!("user/{uid}")] {
+            let svc = format!("{domain}/{LAUNCHD_LABEL}");
+            let ok = match verb {
+                "start" => quiet(&["launchctl", "kickstart", &svc]),
+                "restart" => quiet(&["launchctl", "kickstart", "-k", &svc]),
+                _ => quiet(&["launchctl", "kill", "TERM", &svc]),
+            };
+            if ok {
+                return Ok(());
+            }
+        }
+    }
+    let exe = std::env::current_exe()?;
+    match verb {
+        "start" if ipc::is_running_blocking() => println!("already running"),
+        "start" => spawn_detached(&exe)?,
+        "stop" => stop_running(),
+        _ => restart_detached(&exe)?,
+    }
+    Ok(())
+}
+
+/// `zchat-core log [N]`: the last `n` lines of the core's log (the user
+/// journal under systemd, else [`log_path`]).
+pub fn print_log(n: usize) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    if systemd_user() {
+        let lines = n.to_string();
+        let st = Command::new("journalctl")
+            .args(["--user", "-u", "zchat-core.service", "-n", &lines])
+            .args(["--no-pager", "-o", "short-iso"])
+            .status();
+        if st.is_ok_and(|s| s.success()) {
+            return Ok(());
+        }
+    }
+    let text = std::fs::read_to_string(log_path()).unwrap_or_default();
+    let all: Vec<&str> = text.lines().collect();
+    for l in &all[all.len().saturating_sub(n)..] {
+        println!("{l}");
+    }
+    Ok(())
+}
+
 // ------------------------------------------------------------- systemd ----
 
 #[cfg(target_os = "linux")]
@@ -340,7 +399,6 @@ fn install_for(exe: &Path) -> Result<()> {
 
 /// Stop a running core (so an updated binary takes over), then start it
 /// detached.
-#[cfg(not(target_os = "macos"))]
 fn restart_detached(exe: &Path) -> Result<()> {
     stop_running();
     spawn_detached(exe)?;
@@ -351,19 +409,8 @@ fn restart_detached(exe: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
-fn restart_detached(exe: &Path) -> Result<()> {
-    spawn_detached(exe)?;
-    println!(
-        "started the core in the background (log: {})",
-        log_path().display()
-    );
-    Ok(())
-}
-
 /// Ask a running core to quit (it saves state on SIGTERM). Matches
 /// `… zchat-core serve` only, so this `install` process is spared.
-#[cfg(not(target_os = "macos"))]
 fn stop_running() {
     if !ipc::is_running_blocking() {
         return;
