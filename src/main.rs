@@ -29,6 +29,13 @@ mod libc_sig {
 }
 
 fn main() -> gtk::glib::ExitCode {
+    // ssh runs us as its askpass helper (see zchat::sshauth): forward the
+    // prompt to the running zchat and print the answer. Nothing else.
+    if std::env::var_os(zchat::sshauth::ENV_SOCK).is_some() {
+        let prompt = std::env::args().nth(1).unwrap_or_default();
+        return gtk::glib::ExitCode::from(zchat::sshauth::askpass_main(&prompt));
+    }
+
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
         println!("zchat {}", env!("ZCHAT_VERSION"));
@@ -36,13 +43,16 @@ fn main() -> gtk::glib::ExitCode {
     }
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
-    let config = config::Config::load();
+    let mut config = config::Config::load();
 
     // Headless helpers (no window): set up / test the bouncer core.
     if args
         .iter()
         .any(|a| a == "--setup-core" || a == "--test-core")
     {
+        if args.iter().any(|a| a == "--password") {
+            config.core.auth = config::CoreAuth::Password;
+        }
         if config.core.host.trim().is_empty() {
             eprintln!(
                 "Set the core host first (Main menu → Bouncer Core, or [core] in {}).",
@@ -63,13 +73,17 @@ fn main() -> gtk::glib::ExitCode {
         };
     }
     if let Some(a) = args.iter().find(|a| a.starts_with('-')) {
-        eprintln!("zchat: unknown option {a}\nusage: zchat [--version | --setup-core [--copy-networks] | --test-core]");
+        eprintln!("zchat: unknown option {a}\nusage: zchat [--version | --setup-core [--copy-networks] [--password] | --test-core [--password]]");
         return gtk::glib::ExitCode::FAILURE;
     }
 
     let (cmd_tx, cmd_rx) = async_channel::unbounded::<event::NetCommand>();
     let (ui_tx, ui_rx) = async_channel::unbounded::<event::NetEvent>();
     event::install_globals(cmd_tx.clone(), ui_tx.clone());
+
+    let app = adw::Application::builder().application_id(APP_ID).build();
+    // Answer ssh's password / host-key prompts with dialogs (bouncer mode).
+    ui::askpass::install(&app);
 
     // The IRC core gets its own Tokio runtime on a background thread.
     let core_link = config.core.clone();
@@ -90,12 +104,11 @@ fn main() -> gtk::glib::ExitCode {
         })
         .expect("failed to spawn IRC thread");
 
-    let app = adw::Application::builder().application_id(APP_ID).build();
-
     {
         let config = config.clone();
         app.connect_startup(move |_| ui::theme::apply(&config.appearance));
     }
+    app.connect_shutdown(|_| tray::remove_status_file());
 
     // The receiver can only be handed to one window; keep it in a cell.
     let ui_rx = std::cell::RefCell::new(Some(ui_rx));
@@ -121,6 +134,7 @@ fn main() -> gtk::glib::ExitCode {
 
     // Don't let GTK try to parse our (nonexistent) CLI flags.
     let code = app.run_with_args::<&str>(&[]);
+    zchat::sshauth::stop_server();
     if RESTART.load(std::sync::atomic::Ordering::SeqCst) {
         if let Ok(exe) = std::env::current_exe() {
             use std::os::unix::process::CommandExt;

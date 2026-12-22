@@ -356,6 +356,9 @@ pub struct Network {
     pub sasl: SaslMechanism,
     pub sasl_account: String,
     pub sasl_password: Option<String>,
+    /// Allow SASL PLAIN on a connection without TLS (sends the password in
+    /// clear; off by default).
+    pub allow_plaintext_sasl: bool,
 
     /// Local address/hostname to bind the outgoing socket to (vhost). Empty = any.
     pub bind_host: String,
@@ -375,8 +378,18 @@ pub struct Network {
     /// With UTF-8, lines that aren't valid UTF-8 are decoded with this instead.
     pub fallback_encoding: String,
 
-    /// IRCv3 capabilities to request when offered (`sasl` is added automatically).
+    /// IRCv3 capabilities to request when offered (`sasl` is added
+    /// automatically, as are the ones zchat relies on: `batch`,
+    /// `server-time`, `message-tags`, `echo-message`, `cap-notify` and, with
+    /// `chathistory`, `draft/chathistory`). A `-name` entry never requests `name`.
     pub ircv3_caps: Vec<String>,
+    /// Fetch recent channel history on join where the server offers it
+    /// (IRCv3 CHATHISTORY: soju, Ergo, …).
+    pub chathistory: bool,
+    /// How many lines of history to fetch per channel.
+    pub chathistory_lines: u32,
+    /// Notify list: nicks to watch (MONITOR, or ISON polling as a fallback).
+    pub notify: Vec<String>,
 
     // ---- Overrides: `None` (unset) = use the global setting ----
     pub nick: Option<String>,
@@ -433,6 +446,7 @@ impl Default for Network {
             sasl: SaslMechanism::None,
             sasl_account: String::new(),
             sasl_password: None,
+            allow_plaintext_sasl: false,
             bind_host: String::new(),
             ip_family: IpFamily::Any,
             proxy: ProxyType::None,
@@ -444,6 +458,9 @@ impl Default for Network {
             encoding: "UTF-8".into(),
             fallback_encoding: "windows-1252".into(),
             ircv3_caps: DEFAULT_CAPS.iter().map(|c| c.to_string()).collect(),
+            chathistory: true,
+            chathistory_lines: 100,
+            notify: Vec::new(),
             nick: None,
             alt_nicks: None,
             username: None,
@@ -474,81 +491,173 @@ impl Default for Network {
 // Appearance
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(default)]
-pub struct Colors {
-    /// Chat background/foreground. Empty = follow the theme.
-    pub background: String,
-    pub foreground: String,
-    pub timestamp: String,
-    pub system: String,
-    pub error: String,
-    /// Joins, parts, quits, nick changes, topic.
-    pub event: String,
-    pub notice: String,
-    pub action: String,
-    pub script: String,
-    pub own_message: String,
-    pub highlight_background: String,
-    pub highlight_foreground: String,
-    pub link: String,
-    /// Sidebar: buffer with unread messages / with a highlight.
-    pub unread: String,
-    pub unread_highlight: String,
-    /// Hotlist (activity) levels, WeeChat style: joins/parts, messages,
-    /// private messages, highlights.
-    pub hotlist_low: String,
-    pub hotlist_message: String,
-    pub hotlist_private: String,
-    pub hotlist_highlight: String,
-    /// Status/title bar colors.
-    pub bar_background: String,
-    pub bar_foreground: String,
+/// Declares [`Colors`] plus name-based access to its single-color fields
+/// (used by themes, the Ruby API and theme export).
+macro_rules! colors_struct {
+    ($( $(#[$m:meta])* $field:ident ),* $(,)?) => {
+        /// Colors. Empty strings / empty palettes mean "follow the theme":
+        /// in `[appearance.colors]` every set value overrides the selected
+        /// theme; in a theme file they're the theme's own colors.
+        #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+        #[serde(default)]
+        pub struct Colors {
+            $( $(#[$m])* #[serde(skip_serializing_if = "String::is_empty")] pub $field: String, )*
+            /// Palette for nick coloring (hashed per nick).
+            #[serde(skip_serializing_if = "Vec::is_empty")]
+            pub nicks: Vec<String>,
+            /// The 16 mIRC colors (0–15) used when rendering \x03 color codes.
+            #[serde(skip_serializing_if = "Vec::is_empty")]
+            pub mirc: Vec<String>,
+        }
 
-    /// Palette for nick coloring (hashed per nick).
-    pub nicks: Vec<String>,
-    /// The 16 mIRC colors (0–15) used when rendering \x03 color codes.
-    pub mirc: Vec<String>,
+        impl Colors {
+            /// Names of the single-color fields, in declaration order.
+            pub const KEYS: &'static [&'static str] = &[$(stringify!($field)),*];
+
+            pub fn get(&self, key: &str) -> Option<&String> {
+                match key { $(stringify!($field) => Some(&self.$field),)* _ => None }
+            }
+
+            pub fn get_mut(&mut self, key: &str) -> Option<&mut String> {
+                match key { $(stringify!($field) => Some(&mut self.$field),)* _ => None }
+            }
+        }
+    };
 }
 
-impl Default for Colors {
-    fn default() -> Self {
-        Self {
-            background: String::new(),
-            foreground: String::new(),
-            timestamp: "#7f8490".into(),
-            system: "#8b95a7".into(),
-            error: "#ff6b6b".into(),
-            event: "#7fa37f".into(),
-            notice: "#d7a65f".into(),
-            action: "#c678dd".into(),
-            script: "#b48ead".into(),
-            own_message: String::new(),
-            highlight_background: "rgba(224,108,117,0.18)".into(),
-            highlight_foreground: String::new(),
-            link: "#61afef".into(),
-            unread: String::new(),
-            unread_highlight: String::new(),
-            hotlist_low: "#8b949e".into(),
-            hotlist_message: "#e6edf3".into(),
-            hotlist_private: "#7ee787".into(),
-            hotlist_highlight: "#ff7bd8".into(),
-            bar_background: "#1b2538".into(),
-            bar_foreground: "#c9d1d9".into(),
+colors_struct! {
+    /// Chat background/foreground.
+    background,
+    foreground,
+    timestamp,
+    system,
+    error,
+    /// Joins, parts, quits, nick changes, topic.
+    event,
+    notice,
+    action,
+    script,
+    own_message,
+    highlight_background,
+    highlight_foreground,
+    link,
+    /// Sidebar: buffer with unread messages / with a highlight.
+    unread,
+    unread_highlight,
+    /// Hotlist (activity) levels, WeeChat style: joins/parts, messages,
+    /// private messages, highlights.
+    hotlist_low,
+    hotlist_message,
+    hotlist_private,
+    hotlist_highlight,
+    /// Status/title bar colors; `bar_dim` is for secondary status text.
+    bar_background,
+    bar_foreground,
+    bar_dim,
+    /// Window chrome (libadwaita named colors). Empty = libadwaita's own
+    /// color for the theme's light/dark variant.
+    window_background,
+    window_foreground,
+    sidebar_background,
+    sidebar_foreground,
+    headerbar_background,
+    headerbar_foreground,
+    /// Input bar, cards and the user list background.
+    input_background,
+    popover_background,
+    /// Accent (selection, focus rings, highlight badges) and text on it.
+    accent,
+    accent_foreground,
+    border,
+    /// Connected dot / success, warnings.
+    success,
+    warning,
+    /// Chat text selection.
+    selection,
+}
 
-            nicks: [
-                "#e06c75", "#e5a050", "#d7ba7d", "#98c379", "#56b6c2", "#61afef", "#c678dd",
-                "#ff79c6", "#8fbcbb", "#b5bd68", "#de935f", "#81a2be",
-            ]
-            .map(String::from)
-            .to_vec(),
-            mirc: [
-                "#ffffff", "#000000", "#00007f", "#009300", "#ff0000", "#7f0000", "#9c009c",
-                "#fc7f00", "#ffff00", "#00fc00", "#009393", "#00ffff", "#0000fc", "#ff00ff",
-                "#7f7f7f", "#d2d2d2",
-            ]
-            .map(String::from)
-            .to_vec(),
+impl Colors {
+    /// `base` with every non-empty value of `self` on top.
+    pub fn over(&self, base: &Colors) -> Colors {
+        let mut out = base.clone();
+        for key in Self::KEYS {
+            let v = self.get(key).map(|s| s.trim()).unwrap_or_default();
+            if !v.is_empty() {
+                if let Some(slot) = out.get_mut(key) {
+                    *slot = v.to_string();
+                }
+            }
+        }
+        if !self.nicks.is_empty() {
+            out.nicks = self.nicks.clone();
+        }
+        if !self.mirc.is_empty() {
+            out.mirc = self.mirc.clone();
+        }
+        out
+    }
+
+    /// True if nothing is set (everything follows the theme).
+    pub fn is_empty(&self) -> bool {
+        self == &Colors::default()
+    }
+
+    /// The colors older zchat versions wrote into every config as defaults
+    /// (now the "zchat Dark" theme).
+    fn legacy_defaults() -> Colors {
+        let mut c = Colors::default();
+        for (k, v) in [
+            ("timestamp", "#7f8490"),
+            ("system", "#8b95a7"),
+            ("error", "#ff6b6b"),
+            ("event", "#7fa37f"),
+            ("notice", "#d7a65f"),
+            ("action", "#c678dd"),
+            ("script", "#b48ead"),
+            ("highlight_background", "rgba(224,108,117,0.18)"),
+            ("link", "#61afef"),
+            ("hotlist_low", "#8b949e"),
+            ("hotlist_message", "#e6edf3"),
+            ("hotlist_private", "#7ee787"),
+            ("hotlist_highlight", "#ff7bd8"),
+            ("bar_background", "#1b2538"),
+            ("bar_foreground", "#c9d1d9"),
+        ] {
+            *c.get_mut(k).expect("known key") = v.into();
+        }
+        c.nicks = [
+            "#e06c75", "#e5a050", "#d7ba7d", "#98c379", "#56b6c2", "#61afef", "#c678dd",
+            "#ff79c6", "#8fbcbb", "#b5bd68", "#de935f", "#81a2be",
+        ]
+        .map(String::from)
+        .to_vec();
+        c.mirc = [
+            "#ffffff", "#000000", "#00007f", "#009300", "#ff0000", "#7f0000", "#9c009c",
+            "#fc7f00", "#ffff00", "#00fc00", "#009393", "#00ffff", "#0000fc", "#ff00ff",
+            "#7f7f7f", "#d2d2d2",
+        ]
+        .map(String::from)
+        .to_vec();
+        c
+    }
+
+    /// Drop values equal to the old built-in defaults so configs written
+    /// before themes existed follow the selected theme.
+    fn strip_legacy_defaults(&mut self) {
+        let legacy = Self::legacy_defaults();
+        for key in Self::KEYS {
+            let old = legacy.get(key).cloned().unwrap_or_default();
+            if let Some(v) = self.get_mut(key) {
+                if !old.is_empty() && v.trim() == old {
+                    v.clear();
+                }
+            }
+        }
+        if self.nicks == legacy.nicks {
+            self.nicks.clear();
+        }
+        if self.mirc == legacy.mirc {
+            self.mirc.clear();
         }
     }
 }
@@ -556,7 +665,16 @@ impl Default for Colors {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct Appearance {
+    /// Color scheme mode: `dark` uses `theme_name`, `light` uses
+    /// `theme_name_light`, `system` picks one by the desktop preference.
     pub theme: ThemeMode,
+    /// Theme for dark mode (a built-in id like "nord", a file stem from
+    /// `~/.config/zchat/themes/`, or a theme name). Empty = "zchat-dark".
+    /// A field-level default keeps pre-theme configs detectable (migration).
+    #[serde(default)]
+    pub theme_name: String,
+    /// Theme for light mode. Empty = "zchat-light".
+    pub theme_name_light: String,
     /// Font for chat buffers (Pango description, e.g. "JetBrains Mono 11").
     pub chat_font: String,
     /// Font for the input line; empty = same as chat_font.
@@ -693,6 +811,8 @@ impl Default for Appearance {
     fn default() -> Self {
         Self {
             theme: ThemeMode::Dark,
+            theme_name: "zchat-dark".into(),
+            theme_name_light: "zchat-light".into(),
             chat_font: "Monospace 11".into(),
             input_font: String::new(),
             list_font: String::new(),
@@ -712,6 +832,17 @@ impl Default for Appearance {
             nick_max_width: 0,
             colors: Colors::default(),
             layout: Layout::default(),
+        }
+    }
+}
+
+impl Appearance {
+    /// Configs from before themes had every color written out; turn the old
+    /// defaults back into "follow the theme" and select zchat Dark.
+    pub fn migrate_to_themes(&mut self) {
+        if self.theme_name.trim().is_empty() {
+            self.colors.strip_legacy_defaults();
+            self.theme_name = "zchat-dark".into();
         }
     }
 }
@@ -955,6 +1086,17 @@ impl Default for Menus {
 // Root
 // ---------------------------------------------------------------------------
 
+/// How zchat logs in to the core host.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum CoreAuth {
+    /// Public key: `identity_file`, or the ssh agent / `~/.ssh/config`.
+    #[default]
+    Key,
+    /// Password, asked for when connecting (or taken from the keyring).
+    Password,
+}
+
 /// Bouncer mode: attach to a `zchat-core` running on another machine
 /// (reached over SSH) instead of connecting to IRC directly.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -967,14 +1109,22 @@ pub struct CoreLink {
     pub port: u16,
     /// SSH user (empty = ssh's default / ~/.ssh/config).
     pub user: String,
+    /// `key` or `password`.
+    pub auth: CoreAuth,
     /// Private key file (empty = ssh agent / ~/.ssh/config defaults).
     pub identity_file: String,
+    /// Password auth: keep the password in the desktop keyring (Secret
+    /// Service, via `secret-tool`) instead of asking at every connect.
+    pub save_password: bool,
     /// Path of the zchat-core binary on the server.
     pub remote_path: String,
     /// How many past events per network to fetch when attaching.
     pub backlog_lines: u32,
-    /// Extra arguments passed to ssh (e.g. "-J jumphost").
+    /// Extra arguments passed to ssh (e.g. "-J jumphost"). They come first,
+    /// so their `-o` options override zchat's.
     pub ssh_args: String,
+    /// Show the one-time "set up a bouncer" hint at startup.
+    pub setup_hint: bool,
 }
 
 impl Default for CoreLink {
@@ -984,46 +1134,114 @@ impl Default for CoreLink {
             host: String::new(),
             port: 22,
             user: String::new(),
+            auth: CoreAuth::Key,
             identity_file: String::new(),
+            save_password: false,
             remote_path: "~/.local/bin/zchat-core".into(),
             backlog_lines: 1000,
             ssh_args: String::new(),
+            setup_hint: true,
         }
     }
 }
 
 impl CoreLink {
-    /// `ssh` arguments to run `remote_cmd` on the core host (no tty, no
-    /// password prompts — a GUI can't answer them).
+    /// `ssh` arguments to run `remote_cmd` on the core host without any
+    /// prompts (BatchMode) — for callers that can't answer them.
     pub fn ssh_command(&self, remote_cmd: &str) -> Vec<String> {
-        let mut a: Vec<String> = vec![
-            "-T".into(),
-            "-o".into(),
-            "BatchMode=yes".into(),
-            "-o".into(),
-            "ServerAliveInterval=30".into(),
-            "-o".into(),
-            "ServerAliveCountMax=3".into(),
-            "-o".into(),
-            "ConnectTimeout=15".into(),
-            "-p".into(),
-            self.port.to_string(),
-        ];
-        if !self.identity_file.trim().is_empty() {
+        let mut a = self.ssh_options(false);
+        a.extend(self.destination_args());
+        a.push(remote_cmd.to_string());
+        a
+    }
+
+    /// `user@host` (or just `host`), for display.
+    pub fn destination(&self) -> String {
+        if self.user.trim().is_empty() {
+            self.host.trim().to_string()
+        } else {
+            format!("{}@{}", self.user.trim(), self.host.trim())
+        }
+    }
+
+    /// The destination as ssh arguments: `-l user -- host`. The `--` ends
+    /// option parsing, so neither the host nor the remote command can be
+    /// taken for an ssh option (see also [`CoreLink::validate`]).
+    pub fn destination_args(&self) -> Vec<String> {
+        let mut a = vec![];
+        if !self.user.trim().is_empty() {
+            a.push("-l".into());
+            a.push(self.user.trim().to_string());
+        }
+        a.push("--".into());
+        a.push(self.host.trim().to_string());
+        a
+    }
+
+    /// Reject host / user values ssh could misread (options, spaces,
+    /// control characters).
+    pub fn validate(&self) -> Result<(), String> {
+        let bad =
+            |s: &str| s.starts_with('-') || s.chars().any(|c| c.is_whitespace() || c.is_control());
+        let host = self.host.trim();
+        if host.is_empty() {
+            return Err("No server address set".into());
+        }
+        if bad(host) || host.contains('@') {
+            return Err(format!("“{host}” is not a valid server address"));
+        }
+        let user = self.user.trim();
+        if bad(user) || user.contains('@') || user.contains(':') {
+            return Err(format!("“{user}” is not a valid user name"));
+        }
+        Ok(())
+    }
+
+    /// A stable name for this login, e.g. for the keyring: `user@host:port`.
+    pub fn target(&self) -> String {
+        format!("{}:{}", self.destination(), self.port)
+    }
+
+    /// ssh options (everything before the destination). `interactive`: an
+    /// askpass helper or a terminal can answer prompts (passwords, key
+    /// passphrases, unknown host keys); otherwise ssh runs in BatchMode.
+    pub fn ssh_options(&self, interactive: bool) -> Vec<String> {
+        // ssh keeps the first value it sees for an option: the user's own
+        // arguments go first so they can override ours.
+        let mut a: Vec<String> = self.ssh_args.split_whitespace().map(String::from).collect();
+        let mut o = |opt: &str| {
+            a.push("-o".into());
+            a.push(opt.into());
+        };
+        o(if interactive {
+            "BatchMode=no"
+        } else {
+            "BatchMode=yes"
+        });
+        o("ServerAliveInterval=30");
+        o("ServerAliveCountMax=3");
+        o("ConnectTimeout=15");
+        match self.auth {
+            CoreAuth::Key => {
+                // Never fall back to password prompts on a key login: a
+                // reconnect loop would keep asking.
+                o("PasswordAuthentication=no");
+                o("KbdInteractiveAuthentication=no");
+            }
+            CoreAuth::Password => {
+                o("PubkeyAuthentication=no");
+                o("PreferredAuthentications=keyboard-interactive,password");
+            }
+        }
+        a.push("-T".into());
+        a.push("-p".into());
+        a.push(self.port.to_string());
+        if self.auth == CoreAuth::Key && !self.identity_file.trim().is_empty() {
             a.push("-i".into());
             a.push(expand_tilde(self.identity_file.trim()));
             a.push("-o".into());
             a.push("IdentitiesOnly=yes".into());
         }
-        a.extend(self.ssh_args.split_whitespace().map(String::from));
-        let host = if self.user.trim().is_empty() {
-            self.host.trim().to_string()
-        } else {
-            format!("{}@{}", self.user.trim(), self.host.trim())
-        };
-        a.push(host);
-        a.push("--".into());
-        a.push(remote_cmd.to_string());
         a
     }
 
@@ -1073,6 +1291,8 @@ pub struct Config {
     pub menus: Menus,
     pub networks: Vec<Network>,
     pub core: CoreLink,
+    /// Client-only interface settings (see [`crate::interface`]).
+    pub interface: crate::interface::Interface,
 }
 
 impl Default for Config {
@@ -1085,6 +1305,7 @@ impl Default for Config {
             scripting: Scripting::default(),
             menus: Menus::default(),
             core: CoreLink::default(),
+            interface: Default::default(),
             networks: vec![
                 Network::default(),
                 Network {
@@ -1202,8 +1423,11 @@ impl Config {
     pub fn load_from(path: &std::path::Path) -> Config {
         let path = path.to_path_buf();
         match std::fs::read_to_string(&path) {
-            Ok(text) => match toml::from_str(&text) {
-                Ok(cfg) => cfg,
+            Ok(text) => match toml::from_str::<Config>(&text) {
+                Ok(mut cfg) => {
+                    cfg.appearance.migrate_to_themes();
+                    cfg
+                }
                 Err(e) => {
                     log::error!("invalid config at {}: {e}; using defaults", path.display());
                     Config::default()
@@ -1225,18 +1449,32 @@ impl Config {
 
     pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
         let path = path.to_path_buf();
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
             std::fs::create_dir_all(dir.join("scripts"))?;
+            // Holds passwords: owner only.
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
         }
         let body = toml::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         let header = "# zchat configuration — edit here or via the Preferences window.\n\
                       # appearance.theme = \"dark\" | \"light\" | \"system\" (system follows your GTK/desktop scheme)\n\
+                      # appearance.theme_name / theme_name_light pick the dark / light theme (/theme list, ~/.config/zchat/themes/)\n\
                       # Colors accept any CSS color (\"#rrggbb\", \"rgba(...)\", names); empty = follow the theme.\n\n";
         // Write atomically so a crash mid-save can't truncate the config.
         let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, format!("{header}{body}"))?;
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&tmp)?;
+            f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            f.write_all(format!("{header}{body}").as_bytes())?;
+        }
         std::fs::rename(tmp, path)
     }
 }
@@ -1244,6 +1482,54 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn core_link_ssh_options() {
+        let mut l = CoreLink {
+            host: "h".into(),
+            user: "u".into(),
+            port: 2222,
+            identity_file: "/k".into(),
+            ssh_args: "-o BatchMode=no -J jump".into(),
+            ..CoreLink::default()
+        };
+        let a = l.ssh_command("cmd");
+        // User arguments come first, so ssh keeps their values.
+        assert_eq!(&a[..4], ["-o", "BatchMode=no", "-J", "jump"]);
+        assert!(a.contains(&"PasswordAuthentication=no".to_string()));
+        assert!(a.windows(2).any(|w| w == ["-i", "/k"]));
+        assert_eq!(&a[a.len() - 5..], ["-l", "u", "--", "h", "cmd"]);
+        assert!(l.validate().is_ok());
+        for (h, u) in [
+            ("-oProxyCommand=x", ""),
+            ("h", "-x"),
+            ("a b", ""),
+            ("", ""),
+            ("h\nx", ""),
+        ] {
+            let bad = CoreLink {
+                host: h.into(),
+                user: u.into(),
+                ..CoreLink::default()
+            };
+            assert!(bad.validate().is_err(), "{h:?} {u:?}");
+        }
+        assert!(CoreLink {
+            host: "::1".into(),
+            ..CoreLink::default()
+        }
+        .validate()
+        .is_ok());
+        assert_eq!(l.target(), "u@h:2222");
+        l.auth = CoreAuth::Password;
+        let a = l.ssh_options(true);
+        assert!(a.contains(&"PubkeyAuthentication=no".to_string()));
+        assert!(!a.contains(&"-i".to_string()));
+        // Old configs without the new keys still load.
+        let old: CoreLink = toml::from_str("host = \"x\"\nport = 22").unwrap();
+        assert_eq!(old.auth, CoreAuth::Key);
+        assert!(!old.save_password);
+    }
 
     #[test]
     fn default_roundtrips_through_toml() {
@@ -1273,6 +1559,38 @@ mod tests {
             cfg.network("irc.libera.chat").map(|n| n.name.as_str()),
             Some("Libera.Chat")
         );
+    }
+
+    #[test]
+    fn legacy_colors_migrate_to_theme() {
+        let text = "[appearance]\ntheme = \"dark\"\n[appearance.colors]\ntimestamp = \"#7f8490\"\nlink = \"#123456\"\n";
+        let mut cfg: Config = toml::from_str(text).unwrap();
+        assert!(cfg.appearance.theme_name.is_empty());
+        cfg.appearance.migrate_to_themes();
+        assert_eq!(cfg.appearance.theme_name, "zchat-dark");
+        assert!(cfg.appearance.colors.timestamp.is_empty());
+        assert_eq!(cfg.appearance.colors.link, "#123456");
+        // Already-migrated configs keep their overrides.
+        cfg.appearance.colors.timestamp = "#7f8490".into();
+        cfg.appearance.migrate_to_themes();
+        assert_eq!(cfg.appearance.colors.timestamp, "#7f8490");
+    }
+
+    #[test]
+    fn colors_overlay() {
+        let base = Colors {
+            link: "#111".into(),
+            nicks: vec!["#a".into()],
+            ..Default::default()
+        };
+        let over = Colors {
+            link: " #222 ".into(),
+            ..Default::default()
+        };
+        let out = over.over(&base);
+        assert_eq!(out.link, "#222");
+        assert_eq!(out.nicks, vec!["#a".to_string()]);
+        assert!(Colors::KEYS.contains(&"bar_dim"));
     }
 
     #[test]
