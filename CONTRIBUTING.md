@@ -21,7 +21,7 @@
 | `src/bin/zchat-core.rs` | Headless core binary (`cargo build --no-default-features --bin zchat-core`; static: `--target x86_64-unknown-linux-musl`) |
 | `src/tray.rs` | StatusNotifierItem tray icon and `$XDG_RUNTIME_DIR/zchat/status.json` |
 | `data/prelude.rb` | The public Ruby `Zchat` API |
-| `scripts/` | Example user scripts |
+| `data/scripts/` | Bundled example scripts (embedded; installable from the Script Manager) |
 
 ## Workflow
 
@@ -29,7 +29,7 @@
 cargo fmt
 cargo clippy --all-targets
 cargo test
-ruby -c scripts/*.rb
+ruby -c data/scripts/*.rb && ruby src/scripting/prelude_test.rb
 ```
 
 `tests/sshd_live.rs` exercises the SSH plumbing against a throwaway, unprivileged sshd on localhost (key login only: no PAM). It is skipped unless `ZCHAT_TEST_SSHD=host:port:keyfile:ssh_config:scratch_home` is set. Use an `ssh_config` with its own `UserKnownHostsFile` and `IdentityAgent none`, so the test doesn't touch `~/.ssh`.
