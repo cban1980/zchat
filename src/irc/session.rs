@@ -128,6 +128,9 @@ pub struct Session {
     cap_ls: Vec<String>,
     pending_req: usize,
     sasl_busy: bool,
+    /// We sent `CAP REQ sasl` ourselves (and the connection allows it); an
+    /// ACK for sasl we never asked for must not start authentication.
+    sasl_requested: bool,
     ready_done: bool,
     batches: HashMap<String, Batch>,
     echoes: VecDeque<Echo>,
@@ -187,6 +190,7 @@ impl Session {
             cap_ls: Vec::new(),
             pending_req: 0,
             sasl_busy: false,
+            sasl_requested: false,
             ready_done: false,
             batches: HashMap::new(),
             echoes: VecDeque::new(),
@@ -764,6 +768,12 @@ impl Session {
                 let cleartext = !self.params.server().tls
                     && net.sasl == SaslMechanism::Plain
                     && !net.allow_plaintext_sasl;
+                if cleartext {
+                    // Never ask for sasl over plaintext, even via ircv3_caps.
+                    req.retain(|c| c != "sasl");
+                } else if req.iter().any(|c| c == "sasl") {
+                    self.sasl_requested = true;
+                }
                 if want_sasl && sub == "LS" && cleartext {
                     self.events.push(AppEvent::Sasl {
                         ok: false,
@@ -773,6 +783,7 @@ impl Session {
                     });
                 } else if want_sasl && !self.registered && sasl_offered && !self.has_cap("sasl") {
                     req.push("sasl".into());
+                    self.sasl_requested = true;
                 } else if want_sasl && sub == "LS" && !sasl_offered {
                     self.events.push(AppEvent::Sasl {
                         ok: false,
@@ -799,7 +810,11 @@ impl Session {
                     if !self.has_cap(c) {
                         self.caps.push(c.to_string());
                     }
-                    if c.eq_ignore_ascii_case("sasl") && want_sasl && !self.registered {
+                    if c.eq_ignore_ascii_case("sasl")
+                        && want_sasl
+                        && self.sasl_requested
+                        && !self.registered
+                    {
                         start_sasl = true;
                     }
                 }
