@@ -15,7 +15,12 @@ mkdir -p "$tools" "$appdir"
 
 fetch() { [ -x "$tools/$1" ] || { curl -fsSL -o "$tools/$1" "$2"; chmod +x "$tools/$1"; }; }
 fetch linuxdeploy "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-$arch.AppImage"
-fetch linuxdeploy-plugin-gtk.sh "https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gtk/master/linuxdeploy-plugin-gtk.sh"
+# The plugin is pinned to a commit. linuxdeploy only publishes a rolling
+# "continuous" build; set LINUXDEPLOY_SHA256 to require a known checksum.
+fetch linuxdeploy-plugin-gtk.sh "https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gtk/7a3fbc31a9e5075073ff8790f26effbac5f84453/linuxdeploy-plugin-gtk.sh"
+if [ -n "${LINUXDEPLOY_SHA256:-}" ]; then
+  echo "$LINUXDEPLOY_SHA256  $tools/linuxdeploy" | sha256sum -c -
+fi
 
 cd "$top"
 cargo build --release --locked

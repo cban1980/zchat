@@ -36,7 +36,7 @@ fi
 
 mkdir -p "$prefix"
 # bin/zchat-core is a relative symlink into lib/zchat: copy it as a link.
-(cd "$here" && tar -cf - bin lib share) | (cd "$prefix" && tar -xf -)
+(cd "$here" && tar -cf - bin lib share) | (cd "$prefix" && tar --no-same-owner -xf -)
 gtk-update-icon-cache -qtf "$prefix/share/icons/hicolor" 2>/dev/null || true
 update-desktop-database -q "$prefix/share/applications" 2>/dev/null || true
 echo "zchat installed into $prefix"
