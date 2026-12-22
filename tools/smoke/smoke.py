@@ -1,0 +1,510 @@
+#!/usr/bin/env python3
+"""GUI smoke runner for zchat — fully offscreen.
+
+Launches target/debug/zchat with isolated HOME/XDG dirs (mktemp — never the
+real ~/.config/zchat) against fakeircd, on GTK's **broadway** backend: a
+private `gtk4-broadwayd :N` in the sandbox's XDG_RUNTIME_DIR, so no window is
+ever opened on the user's Wayland session (nothing can steal focus). zchat is
+driven by a startup Ruby script (tools/smoke/smoke_script.rb: commands arrive
+as "!smoke …" PRIVMSGs from the fake server). Screenshots are taken by loading
+http://127.0.0.1:<8080+N>/ in a headless browser (Edge / Chromium / Chrome,
+throwaway profile); without one, screenshots are skipped and only logs/state
+are checked. stderr is scanned for GTK warnings / criticals / panics. Only
+PIDs started here are killed.
+
+It never synthesizes input (no wtype / ydotool / uinput / hyprctl dispatch).
+
+By default zchat runs on a private D-Bus session without service activation
+(dbus-run-session), so it can't collide with a zchat you have open, starts no
+portals and puts no icon in your tray. Scenarios marked user_bus (the tray
+check) use your session bus; they refuse if a zchat instance already owns the
+app id there. --no-user-bus skips them.
+
+    tools/smoke.sh                      # all scenarios
+    tools/smoke.sh main prefs-layout    # some
+    tools/smoke.sh --list
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools" / "fakeircd"))
+from fakeircd import FakeIrcd  # noqa: E402
+
+APP_ID = "io.github.cban1980.zchat"
+SCRIPT = Path(__file__).with_name("smoke_script.rb")
+
+# Noise caused by the isolated test environment, not by zchat.
+ENV_NOISE_RX = re.compile(r"xdg-desktop-portal|org\.a11y\.atspi|RealtimeKit|ServiceUnknown|"
+                          r"Unable to register the application|accessibility bus|gdk_frame_timings_submitted")
+WARN_RX = re.compile(r"(Gtk|Gdk|GLib|GLib-GObject|Adwaita|Pango|GLib-GIO)-(WARNING|CRITICAL)|"
+                     r"\bpanicked\b|RUST_BACKTRACE|\bERROR\b|Segmentation|\[script error", re.I)
+
+CHANNELS = [
+    {"name": "#test", "topic": "Smoke test channel — https://example.org ✓ 🦀",
+     "members": ["@ChanServ", "@smokebot", "alice", "+bob", "carol", "%dave"],
+     "bans": ["*!*@spam.example", "troll!*@*"], "modes": "+nt"},
+    {"name": "#second", "topic": "Second channel", "members": ["alice", "erin"]},
+]
+CHANNELS_B = [{"name": "#beta", "topic": "On the beta network", "members": ["@betabot", "zed"]}]
+
+PRIVATE_BUS_CONF = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:tmpdir=/tmp</listen>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+"""
+
+# name -> dict(config overrides, steps). A step is (command, screenshot-name | None, settle secs).
+SCENARIOS = {
+    "main": {"steps": [
+        ("rb:[RUBY_VERSION, RUBY_PLATFORM, Zchat::VERSION]", None, 0.2),
+        ("/buffer #test", "main-test-channel", 1.0),
+        ("/whois alice", "whois-in-current-window", 1.5),
+        ("/buffer #beta", "second-network-channel", 1.0),
+        ("/smokeinfo", None, 0.3),
+    ], "inject": True},
+    "light-theme": {"config": {"appearance": {"theme": "light"}},
+                    "steps": [("/buffer #test", "light-theme", 1.0)]},
+    "modern-style": {"config": {"layout": {"style": "modern"}},
+                     "steps": [("/buffer #test", "layout-modern", 1.0)]},
+    "prefs-general": {"steps": [("/prefs", "prefs-general", 1.2)]},
+    "prefs-appearance": {"steps": [("/prefs appearance", "prefs-appearance", 1.2)]},
+    "prefs-layout": {"steps": [("/prefs layout", "prefs-layout", 1.2)]},
+    "prefs-behavior": {"steps": [("/prefs behavior", "prefs-behavior", 1.2)]},
+    "prefs-logging": {"steps": [("/prefs logging", "prefs-logging-scripts", 1.2)]},
+    "prefs-menus": {"steps": [("/prefs menus", "prefs-menus", 1.2)]},
+    "prefs-networks": {"steps": [("/prefs networks", "prefs-networks", 1.2)]},
+    "editnet": {"steps": [("/editnet alpha", "editnet-alpha", 1.5)]},
+    "chanset": {"steps": [("/buffer #test", None, 0.5), ("/chanset #test", "chanset-channel", 2.0)]},
+    "chanset-members": {"steps": [("/buffer #test", None, 0.5),
+                                  ("/chanset #test members", "chanset-members", 2.5)]},
+    "chanset-autoop": {"steps": [("/autoop add alice o #test", None, 0.5),
+                                 ("/chanset #test autoop", "chanset-autoop", 2.0)]},
+    "chanset-bans": {"steps": [("/chanset #test bans", "chanset-bans", 2.0)]},
+    "core-setup": {"steps": [("/core", "bouncer-core-dialog", 1.5)]},
+    "scripts": {"steps": [("/scripts", "scripts-command", 1.0)]},
+    "chanlist": {"steps": [("/list", "channel-list", 1.5)]},
+    "help": {"steps": [("/help", "help", 1.0)]},
+    "statusfile": {"config": {"behavior": {"tray_icon": True}},
+                   "steps": [("/buffer #second", None, 1.0)]},
+    "tray": {"user_bus": True, "config": {"behavior": {"tray_icon": True}},
+             "steps": [("/buffer #test", None, 0.5)], "check_tray": True},
+}
+
+
+def toml_value(v):
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return str(v)
+    if isinstance(v, str):
+        return json.dumps(v)
+    if isinstance(v, list):
+        return "[" + ", ".join(toml_value(x) for x in v) + "]"
+    raise TypeError(v)
+
+
+def zchat_config(sb: Path, alpha_port: int, beta_port: int, beta_host: str, over: dict) -> str:
+    appearance = {"theme": "dark"}
+    appearance.update(over.get("appearance", {}))
+    layout = over.get("layout", {})
+    behavior = {"tray_icon": False, "close_to_tray": False, "notify_on_highlight": False,
+                "notify_on_private": False, "beep_on_highlight": False, "autoconnect": True}
+    behavior.update(over.get("behavior", {}))
+    out = ["[identity]", 'nick = "zq"', 'alt_nicks = ["zq_"]', 'username = "zqu"', 'realname = "Smoke Tester"', ""]
+    out.append("[appearance]")
+    out += [f"{k} = {toml_value(v)}" for k, v in appearance.items()]
+    if layout:
+        out.append("[appearance.layout]")
+        out += [f"{k} = {toml_value(v)}" for k, v in layout.items()]
+    out.append("\n[behavior]")
+    out += [f"{k} = {toml_value(v)}" for k, v in behavior.items()]
+    out += ["\n[logging]", "enabled = true", f'directory = {json.dumps(str(sb / "logs"))}']
+    out += ["\n[scripting]", "enabled = true", "autoload = true", f'directory = {json.dumps(str(sb / "scripts"))}']
+    for name, port, host, chans in (("alpha", alpha_port, "127.0.0.1", ["#test", "#second"]),
+                                    ("beta", beta_port, beta_host, ["#beta"])):
+        out += ["\n[[networks]]", f'name = "{name}"', "autoconnect = true", "auto_reconnect = false",
+                "autojoin_delay_secs = 0", f"autojoin = {toml_value(chans)}",
+                "[[networks.servers]]", f'host = "{host}"', f"port = {port}", "tls = false"]
+    return "\n".join(out) + "\n"
+
+
+BROWSERS = ("microsoft-edge-stable", "microsoft-edge", "chromium", "chromium-browser", "google-chrome-stable",
+            "google-chrome")
+
+
+def find_browser():
+    for b in BROWSERS:
+        p = shutil.which(b)
+        if p:
+            return p
+    return None
+
+
+def free_display() -> int:
+    """A broadway display number whose HTTP port (8080+N) is free."""
+    import socket as _s
+    for n in range(40, 99):
+        s = _s.socket()
+        try:
+            s.bind(("127.0.0.1", 8080 + n))
+            return n
+        except OSError:
+            continue
+        finally:
+            s.close()
+    raise RuntimeError("no free broadway display")
+
+
+def descendants(pid: int) -> list:
+    out, todo = [], [pid]
+    while todo:
+        p = todo.pop()
+        for task in Path(f"/proc/{p}/task").glob("*"):
+            try:
+                kids = (task / "children").read_text().split()
+            except OSError:
+                kids = []
+            for k in kids:
+                out.append(int(k))
+                todo.append(int(k))
+    return out
+
+
+def png_luminance(path: Path) -> float | None:
+    """Mean relative luminance (0..1) of an 8-bit RGB/RGBA PNG (stdlib only)."""
+    import struct
+    import zlib
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    pos, idat, w = 8, b"", 0
+    while pos < len(data):
+        ln, typ = struct.unpack(">I4s", data[pos:pos + 8])
+        chunk = data[pos + 8:pos + 8 + ln]
+        if typ == b"IHDR":
+            w, h, depth, ctype, _, _, interlace = struct.unpack(">IIBBBBB", chunk)
+            if depth != 8 or ctype not in (2, 6) or interlace:
+                return None
+            bpp = 3 if ctype == 2 else 4
+        elif typ == b"IDAT":
+            idat += chunk
+        pos += 12 + ln
+    raw = zlib.decompress(idat)
+    stride = w * bpp
+    prev = bytearray(stride)
+    total = n = 0
+    for y in range(h):
+        f = raw[y * (stride + 1)]
+        line = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for x in range(stride):
+            a = line[x - bpp] if x >= bpp else 0
+            b = prev[x]
+            c = prev[x - bpp] if x >= bpp else 0
+            if f == 1:
+                line[x] = (line[x] + a) & 255
+            elif f == 2:
+                line[x] = (line[x] + b) & 255
+            elif f == 3:
+                line[x] = (line[x] + (a + b) // 2) & 255
+            elif f == 4:
+                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        if y % 5 == 0:
+            for x in range(0, stride, bpp * 5):
+                r, g, b_ = line[x], line[x + 1], line[x + 2]
+                if r == g == b_ == 255:  # broadway's empty white backdrop
+                    continue
+                total += 0.2126 * r + 0.7152 * g + 0.0722 * b_
+                n += 1
+        prev = line
+    return round(total / n / 255, 3) if n else 1.0
+
+
+class Runner:
+    def __init__(self, out: Path, binary: Path, verbose=False):
+        self.out = out
+        self.binary = binary
+        self.browser = find_browser()
+        self.verbose = verbose
+        self.results = []
+
+    def log(self, *a):
+        print("[smoke]", *a, file=sys.stderr, flush=True)
+
+    def run(self, name: str, sc: dict) -> dict:
+        res = {"scenario": name, "screenshots": [], "acks": {}, "warnings": [], "status": "ok", "notes": []}
+        sb = Path(tempfile.mkdtemp(prefix=f"zchat-smoke-{name}-"))
+        for d in ("home", "config/zchat", "data", "runtime", "cache", "scripts", "logs"):
+            (sb / d).mkdir(parents=True, exist_ok=True)
+        os.chmod(sb / "runtime", 0o700)
+        shutil.copy(SCRIPT, sb / "scripts" / "smoke.rb")
+
+        irc = FakeIrcd(log_path=str(sb / "irc.jsonl"))
+        alpha = irc.add_network("alpha", [("127.0.0.1", 0, False)], channels=CHANNELS,
+                                whois={"alice": {"account": "alice", "realname": "Alice Liddell"}})
+        try:
+            import socket as _s
+            t = _s.socket(_s.AF_INET6)
+            t.bind(("::1", 0))
+            t.close()
+            beta_host = "::1"
+        except OSError:
+            beta_host = "127.0.0.1"
+        beta = irc.add_network("beta", [(beta_host, 0, False)], channels=CHANNELS_B)
+        irc.start()
+        cfg = zchat_config(sb, alpha.ports[0], beta.ports[0], beta_host, sc.get("config", {}))
+        (sb / "config" / "zchat" / "config.toml").write_text(cfg)
+
+        env = dict(os.environ)
+        real_runtime = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+        for k in ("WAYLAND_DISPLAY", "DISPLAY", "WAYLAND_SOCKET", "HYPRLAND_INSTANCE_SIGNATURE"):
+            env.pop(k, None)
+        disp = free_display()
+        env.update({
+            "HOME": str(sb / "home"), "XDG_CONFIG_HOME": str(sb / "config"), "XDG_DATA_HOME": str(sb / "data"),
+            "XDG_CACHE_HOME": str(sb / "cache"), "XDG_RUNTIME_DIR": str(sb / "runtime"),
+            "GDK_BACKEND": "broadway", "BROADWAY_DISPLAY": f":{disp}",
+            "RUST_LOG": "info", "RUST_BACKTRACE": "1", "G_MESSAGES_DEBUG": "",
+        })
+        bwd_log = open(sb / "broadwayd.log", "wb")
+        bwd = subprocess.Popen([shutil.which("gtk4-broadwayd") or "broadwayd", f":{disp}"], env=env,
+                               stdin=subprocess.DEVNULL, stdout=bwd_log, stderr=bwd_log, start_new_session=True)
+        self.url = f"http://127.0.0.1:{8080 + disp}/"
+        for _ in range(50):
+            if any(p.name.startswith("broadway") for p in (sb / "runtime").iterdir()):
+                break
+            time.sleep(0.1)
+        user_bus = sc.get("user_bus", False)
+        if user_bus:
+            env.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={real_runtime}/bus")
+            owned = subprocess.run(["busctl", "--user", "status", APP_ID], capture_output=True).returncode == 0
+            if owned:
+                res.update(status="skipped", notes=["a zchat instance already owns the app id on the user bus"])
+                irc.stop()
+                self.kill(bwd, {bwd.pid})
+                return res
+            argv = [str(self.binary)]
+        else:
+            # A private bus with *no* service activation: otherwise it would
+            # start a second xdg-desktop-portal(-hyprland), at-spi etc.
+            # (portal-hyprland segfaults when it can't take the real session).
+            env.pop("DBUS_SESSION_BUS_ADDRESS", None)
+            env.update({"GDK_DEBUG": "no-portals", "GTK_A11Y": "none", "NO_AT_BRIDGE": "1",
+                        "GSETTINGS_BACKEND": "memory"})
+            buscfg = sb / "session-bus.conf"
+            buscfg.write_text(PRIVATE_BUS_CONF)
+            argv = ["dbus-run-session", f"--config-file={buscfg}", "--", str(self.binary)]
+
+        stderr_path = self.out / f"{name}.stderr.log"
+        errf = open(stderr_path, "wb")
+        self.log(f"{name}: launching on broadway :{disp} ({'user bus' if user_bus else 'private bus'})")
+        proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=errf, stderr=errf,
+                                start_new_session=True)
+        ours = {proc.pid}
+        try:
+            # Wait for IRC registration + autojoin on both networks.
+            alpha.wait_registered(timeout=25)
+            alpha.wait_sent(r"^JOIN .*#test", timeout=10)
+            try:
+                beta.wait_registered(timeout=10)
+            except AssertionError as e:
+                res["notes"].append(f"beta (IPv6 {beta_host}) did not register: {e}")
+            time.sleep(1.0)
+            # Server-side content for the screenshots.
+            alpha.user_msg("alice", "#test", "hello zq! ✨ some **text** with a link https://example.org")
+            alpha.user_msg("bob", "#test", "\x02bold\x02 \x0304red\x03 \x1ditalic\x1d mIRC formatting")
+            alpha.user_msg("carol", "#test", "zq: this line should be a highlight")
+            alpha.user_msg("carol", "#test", "\x01ACTION waves at everyone\x01")
+            alpha.inject(b":latin!l@old.client PRIVMSG #test :r\xe4ksm\xf6rg\xe5s (latin-1 bytes)")
+            alpha.user_join("frank", "#test")
+            beta.user_msg("zed", "#beta", "message on the beta network (IPv6)")
+            time.sleep(0.5)
+            for i, (cmd, shot, settle) in enumerate(sc["steps"], 1):
+                m = alpha.mark()
+                alpha.user_msg("smokebot", "#test", f"!smoke {i} {cmd}")
+                try:
+                    ack = alpha.wait_sent(rf"^NOTICE smokebot :ack {i} ", timeout=8, since=m)
+                    res["acks"][cmd] = ack.split(f"ack {i} ", 1)[1]
+                except AssertionError:
+                    res["acks"][cmd] = None
+                    res["notes"].append(f"no ack for {cmd!r} (Ruby script not running?)")
+                    res["status"] = "fail"
+                time.sleep(settle)
+                if shot:
+                    res["screenshots"].append(self.screenshot(proc.pid, ours, shot, name))
+            if sc.get("check_tray"):
+                res["tray"] = self.tray_items(proc.pid, ours)
+            status = sb / "runtime" / "zchat" / "status.json"
+            res["status_json"] = status.read_text() if status.exists() else None
+            res["irc_sent_by_client"] = [l for l in alpha.sent() if not l.startswith(("PONG", "PING"))][-40:]
+            if proc.poll() is not None:
+                res["status"] = "fail"
+                res["notes"].append(f"zchat exited early with {proc.returncode}")
+        except AssertionError as e:
+            res["status"] = "fail"
+            res["notes"].append(str(e)[:1500])
+        finally:
+            self.kill(proc, ours)
+            self.kill(bwd, {bwd.pid})
+            errf.close()
+            bwd_log.close()
+            irc.stop()
+        text = stderr_path.read_text(errors="replace")
+        hits = [l for l in text.splitlines() if WARN_RX.search(l)]
+        res["warnings"] = [l for l in hits if not ENV_NOISE_RX.search(l)][:60]
+        res["env_noise"] = len(hits) - len([l for l in hits if not ENV_NOISE_RX.search(l)])
+        res["stderr"] = str(stderr_path)
+        if any("panicked" in w for w in res["warnings"]):
+            res["status"] = "fail"
+        logs = sorted(str(p.relative_to(sb)) for p in (sb / "logs").rglob("*") if p.is_file())
+        res["chat_logs"] = logs
+        if os.environ.get("ZCHAT_KEEP_TMP"):
+            res["sandbox"] = str(sb)
+        else:
+            shutil.rmtree(sb, ignore_errors=True)
+        return res
+
+    def _browser_shot(self, png: Path, timeout_ms: int) -> str:
+        prof = Path(tempfile.mkdtemp(prefix="zchat-smoke-browser-"))
+        argv = [self.browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+                "--disable-extensions", "--disable-sync", "--hide-scrollbars", f"--user-data-dir={prof}",
+                "--window-size=1400,900", f"--timeout={timeout_ms}", f"--screenshot={png}", self.url]
+        benv = {k: v for k, v in os.environ.items()
+                if k not in ("WAYLAND_DISPLAY", "DISPLAY", "DBUS_SESSION_BUS_ADDRESS")}
+        note = ""
+        try:
+            b = subprocess.Popen(argv, env=benv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+            try:
+                b.wait(30)
+            except subprocess.TimeoutExpired:
+                note = "browser timed out"
+            self.kill(b, {b.pid})
+        finally:
+            shutil.rmtree(prof, ignore_errors=True)
+        return note
+
+    def screenshot(self, pid, ours, shot, scenario):
+        """Broadway only pushes frames while a browser is attached, so the first
+        page load can show a stale or blank frame: load once to wake the frame
+        clock, then capture (retrying while the page is still blank)."""
+        entry = {"name": shot, "path": None, "luminance": None, "note": ""}
+        if not self.browser:
+            entry["note"] = "no headless browser; screenshot skipped"
+            return entry
+        png = self.out / f"{scenario}--{shot}.png"
+        warm = self.out / f".warm-{scenario}.png"
+        self._browser_shot(warm, 1500)
+        warm.unlink(missing_ok=True)
+        for attempt in range(3):
+            entry["note"] = self._browser_shot(png, 3000)
+            lum = png_luminance(png) if png.exists() else None
+            if lum is not None and lum < 0.97:
+                break
+        if png.exists():
+            entry["path"] = str(png)
+            entry["luminance"] = png_luminance(png)
+        else:
+            entry["note"] = entry["note"] or "browser produced no screenshot"
+        return entry
+
+    def tray_items(self, pid, ours):
+        out = subprocess.run(["busctl", "--user", "--json=short", "get-property", "org.kde.StatusNotifierWatcher",
+                              "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher",
+                              "RegisteredStatusNotifierItems"], capture_output=True, text=True)
+        try:
+            items = json.loads(out.stdout)["data"]
+        except Exception:
+            return {"error": out.stderr.strip() or out.stdout.strip()}
+        ours.update(descendants(pid))
+        mine = []
+        for it in items:
+            svc = it.split("/", 1)[0]
+            r = subprocess.run(["busctl", "--user", "--json=short", "call", "org.freedesktop.DBus", "/",
+                                "org.freedesktop.DBus", "GetConnectionUnixProcessID", "s", svc],
+                               capture_output=True, text=True)
+            try:
+                if json.loads(r.stdout)["data"][0] in ours:
+                    mine.append(it)
+            except Exception:
+                pass
+        return {"registered_items": len(items), "ours": mine}
+
+    def kill(self, proc, ours):
+        ours.update(descendants(proc.pid))
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            alive = [p for p in ours if Path(f"/proc/{p}").exists()]
+            if not alive:
+                break
+            for p in alive:
+                try:
+                    os.kill(p, sig)
+                except ProcessLookupError:
+                    pass
+            try:
+                proc.wait(3)
+            except subprocess.TimeoutExpired:
+                pass
+            time.sleep(0.3)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="zchat GUI smoke runner")
+    ap.add_argument("scenarios", nargs="*")
+    ap.add_argument("--out", default=os.environ.get("SMOKE_OUT") or str(ROOT / "target" / "smoke"))
+    ap.add_argument("--binary", default=str(ROOT / "target" / "debug" / "zchat"))
+    ap.add_argument("--no-user-bus", action="store_true", help="skip scenarios that need the user session bus")
+    ap.add_argument("--list", action="store_true")
+    a = ap.parse_args()
+    if a.list:
+        for k, v in SCENARIOS.items():
+            print(f"{k:18} {', '.join(s[0] for s in v['steps'])}")
+        return 0
+    for tool in ("gtk4-broadwayd", "dbus-run-session"):
+        if not shutil.which(tool):
+            print(f"smoke: {tool} not found", file=sys.stderr)
+            return 2
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    names = a.scenarios or list(SCENARIOS)
+    r = Runner(out, Path(a.binary))
+    results = []
+    for n in names:
+        sc = SCENARIOS[n]
+        if sc.get("user_bus") and a.no_user_bus:
+            results.append({"scenario": n, "status": "skipped", "notes": ["--no-user-bus"]})
+            continue
+        res = r.run(n, sc)
+        results.append(res)
+        shots = ", ".join(f"{s['name']}(L={s['luminance']})" for s in res.get("screenshots", []))
+        r.log(f"{n}: {res['status']} warnings={len(res.get('warnings', []))} {shots}")
+    (out / "results.json").write_text(json.dumps(results, indent=2, ensure_ascii=False))
+    print(str(out / "results.json"))
+    return 0 if all(x["status"] in ("ok", "skipped") for x in results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
