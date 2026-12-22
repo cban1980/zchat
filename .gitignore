@@ -17,3 +17,7 @@
 /build-flatpak/
 /.flatpak-builder/
 /packaging/flatpak/cargo-sources.json
+
+# Python bytecode (tests/integration, tools/)
+__pycache__/
+*.pyc
