@@ -50,6 +50,7 @@ zchat reads `~/.config/zchat/config.toml`. A complete default file is written on
 | `[behavior]` | `autoconnect`, `default_network`, `show_joins_parts`, `show_quits`, `show_nick_changes`, `server_notices_to_status`, `open_query_on_privmsg`, `highlight_words`, `highlight_ignore_nicks`, `notify_on_highlight`, `notify_on_private`, `beep_on_highlight`, `ignore` (nicks or `nick!user@host` globs), `ctcp_version_reply`, `reply_to_ctcp`, `completion_suffix`, `tray_icon`, `close_to_tray`, `save_adhoc_servers`, `replace_emoji_shortcodes`, `show_emoji_button`, `input_history_size`, `auto_away_minutes` |
 | `[logging]` | `enabled`, `directory` (empty = `~/.local/share/zchat/logs`), `timestamp_format`, `log_status_buffer` |
 | `[scripting]` | `enabled`, `directory` (empty = `~/.config/zchat/scripts`), `autoload` |
+| `[core]` | Bouncer mode: `enabled`, `host`, `port`, `user`, `auth` (`key` / `password`), `identity_file`, `save_password` (keyring), `remote_path`, `backlog_lines`, `ssh_args`, `setup_hint` — see [docs/bouncer-setup.md](docs/bouncer-setup.md) |
 | `[menus]` | Right-click menu items — see [Right-click menus](#right-click-menus) |
 | `[[networks]]` | One table per network — see below |
 
@@ -209,9 +210,9 @@ Auto-op lists are **per channel** and stored per network (`[[networks.auto_modes
 
 `zchat-core` is a small headless program that runs on a server, stays connected to your networks, and keeps backlog while zchat is closed — like a Quassel core. zchat talks to it over SSH, so there is nothing to expose to the internet.
 
-**Setup from the client:** main menu → **Bouncer Core…** (or `/core`). Enter host, port, user and identity file, then **Set Up Core on Server…**. zchat uploads a static `zchat-core`, optionally copies your networks and identity, installs a systemd user service and starts it. **Test Connection** checks an existing setup. From a terminal: `zchat --setup-core [--copy-networks]` and `zchat --test-core`.
+**Setup:** main menu → **Bouncer…**, Preferences → **Bouncer**, or `/core` opens a step-by-step assistant. Enter the server address (`user@host:port`). zchat tries your existing SSH keys, can create a key for you and install it with your password once, or logs in with a password each time (optionally saved in the desktop keyring). It shows the server's fingerprint on first contact, then uploads a static `zchat-core`, installs a systemd user service (and enables lingering, or tells you the `sudo` command), and copies your networks. **See [docs/bouncer-setup.md](docs/bouncer-setup.md) for the full how-to, troubleshooting and removal.** From a terminal: `zchat --setup-core [--copy-networks] [--password]` and `zchat --test-core`.
 
-So the core keeps running when you are logged out of the server, enable lingering there once: `sudo loginctl enable-linger $USER`.
+Preferences → Bouncer shows the live status (attached, core version, networks, uptime) and has buttons to update the core, start/stop/restart its service, view its log and detach. When the core's version differs from zchat's, zchat offers **Update Core**.
 
 When the bouncer is enabled, zchat attaches on start, replays the backlog (`backlog_lines`, default 1000), restores channels, members and topics, and lists mentions and private messages you missed. Network and identity changes made in Preferences are sent to the core. `/detach` closes the client and leaves the core connected.
 

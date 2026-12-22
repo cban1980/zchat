@@ -42,7 +42,10 @@ pub fn install(app: &adw::Application) {
 /// The window to put a dialog over, waiting for one to exist at startup.
 async fn parent(app: &adw::Application) -> Option<gtk::Window> {
     for _ in 0..100 {
-        if let Some(w) = app.active_window().or_else(|| app.windows().first().cloned()) {
+        if let Some(w) = app
+            .active_window()
+            .or_else(|| app.windows().first().cloned())
+        {
             return Some(w);
         }
         glib::timeout_future(std::time::Duration::from_millis(100)).await;
@@ -53,7 +56,10 @@ async fn parent(app: &adw::Application) -> Option<gtk::Window> {
 async fn ask(app: &adw::Application, req: &Request) -> Option<Reply> {
     let window = parent(app).await;
     let prompt = req.prompt.trim().to_string();
-    let target = req.target.rsplit_once(':').map_or(req.target.as_str(), |t| t.0);
+    let target = req
+        .target
+        .rsplit_once(':')
+        .map_or(req.target.as_str(), |t| t.0);
 
     let alert = adw::AlertDialog::new(None, None);
     alert.set_body_use_markup(false);

@@ -84,7 +84,9 @@ pub async fn run(
         // again and again): wait until the user retries.
         let (msg, delay) = if auth_failed {
             (
-                format!("{reason} — not retrying; fix the login in Bouncer settings, then Reconnect"),
+                format!(
+                    "{reason} — not retrying; fix the login in Bouncer settings, then Reconnect"
+                ),
                 24 * 3600,
             )
         } else {
@@ -117,16 +119,17 @@ async fn session(
         return (false, format!("{e} (Bouncer settings)"), true);
     }
     let remote = format!("{} attach", link.remote_bin());
-    let mut child = match tokio::process::Command::from(sshauth::command(link, &remote, None, false))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-    {
-        Ok(c) => c,
-        Err(e) => return (false, format!("Could not run ssh: {e}"), false),
-    };
+    let mut child =
+        match tokio::process::Command::from(sshauth::command(link, &remote, None, false))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+        {
+            Ok(c) => c,
+            Err(e) => return (false, format!("Could not run ssh: {e}"), false),
+        };
     let mut stdin = child.stdin.take().expect("piped");
     let mut lines = BufReader::new(child.stdout.take().expect("piped")).lines();
     let mut stderr = child.stderr.take().expect("piped");
