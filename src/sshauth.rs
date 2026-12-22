@@ -27,8 +27,9 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{expand_tilde, Config, CoreAuth, CoreLink};
+use crate::config::{Config, CoreAuth, CoreLink};
 use crate::platform;
+use crate::util::expand_tilde;
 
 // Windows: std has no Unix sockets, so the askpass channel is a loopback TCP
 // socket. It is just as private in practice: every request must carry the
@@ -91,9 +92,6 @@ impl PromptKind {
         } else {
             PromptKind::Other
         }
-    }
-    pub fn is_secret(self) -> bool {
-        !matches!(self, PromptKind::HostKey | PromptKind::Confirm)
     }
 }
 
@@ -1012,7 +1010,6 @@ mod tests {
             PromptKind::of("Verification code: ", None),
             PromptKind::Other
         );
-        assert!(!PromptKind::HostKey.is_secret());
     }
 
     #[test]

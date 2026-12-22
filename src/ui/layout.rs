@@ -35,15 +35,17 @@ pub fn expand(fmt: &str, vars: &HashMap<&str, String>) -> String {
     out
 }
 
-fn esc(s: &str) -> String {
-    glib::markup_escape_text(s).to_string()
-}
+use super::esc;
 
 fn span(color: &str, text: &str) -> String {
     if text.is_empty() {
         String::new()
     } else if super::theme::valid_color(color) {
-        format!("<span foreground=\"{}\">{}</span>", esc(color.trim()), esc(text))
+        format!(
+            "<span foreground=\"{}\">{}</span>",
+            esc(color.trim()),
+            esc(text)
+        )
     } else {
         esc(text)
     }
@@ -58,10 +60,20 @@ fn span(color: &str, text: &str) -> String {
 pub(super) fn build_panes(state: &Shared) {
     let (layout_box, buf_pane, nick_pane, chat, lay) = {
         let st = state.borrow();
-        (st.w.layout_box.clone(), st.w.buf_pane.clone(), st.w.nick_pane.clone(), st.w.chat_box.clone(), st.config.appearance.layout.clone())
+        (
+            st.w.layout_box.clone(),
+            st.w.buf_pane.clone(),
+            st.w.nick_pane.clone(),
+            st.w.chat_box.clone(),
+            st.config.appearance.layout.clone(),
+        )
     };
     // Detach everything from the old tree.
-    for w in [buf_pane.upcast_ref::<gtk::Widget>(), nick_pane.upcast_ref(), chat.upcast_ref()] {
+    for w in [
+        buf_pane.upcast_ref::<gtk::Widget>(),
+        nick_pane.upcast_ref(),
+        chat.upcast_ref(),
+    ] {
         if let Some(p) = w.parent().and_downcast::<gtk::Paned>() {
             if p.start_child().as_ref() == Some(w) {
                 p.set_start_child(None::<&gtk::Widget>);
@@ -75,13 +87,29 @@ pub(super) fn build_panes(state: &Shared) {
     }
 
     // Innermost first: nick list next to the chat, buffer list outside it.
-    let side_panes = [(nick_pane.upcast::<gtk::Widget>(), lay.nicklist_position, "nicklist"), (buf_pane.upcast::<gtk::Widget>(), lay.buflist_position, "buflist")];
+    let side_panes = [
+        (
+            nick_pane.upcast::<gtk::Widget>(),
+            lay.nicklist_position,
+            "nicklist",
+        ),
+        (
+            buf_pane.upcast::<gtk::Widget>(),
+            lay.buflist_position,
+            "buflist",
+        ),
+    ];
     let mut cur: gtk::Widget = chat.upcast();
     for (pane, side, which) in side_panes {
         let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
         paned.set_wide_handle(false);
         paned.add_css_class("zpane");
-        let width = if which == "buflist" { lay.buflist_width } else { lay.nicklist_width }.clamp(80, 800);
+        let width = if which == "buflist" {
+            lay.buflist_width
+        } else {
+            lay.nicklist_width
+        }
+        .clamp(80, 800);
         match side {
             Side::Left => {
                 paned.set_start_child(Some(&pane));
@@ -111,7 +139,10 @@ pub(super) fn build_panes(state: &Shared) {
                         if total > w + 100 {
                             p.set_position(total - w);
                         } else if tries < 40 {
-                            glib::timeout_add_local_once(std::time::Duration::from_millis(25), move || place(p, w, tries + 1));
+                            glib::timeout_add_local_once(
+                                std::time::Duration::from_millis(25),
+                                move || place(p, w, tries + 1),
+                            );
                         }
                     }
                     // Use the current (possibly dragged) width.
@@ -119,7 +150,11 @@ pub(super) fn build_panes(state: &Shared) {
                         .try_borrow()
                         .map(|st| {
                             let l = &st.config.appearance.layout;
-                            if which == "buflist" { l.buflist_width } else { l.nicklist_width }
+                            if which == "buflist" {
+                                l.buflist_width
+                            } else {
+                                l.nicklist_width
+                            }
                         })
                         .unwrap_or(width)
                         .clamp(80, 800);
@@ -135,7 +170,11 @@ pub(super) fn build_panes(state: &Shared) {
             }
             let w = match side {
                 Side::Left => p.position(),
-                Side::Right => p.end_child().map(|c| c.width()).filter(|w| *w > 0).unwrap_or(p.width() - p.position()),
+                Side::Right => p
+                    .end_child()
+                    .map(|c| c.width())
+                    .filter(|w| *w > 0)
+                    .unwrap_or(p.width() - p.position()),
             };
             if !(60..=1200).contains(&w) {
                 return;
@@ -164,10 +203,12 @@ pub(super) fn apply_visibility(state: &Shared) {
     let lay = &st.config.appearance.layout;
     let is_chan = st.cur().map(|b| b.kind) == Some(BufKind::Channel);
     st.w.buf_pane.set_visible(lay.show_buflist);
-    st.w.nick_pane.set_visible(st.config.appearance.show_user_list && is_chan);
+    st.w.nick_pane
+        .set_visible(st.config.appearance.show_user_list && is_chan);
     st.w.status_bar.set_visible(lay.show_status_bar);
     st.w.buflist_button.set_active(lay.show_buflist);
-    st.w.members_button.set_active(st.config.appearance.show_user_list);
+    st.w.members_button
+        .set_active(st.config.appearance.show_user_list);
     st.w.members_button.set_sensitive(is_chan);
     let weechat = lay.style == UiStyle::Weechat;
     if weechat {
@@ -186,7 +227,9 @@ pub(super) fn wire_controls(state: &Shared) {
     let s = state.clone();
     bl.connect_toggled(move |b| {
         let changed = {
-            let Ok(mut st) = s.try_borrow_mut() else { return };
+            let Ok(mut st) = s.try_borrow_mut() else {
+                return;
+            };
             let l = &mut st.config.appearance.layout;
             let changed = l.show_buflist != b.is_active();
             l.show_buflist = b.is_active();
@@ -200,7 +243,9 @@ pub(super) fn wire_controls(state: &Shared) {
     let s = state.clone();
     ml.connect_toggled(move |b| {
         let changed = {
-            let Ok(mut st) = s.try_borrow_mut() else { return };
+            let Ok(mut st) = s.try_borrow_mut() else {
+                return;
+            };
             let changed = st.config.appearance.show_user_list != b.is_active();
             st.config.appearance.show_user_list = b.is_active();
             st.layout_dirty |= changed;
@@ -214,9 +259,13 @@ pub(super) fn wire_controls(state: &Shared) {
     // the status bar clock current.
     let weak = std::rc::Rc::downgrade(state);
     glib::timeout_add_seconds_local(2, move || {
-        let Some(s) = weak.upgrade() else { return glib::ControlFlow::Break };
+        let Some(s) = weak.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
         let save = {
-            let Ok(mut st) = s.try_borrow_mut() else { return glib::ControlFlow::Continue };
+            let Ok(mut st) = s.try_borrow_mut() else {
+                return glib::ControlFlow::Continue;
+            };
             std::mem::take(&mut st.layout_dirty)
         };
         if save {
@@ -237,21 +286,49 @@ pub(super) fn order_id(network: &str, buffer: &str) -> String {
 }
 
 fn sort_name(b: &Buffer) -> String {
-    b.name.trim_start_matches(['#', '&', '!', '+']).to_lowercase()
+    b.name
+        .trim_start_matches(['#', '&', '!', '+'])
+        .to_lowercase()
 }
 
-fn activity_key(b: &Buffer) -> (std::cmp::Reverse<u32>, std::cmp::Reverse<u32>, std::cmp::Reverse<u32>) {
-    let private = if b.kind == BufKind::Query { b.unread } else { 0 };
-    (std::cmp::Reverse(b.highlights), std::cmp::Reverse(private), std::cmp::Reverse(b.unread))
+fn activity_key(
+    b: &Buffer,
+) -> (
+    std::cmp::Reverse<u32>,
+    std::cmp::Reverse<u32>,
+    std::cmp::Reverse<u32>,
+) {
+    let private = if b.kind == BufKind::Query {
+        b.unread
+    } else {
+        0
+    };
+    (
+        std::cmp::Reverse(b.highlights),
+        std::cmp::Reverse(private),
+        std::cmp::Reverse(b.unread),
+    )
 }
 
 /// Buffer keys in display order.
 pub(super) fn ordered_keys(st: &State) -> Vec<String> {
     let lay = &st.config.appearance.layout;
-    let mut statuses: Vec<&Buffer> = st.buffers.values().filter(|b| b.kind == BufKind::Status && b.net != GLOBAL).collect();
+    let mut statuses: Vec<&Buffer> = st
+        .buffers
+        .values()
+        .filter(|b| b.kind == BufKind::Status && b.net != GLOBAL)
+        .collect();
     statuses.sort_by_key(|b| (b.order, b.net));
-    let mut children: Vec<&Buffer> = st.buffers.values().filter(|b| b.kind != BufKind::Status).collect();
-    let net_rank: HashMap<u32, usize> = statuses.iter().enumerate().map(|(i, b)| (b.net, i)).collect();
+    let mut children: Vec<&Buffer> = st
+        .buffers
+        .values()
+        .filter(|b| b.kind != BufKind::Status)
+        .collect();
+    let net_rank: HashMap<u32, usize> = statuses
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (b.net, i))
+        .collect();
     match lay.buflist_sort {
         BufSort::Number => children.sort_by_key(|b| (b.order, sort_name(b))),
         BufSort::Name => children.sort_by_key(|b| (sort_name(b), b.order)),
@@ -263,10 +340,20 @@ pub(super) fn ordered_keys(st: &State) -> Vec<String> {
             for s in &statuses {
                 out.push(bkey(s.net, &s.name));
                 // Stable sort keeps the chosen order inside each network.
-                out.extend(children.iter().filter(|c| c.net == s.net).map(|c| bkey(c.net, &c.name)));
+                out.extend(
+                    children
+                        .iter()
+                        .filter(|c| c.net == s.net)
+                        .map(|c| bkey(c.net, &c.name)),
+                );
             }
             // Children of networks without a status buffer (shouldn't happen).
-            out.extend(children.iter().filter(|c| !net_rank.contains_key(&c.net)).map(|c| bkey(c.net, &c.name)));
+            out.extend(
+                children
+                    .iter()
+                    .filter(|c| !net_rank.contains_key(&c.net))
+                    .map(|c| bkey(c.net, &c.name)),
+            );
         }
         BufGrouping::Flat => {
             out.extend(statuses.iter().map(|s| bkey(s.net, &s.name)));
@@ -283,8 +370,15 @@ pub(super) fn relayout_buflist(state: &Shared) {
     let (list, rows, current) = {
         let st = state.borrow();
         let keys = ordered_keys(&st);
-        let rows: Vec<gtk::ListBoxRow> = keys.iter().filter_map(|k| st.buffers.get(k).map(|b| b.row.clone())).collect();
-        (st.w.buffer_list.clone(), rows, st.buffers.get(&st.current).map(|b| b.row.clone()))
+        let rows: Vec<gtk::ListBoxRow> = keys
+            .iter()
+            .filter_map(|k| st.buffers.get(k).map(|b| b.row.clone()))
+            .collect();
+        (
+            st.w.buffer_list.clone(),
+            rows,
+            st.buffers.get(&st.current).map(|b| b.row.clone()),
+        )
     };
     let mut existing = Vec::new();
     let mut c = list.first_child();
@@ -292,7 +386,11 @@ pub(super) fn relayout_buflist(state: &Shared) {
         c = w.next_sibling();
         existing.push(w);
     }
-    let same = existing.len() == rows.len() && existing.iter().zip(&rows).all(|(a, b)| a == b.upcast_ref::<gtk::Widget>());
+    let same = existing.len() == rows.len()
+        && existing
+            .iter()
+            .zip(&rows)
+            .all(|(a, b)| a == b.upcast_ref::<gtk::Widget>());
     if !same {
         for w in &existing {
             list.remove(w);
@@ -315,7 +413,11 @@ fn hotlist_markup(_st: &State, b: &Buffer) -> String {
         parts.push(span(&c.hotlist_highlight, &b.highlights.to_string()));
     }
     if b.unread > 0 {
-        let col = if b.kind == BufKind::Query { &c.hotlist_private } else { &c.hotlist_message };
+        let col = if b.kind == BufKind::Query {
+            &c.hotlist_private
+        } else {
+            &c.hotlist_message
+        };
         parts.push(span(col, &b.unread.to_string()));
     }
     if b.low > 0 && b.kind != BufKind::Status {
@@ -324,7 +426,12 @@ fn hotlist_markup(_st: &State, b: &Buffer) -> String {
     if parts.is_empty() {
         String::new()
     } else {
-        format!("{}{}{}", span(&c.hotlist_low, "("), parts.join(","), span(&c.hotlist_low, ")"))
+        format!(
+            "{}{}{}",
+            span(&c.hotlist_low, "("),
+            parts.join(","),
+            span(&c.hotlist_low, ")")
+        )
     }
 }
 
@@ -379,23 +486,42 @@ pub(super) fn render_rows(state: &Shared) {
             .nets
             .get(&b.net)
             .and_then(|n| b.users.get(&n.nick.to_lowercase()))
-            .map(|u| u.chars().take_while(|c| "~&@%+".contains(*c)).collect::<String>())
+            .map(|u| crate::irc::members::prefix(u).to_string())
             .unwrap_or_default();
         let colors = super::theme::colors();
         let name_markup = match (b.kind, level_color(&st, b)) {
             (_, Some(col)) => format!("<b>{}</b>", span(&col, &name)),
-            (BufKind::Status, None) if b.net != GLOBAL && !st.connected(b.net) => span(&colors.hotlist_low, &name),
+            (BufKind::Status, None) if b.net != GLOBAL && !st.connected(b.net) => {
+                span(&colors.hotlist_low, &name)
+            }
             (BufKind::Channel, None) if !b.joined => span(&colors.hotlist_low, &name),
             _ => esc(&name),
         };
-        let indent = if b.kind != BufKind::Status && lay.buflist_grouping == BufGrouping::Tree { lay.buflist_indent.clone() } else { String::new() };
+        let indent = if b.kind != BufKind::Status && lay.buflist_grouping == BufGrouping::Tree {
+            lay.buflist_indent.clone()
+        } else {
+            String::new()
+        };
         let mut vars: HashMap<&str, String> = HashMap::new();
-        vars.insert("number", span(&colors.bar_dim, &format!("{:>width$}.", i + 1)));
+        vars.insert(
+            "number",
+            span(&colors.bar_dim, &format!("{:>width$}.", i + 1)),
+        );
         vars.insert("indent", esc(&indent));
         vars.insert("name", name_markup);
         vars.insert("short_name", esc(name.trim_start_matches('#')));
         vars.insert("network", esc(&st.net_name(b.net)));
-        vars.insert("nick_prefix", span(if colors.success.is_empty() { &colors.event } else { &colors.success }, &my_prefix));
+        vars.insert(
+            "nick_prefix",
+            span(
+                if colors.success.is_empty() {
+                    &colors.event
+                } else {
+                    &colors.success
+                },
+                &my_prefix,
+            ),
+        );
         vars.insert("hotlist", hotlist_markup(&st, b));
         vars.insert(
             "type",
@@ -417,7 +543,9 @@ pub(super) fn render_rows(state: &Shared) {
 /// loop iteration cause one redraw. With activity sorting, rows may move.
 pub(super) fn schedule(state: &Shared) {
     {
-        let Ok(mut st) = state.try_borrow_mut() else { return };
+        let Ok(mut st) = state.try_borrow_mut() else {
+            return;
+        };
         if st.layout_pending {
             return;
         }
@@ -427,7 +555,9 @@ pub(super) fn schedule(state: &Shared) {
     glib::idle_add_local_once(move || {
         let Some(s) = weak.upgrade() else { return };
         let by_activity = {
-            let Ok(mut st) = s.try_borrow_mut() else { return };
+            let Ok(mut st) = s.try_borrow_mut() else {
+                return;
+            };
             st.layout_pending = false;
             st.config.appearance.layout.buflist_sort == BufSort::Activity
         };
@@ -452,26 +582,69 @@ pub(super) fn update_status(state: &Shared) {
     let c = super::theme::colors();
     let keys = ordered_keys(&st);
     let Some(b) = st.cur() else { return };
-    let number = keys.iter().position(|k| *k == st.current).map(|i| i + 1).unwrap_or(0);
+    let number = keys
+        .iter()
+        .position(|k| *k == st.current)
+        .map(|i| i + 1)
+        .unwrap_or(0);
     let ns = st.nets.get(&b.net);
     let dim = |t: &str| span(&c.bar_dim, t);
     let mut vars: HashMap<&str, String> = HashMap::new();
-    vars.insert("time", esc(&zchat::util::format_local(zchat::util::now(), "%H:%M")));
+    vars.insert(
+        "time",
+        esc(&crate::util::format_local(crate::util::now(), "%H:%M")),
+    );
     vars.insert("number", esc(&number.to_string()));
     vars.insert(
         "buffer",
-        format!("<b>{}</b>", esc(&if b.kind == BufKind::Status { st.net_name(b.net) } else { b.name.clone() })),
+        format!(
+            "<b>{}</b>",
+            esc(&if b.kind == BufKind::Status {
+                st.net_name(b.net)
+            } else {
+                b.name.clone()
+            })
+        ),
     );
     vars.insert("network", esc(&st.net_name(b.net)));
     vars.insert("nick", esc(&st.nick(b.net)));
     vars.insert(
         "usermodes",
-        ns.filter(|n| !n.usermodes.is_empty()).map(|n| dim(&format!("({})", n.usermodes))).unwrap_or_default(),
+        ns.filter(|n| !n.usermodes.is_empty())
+            .map(|n| dim(&format!("({})", n.usermodes)))
+            .unwrap_or_default(),
     );
-    vars.insert("modes", if b.modes.is_empty() { String::new() } else { dim(&format!("({})", b.modes)) });
-    vars.insert("users", if b.kind == BufKind::Channel { dim(&format!("{{{}}}", b.users.len())) } else { String::new() });
-    vars.insert("away", if ns.is_some_and(|n| n.away) { span(&c.hotlist_low, " (away)") } else { String::new() });
-    vars.insert("lag", ns.and_then(|n| n.info.lag_ms).filter(|ms| *ms >= 500).map(|ms| dim(&format!("lag {:.1}s", ms as f64 / 1000.0))).unwrap_or_default());
+    vars.insert(
+        "modes",
+        if b.modes.is_empty() {
+            String::new()
+        } else {
+            dim(&format!("({})", b.modes))
+        },
+    );
+    vars.insert(
+        "users",
+        if b.kind == BufKind::Channel {
+            dim(&format!("{{{}}}", b.users.len()))
+        } else {
+            String::new()
+        },
+    );
+    vars.insert(
+        "away",
+        if ns.is_some_and(|n| n.away) {
+            span(&c.hotlist_low, " (away)")
+        } else {
+            String::new()
+        },
+    );
+    vars.insert(
+        "lag",
+        ns.and_then(|n| n.info.lag_ms)
+            .filter(|ms| *ms >= 500)
+            .map(|ms| dim(&format!(" lag {:.1}s", ms as f64 / 1000.0)))
+            .unwrap_or_default(),
+    );
     // [Act: 3,5,7] — buffers with activity, colored by level, by number.
     let act: Vec<String> = keys
         .iter()
@@ -481,10 +654,19 @@ pub(super) fn update_status(state: &Shared) {
             if *k == st.current {
                 return None;
             }
-            level_color(&st, b).filter(|_| b.highlights + b.unread > 0 || b.low > 0).map(|col| span(&col, &(i + 1).to_string()))
+            level_color(&st, b)
+                .filter(|_| b.highlights + b.unread > 0 || b.low > 0)
+                .map(|col| span(&col, &(i + 1).to_string()))
         })
         .collect();
-    vars.insert("hotlist", if act.is_empty() { String::new() } else { format!("{}{}{}", dim("[Act: "), act.join(&dim(",")), dim("]")) });
+    vars.insert(
+        "hotlist",
+        if act.is_empty() {
+            String::new()
+        } else {
+            format!("{}{}{}", dim("[Act: "), act.join(&dim(",")), dim("]"))
+        },
+    );
     // ${script:name} items from Zchat.status_item.
     let script_items = crate::scripting::status_items();
     for (k, v) in &script_items {

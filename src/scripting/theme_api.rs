@@ -88,7 +88,11 @@ fn str_list(v: Option<&Json>) -> Vec<String> {
     match v {
         Some(Json::Array(a)) => a
             .iter()
-            .map(|x| x.as_str().map(String::from).unwrap_or_else(|| x.to_string()))
+            .map(|x| {
+                x.as_str()
+                    .map(String::from)
+                    .unwrap_or_else(|| x.to_string())
+            })
             .collect(),
         _ => Vec::new(),
     }

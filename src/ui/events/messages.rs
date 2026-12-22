@@ -1,0 +1,433 @@
+//! Messages, notices, CTCP, invites, away and notify-list changes.
+
+use gtk::glib;
+
+use crate::automation::is_ignored;
+use crate::event::{AppEvent, ClientCommand, NetId};
+use crate::irc::is_channel;
+
+use super::*;
+
+/// A message of our own, echoed by the core (sent from another client,
+/// or replayed): print it as ours. True if `ev` was one.
+pub(super) fn echo_own(state: &Shared, net: NetId, ev: &AppEvent) -> bool {
+    if let AppEvent::Privmsg {
+        from, target, text, ..
+    }
+    | AppEvent::Notice {
+        from, target, text, ..
+    } = ev
+    {
+        if net != GLOBAL && !from.is_empty() && from.eq_ignore_ascii_case(&state.borrow().nick(net))
+        {
+            let notice = matches!(ev, AppEvent::Notice { .. });
+            match text
+                .strip_prefix("\x01ACTION ")
+                .map(|t| t.trim_end_matches('\x01'))
+            {
+                Some(act) => print(
+                    state,
+                    net,
+                    target,
+                    &[
+                        Part::T("✱", "action"),
+                        Part::Tab,
+                        Part::Nick(from),
+                        Part::T(" ", ""),
+                        Part::Body(act, "action"),
+                    ],
+                    false,
+                ),
+                None if notice => print(
+                    state,
+                    net,
+                    target,
+                    &[
+                        Part::T(&format!("→ -{target}-"), "notice"),
+                        Part::Tab,
+                        Part::Body(text, ""),
+                    ],
+                    false,
+                ),
+                None => print(
+                    state,
+                    net,
+                    target,
+                    &[Part::Nick(from), Part::Tab, Part::Body(text, "self")],
+                    false,
+                ),
+            }
+            return true;
+        }
+    }
+    false
+}
+
+pub(super) fn privmsg(cx: &Cx, ev: AppEvent) {
+    let Cx {
+        state,
+        net,
+        eaten,
+        replaying,
+        ref me,
+        ref bh,
+        ..
+    } = *cx;
+    let AppEvent::Privmsg {
+        from,
+        mask,
+        target,
+        text,
+    } = ev
+    else {
+        return;
+    };
+    if let Some((_, uh)) = mask.split_once('!') {
+        if let Some(ns) = state.borrow_mut().nets.get_mut(&net) {
+            ns.hosts.insert(from.to_lowercase(), uh.to_string());
+        }
+    }
+    if is_ignored(bh, &from, &mask) {
+        return;
+    }
+    let private = !is_channel(&target);
+    let buf = if !private {
+        target.clone()
+    } else if bh.open_query_on_privmsg && crate::ui::activity::may_open_query(state, net, &from) {
+        from.clone()
+    } else {
+        STATUS.to_string()
+    };
+    if let Some(ctcp) = text
+        .strip_prefix('\x01')
+        .map(|t| t.trim_end_matches('\x01'))
+    {
+        let (cmd, rest) = ctcp.split_once(' ').unwrap_or((ctcp, ""));
+        match cmd.to_ascii_uppercase().as_str() {
+            "ACTION" => {
+                if eaten {
+                    return;
+                }
+                if !private {
+                    crate::ui::activity::spoke(state, net, &buf, &from);
+                }
+                let hl = crate::ui::activity::is_highlight(state, bh, me, &from, rest);
+                print(
+                    state,
+                    net,
+                    &buf,
+                    &[
+                        Part::T("✱", "action"),
+                        Part::Tab,
+                        Part::Nick(&from),
+                        Part::T(" ", ""),
+                        Part::Body(rest, "action"),
+                    ],
+                    hl,
+                );
+                if hl || private {
+                    notify(
+                        state,
+                        bh,
+                        (net, &buf),
+                        &format!("{from} in {buf}"),
+                        &format!("* {from} {rest}"),
+                        private,
+                    );
+                }
+            }
+            _ if replaying => {}
+            upper => {
+                let shown = cx.current_name();
+                let note = |what: &str| {
+                    let msg = format!("CTCP {upper} from {from}{what}");
+                    sys(state, net, STATUS, &msg);
+                    if shown != STATUS {
+                        sys(state, net, &shown, &msg);
+                    }
+                };
+                // Channel CTCPs are never answered: one line in a big
+                // channel would make every client reply at once.
+                if !private {
+                    return note(&format!(" to {target} (not answered)"));
+                }
+                if eaten {
+                    return note(" (handled by a script)");
+                }
+                if !bh.reply_to_ctcp {
+                    return note(" (replies are turned off)");
+                }
+                let reply = ctcp_reply(upper, rest, &bh.ctcp_version_reply);
+                match reply {
+                    Some(body) => {
+                        send_to(
+                            state,
+                            net,
+                            ClientCommand::Notice {
+                                target: from.clone(),
+                                text: format!("\x01{body}\x01"),
+                            },
+                        );
+                        note("");
+                    }
+                    None => note(" (unknown, not answered)"),
+                }
+            }
+        }
+        return;
+    }
+    if eaten {
+        return;
+    }
+    if !private {
+        crate::ui::activity::spoke(state, net, &buf, &from);
+    }
+    let hl = crate::ui::activity::is_highlight(state, bh, me, &from, &text);
+    print(
+        state,
+        net,
+        &buf,
+        &[Part::Nick(&from), Part::Tab, Part::Body(&text, "")],
+        hl,
+    );
+    if hl || private {
+        let network = state.borrow().net_name(net);
+        let title = if private {
+            format!("{from} ({network})")
+        } else {
+            format!("{from} in {buf} ({network})")
+        };
+        notify(state, bh, (net, &buf), &title, &text, private);
+    }
+}
+
+pub(super) fn notice(cx: &Cx, ev: AppEvent) {
+    let Cx {
+        state,
+        net,
+        eaten,
+        ref bh,
+        ..
+    } = *cx;
+    let AppEvent::Notice {
+        from,
+        mask,
+        target,
+        text,
+    } = ev
+    else {
+        return;
+    };
+    if eaten || is_ignored(bh, &from, &mask) {
+        return;
+    }
+    if let Some(ctcp) = text
+        .strip_prefix('\x01')
+        .map(|t| t.trim_end_matches('\x01'))
+    {
+        let msg = ctcp_reply_text(&from, ctcp, glib::real_time());
+        let shown = cx.current_name();
+        sys(state, net, &shown, &msg);
+        if shown != STATUS {
+            sys(state, net, STATUS, &msg);
+        }
+        return;
+    }
+    let server_notice = from.is_empty() || from.contains('.');
+    let buf = if is_channel(&target) {
+        target.clone()
+    } else if server_notice && bh.server_notices_to_status {
+        STATUS.to_string()
+    } else {
+        cx.current_name()
+    };
+    let who = if from.is_empty() {
+        "server".to_string()
+    } else {
+        format!("-{from}-")
+    };
+    print(
+        state,
+        net,
+        &buf,
+        &[Part::T(&who, "notice"), Part::Tab, Part::Body(&text, "")],
+        false,
+    );
+}
+
+pub(super) fn invite(cx: &Cx, ev: AppEvent) {
+    let Cx {
+        state,
+        net,
+        eaten,
+        ref bh,
+        ..
+    } = *cx;
+    let AppEvent::Invite { from, channel } = ev else {
+        return;
+    };
+    if !eaten {
+        let msg = format!("{from} invites you to {channel} — /join {channel}");
+        sys(state, net, STATUS, &msg);
+        let cur = cx.current_name();
+        if cur != STATUS {
+            sys(state, net, &cur, &msg);
+        }
+        notify(
+            state,
+            bh,
+            (net, STATUS),
+            &format!("Invite to {channel}"),
+            &format!("from {from}"),
+            true,
+        );
+    }
+}
+
+pub(super) fn away(cx: &Cx, ev: AppEvent) {
+    let Cx {
+        state, net, eaten, ..
+    } = *cx;
+    let AppEvent::Away { who, message } = ev else {
+        return;
+    };
+    // NetInfo (applied above) tracks who is away.
+    refresh_users_soon(state);
+    if !eaten
+        && state
+            .borrow()
+            .buffer(net, &who)
+            .is_some_and(|b| b.kind == BufKind::Query)
+    {
+        let text = match message {
+            Some(m) if !m.is_empty() => format!("{who} is away: {m}"),
+            _ => format!("{who} is back"),
+        };
+        ev_line(state, net, &who, "•", &text);
+    }
+}
+
+pub(super) fn monitor(cx: &Cx, ev: AppEvent) {
+    let Cx {
+        state,
+        net,
+        eaten,
+        replaying,
+        ref bh,
+        ..
+    } = *cx;
+    let AppEvent::Monitor { nick, online } = ev else {
+        return;
+    };
+    if !eaten && !replaying {
+        let text = format!(
+            "Notify: {nick} is {}",
+            if online { "online" } else { "offline" }
+        );
+        sys(state, net, STATUS, &text);
+        let cur = cx.current_name();
+        if cur != STATUS {
+            sys(state, net, &cur, &text);
+        }
+        if online {
+            let network = state.borrow().net_name(net);
+            notify(
+                state,
+                bh,
+                (net, STATUS),
+                &format!("{nick} is online"),
+                &network,
+                true,
+            );
+        }
+    }
+}
+
+/// The answer to a CTCP request (without the \x01 framing), or None for
+/// requests zchat doesn't answer.
+pub(super) fn ctcp_reply(cmd: &str, args: &str, version: &str) -> Option<String> {
+    Some(match cmd {
+        "VERSION" => {
+            let v = if version.trim().is_empty() {
+                format!("zchat {} (Rust + GTK4 + Ruby)", env!("ZCHAT_VERSION"))
+            } else {
+                version.trim().to_string()
+            };
+            format!("VERSION {v}")
+        }
+        // Echo the token back unchanged; keep it short so it can't be abused.
+        "PING" => {
+            let token: String = args.chars().filter(|c| !c.is_control()).take(64).collect();
+            if token.is_empty() {
+                "PING".into()
+            } else {
+                format!("PING {token}")
+            }
+        }
+        "TIME" => format!(
+            "TIME {}",
+            chrono::Local::now().format("%a %b %d %H:%M:%S %Y")
+        ),
+        "CLIENTINFO" => "CLIENTINFO ACTION CLIENTINFO PING TIME VERSION".into(),
+        _ => return None,
+    })
+}
+
+/// How a CTCP reply (NOTICE \x01…\x01) is shown. A PING reply carrying the
+/// microsecond timestamp `/ctcp PING` sent shows the round-trip time.
+pub(super) fn ctcp_reply_text(from: &str, body: &str, now_us: i64) -> String {
+    let (cmd, rest) = body.split_once(' ').unwrap_or((body, ""));
+    let cmd = cmd.to_ascii_uppercase();
+    if cmd == "PING" {
+        if let Ok(sent) = rest.trim().parse::<i64>() {
+            let ms = (now_us - sent) / 1000;
+            if (0..3_600_000).contains(&ms) {
+                return format!(
+                    "CTCP PING reply from {from}: {}.{:03} s",
+                    ms / 1000,
+                    ms % 1000
+                );
+            }
+        }
+    }
+    if rest.is_empty() {
+        format!("CTCP {cmd} reply from {from}")
+    } else {
+        format!("CTCP {cmd} reply from {from}: {rest}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ctcp_replies() {
+        assert_eq!(ctcp_reply("PING", "123", "").as_deref(), Some("PING 123"));
+        assert_eq!(
+            ctcp_reply("VERSION", "", " custom ").as_deref(),
+            Some("VERSION custom")
+        );
+        assert!(ctcp_reply("VERSION", "", "")
+            .unwrap()
+            .starts_with("VERSION zchat "));
+        assert!(ctcp_reply("TIME", "", "").unwrap().starts_with("TIME "));
+        assert_eq!(ctcp_reply("DCC", "SEND x", ""), None);
+        assert_eq!(
+            ctcp_reply("PING", &"9".repeat(500), "").unwrap().len(),
+            5 + 64
+        );
+        assert_eq!(
+            ctcp_reply_text("bob", "PING 1000000", 1_250_000),
+            "CTCP PING reply from bob: 0.250 s"
+        );
+        assert_eq!(
+            ctcp_reply_text("bob", "PING abc", 0),
+            "CTCP PING reply from bob: abc"
+        );
+        assert_eq!(
+            ctcp_reply_text("bob", "VERSION irssi 1.4", 0),
+            "CTCP VERSION reply from bob: irssi 1.4"
+        );
+    }
+}

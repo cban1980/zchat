@@ -626,15 +626,14 @@ impl Colors {
             *c.get_mut(k).expect("known key") = v.into();
         }
         c.nicks = [
-            "#e06c75", "#e5a050", "#d7ba7d", "#98c379", "#56b6c2", "#61afef", "#c678dd",
-            "#ff79c6", "#8fbcbb", "#b5bd68", "#de935f", "#81a2be",
+            "#e06c75", "#e5a050", "#d7ba7d", "#98c379", "#56b6c2", "#61afef", "#c678dd", "#ff79c6",
+            "#8fbcbb", "#b5bd68", "#de935f", "#81a2be",
         ]
         .map(String::from)
         .to_vec();
         c.mirc = [
-            "#ffffff", "#000000", "#00007f", "#009300", "#ff0000", "#7f0000", "#9c009c",
-            "#fc7f00", "#ffff00", "#00fc00", "#009393", "#00ffff", "#0000fc", "#ff00ff",
-            "#7f7f7f", "#d2d2d2",
+            "#ffffff", "#000000", "#00007f", "#009300", "#ff0000", "#7f0000", "#9c009c", "#fc7f00",
+            "#ffff00", "#00fc00", "#009393", "#00ffff", "#0000fc", "#ff00ff", "#7f7f7f", "#d2d2d2",
         ]
         .map(String::from)
         .to_vec();
@@ -801,7 +800,7 @@ impl Default for Layout {
             nicklist_width: 170,
             buffer_order: Vec::new(),
             show_status_bar: true,
-            status_format: "[${time}] [${network}/${nick}${usermodes}] ${number}:${buffer}${modes}${users}${away} ${hotlist}".into(),
+            status_format: "[${time}] [${network}/${nick}${usermodes}] ${number}:${buffer}${modes}${users}${away}${lag} ${hotlist}".into(),
 
         }
     }
@@ -1156,15 +1155,6 @@ impl Default for CoreLink {
 }
 
 impl CoreLink {
-    /// `ssh` arguments to run `remote_cmd` on the core host without any
-    /// prompts (BatchMode) — for callers that can't answer them.
-    pub fn ssh_command(&self, remote_cmd: &str) -> Vec<String> {
-        let mut a = self.ssh_options(false);
-        a.extend(self.destination_args());
-        a.push(remote_cmd.to_string());
-        a
-    }
-
     /// `user@host` (or just `host`), for display.
     pub fn destination(&self) -> String {
         if self.user.trim().is_empty() {
@@ -1248,7 +1238,7 @@ impl CoreLink {
         a.push(self.port.to_string());
         if self.auth == CoreAuth::Key && !self.identity_file.trim().is_empty() {
             a.push("-i".into());
-            a.push(expand_tilde(self.identity_file.trim()));
+            a.push(crate::util::expand_tilde(self.identity_file.trim()));
             a.push("-o".into());
             a.push("IdentitiesOnly=yes".into());
         }
@@ -1291,14 +1281,6 @@ pub fn shell_quote(s: &str) -> String {
         s.to_string()
     } else {
         format!("'{}'", s.replace('\'', "'\\''"))
-    }
-}
-
-/// Expand a leading `~/` to the home directory.
-pub fn expand_tilde(p: &str) -> String {
-    match (p.strip_prefix("~/"), dirs::home_dir()) {
-        (Some(rest), Some(home)) => home.join(rest).to_string_lossy().into_owned(),
-        _ => p.to_string(),
     }
 }
 
@@ -1515,7 +1497,9 @@ mod tests {
             ssh_args: "-o BatchMode=no -J jump".into(),
             ..CoreLink::default()
         };
-        let a = l.ssh_command("cmd");
+        let mut a = l.ssh_options(false);
+        a.extend(l.destination_args());
+        a.push("cmd".into());
         // User arguments come first, so ssh keeps their values.
         assert_eq!(&a[..4], ["-o", "BatchMode=no", "-J", "jump"]);
         assert!(a.contains(&"PasswordAuthentication=no".to_string()));

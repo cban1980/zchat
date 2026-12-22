@@ -32,7 +32,8 @@ pub(super) struct Handle {
 }
 
 fn chan(o: &glib::Object) -> Option<std::cell::Ref<'_, Chan>> {
-    o.downcast_ref::<glib::BoxedAnyObject>().map(|b| b.borrow::<Chan>())
+    o.downcast_ref::<glib::BoxedAnyObject>()
+        .map(|b| b.borrow::<Chan>())
 }
 
 impl Handle {
@@ -87,7 +88,9 @@ pub(super) fn on_numeric(state: &Shared, net: NetId, code: u16, text: &str) -> b
             let mut it = text.splitn(3, ' ');
             let name = it.next().unwrap_or("").to_string();
             let users = it.next().and_then(|u| u.parse().ok()).unwrap_or(0);
-            let topic = zchat::format::strip(it.next().unwrap_or("")).trim().to_string();
+            let topic = crate::format::strip(it.next().unwrap_or(""))
+                .trim()
+                .to_string();
             if name.is_empty() || name == "*" {
                 return true;
             }
@@ -121,7 +124,11 @@ pub(super) fn open(state: &Shared, net: NetId, args: &str) {
         if h.net == net {
             h.loading.set(true);
             h.update_status();
-            send_to(state, net, ClientCommand::Raw(format!("LIST {args}").trim_end().to_string()));
+            send_to(
+                state,
+                net,
+                ClientCommand::Raw(format!("LIST {args}").trim_end().to_string()),
+            );
             return;
         }
     }
@@ -185,8 +192,11 @@ pub(super) fn open(state: &Shared, net: NetId, args: &str) {
             }
         });
         factory.connect_bind(move |_, item| {
-            let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
-            let (Some(label), Some(obj)) = (item.child().and_downcast::<gtk::Label>(), item.item()) else {
+            let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
+                return;
+            };
+            let (Some(label), Some(obj)) = (item.child().and_downcast::<gtk::Label>(), item.item())
+            else {
                 return;
             };
             let s = match chan(&obj) {
@@ -204,12 +214,16 @@ pub(super) fn open(state: &Shared, net: NetId, args: &str) {
     let name_col = column("Channel", false, |c| c.name.clone(), 0.0);
     name_col.set_fixed_width(200);
     name_col.set_sorter(Some(&gtk::CustomSorter::new(|a, b| {
-        let (Some(a), Some(b)) = (chan(a), chan(b)) else { return gtk::Ordering::Equal };
+        let (Some(a), Some(b)) = (chan(a), chan(b)) else {
+            return gtk::Ordering::Equal;
+        };
         a.name.to_lowercase().cmp(&b.name.to_lowercase()).into()
     })));
     let users_col = column("Users", false, |c| c.users.to_string(), 1.0);
     users_col.set_sorter(Some(&gtk::CustomSorter::new(|a, b| {
-        let (Some(a), Some(b)) = (chan(a), chan(b)) else { return gtk::Ordering::Equal };
+        let (Some(a), Some(b)) = (chan(a), chan(b)) else {
+            return gtk::Ordering::Equal;
+        };
         a.users.cmp(&b.users).into()
     })));
     let topic_col = column("Topic", true, |c| c.topic.clone(), 0.0);
@@ -232,7 +246,10 @@ pub(super) fn open(state: &Shared, net: NetId, args: &str) {
         .icon_name("view-refresh-symbolic")
         .tooltip_text("Ask the server again")
         .build();
-    let join = gtk::Button::builder().label("Join").sensitive(false).build();
+    let join = gtk::Button::builder()
+        .label("Join")
+        .sensitive(false)
+        .build();
     join.add_css_class("suggested-action");
 
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -300,7 +317,9 @@ pub(super) fn open(state: &Shared, net: NetId, args: &str) {
     {
         let selection = selection.clone();
         join.connect_clicked(move |_| {
-            let name = selection.selected_item().and_then(|o| chan(&o).map(|c| c.name.clone()));
+            let name = selection
+                .selected_item()
+                .and_then(|o| chan(&o).map(|c| c.name.clone()));
             if let Some(n) = name {
                 do_join(&n);
             }
@@ -313,7 +332,11 @@ pub(super) fn open(state: &Shared, net: NetId, args: &str) {
         refresh.connect_clicked(move |_| {
             h.loading.set(true);
             h.update_status();
-            send_to(&state, net, ClientCommand::Raw(format!("LIST {args}").trim_end().to_string()));
+            send_to(
+                &state,
+                net,
+                ClientCommand::Raw(format!("LIST {args}").trim_end().to_string()),
+            );
         });
     }
     {
@@ -328,5 +351,9 @@ pub(super) fn open(state: &Shared, net: NetId, args: &str) {
     }
     dialog.present(Some(&window));
     filter_entry.grab_focus();
-    send_to(state, net, ClientCommand::Raw(format!("LIST {args}").trim_end().to_string()));
+    send_to(
+        state,
+        net,
+        ClientCommand::Raw(format!("LIST {args}").trim_end().to_string()),
+    );
 }

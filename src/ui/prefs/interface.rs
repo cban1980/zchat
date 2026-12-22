@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::config::{BufGrouping, BufSort, Side, UiStyle};
-use zchat::interface::{Interface, NotifyLevel};
+use crate::interface::{Interface, NotifyLevel};
 
 const SIDES: &[Side] = &[Side::Left, Side::Right];
 
@@ -23,10 +23,29 @@ fn depends(on: &adw::SwitchRow, row: &impl IsA<gtk::Widget>) {
         .build();
 }
 
-pub(super) fn interface_page(cfg: &Cfg) -> adw::PreferencesPage {
+pub(in crate::ui) fn interface_page(cfg: &Cfg) -> adw::PreferencesPage {
     let page = page("Interface", "preferences-desktop-display-symbolic");
 
-    // ---- Chat view ----
+    page.add(&chat_view_group(cfg));
+
+    page.add(&nicks_group(cfg));
+
+    page.add(&events_group(cfg));
+
+    page.add(&buffer_list_group(cfg));
+
+    page.add(&nick_list_group(cfg));
+
+    page.add(&status_bar_group(cfg));
+
+    page.add(&input_group(cfg));
+
+    page.add(&window_group(cfg));
+
+    page
+}
+
+fn chat_view_group(cfg: &Cfg) -> adw::PreferencesGroup {
     let chat = group("Chat view", Some("Changes apply right away"));
     chat.add(&font_row(cfg, "Chat font", None, g!(appearance.chat_font)));
     chat.add(&spin_row(
@@ -91,9 +110,10 @@ pub(super) fn interface_page(cfg: &Cfg) -> adw::PreferencesPage {
         (100.0, 1_000_000.0, 100.0),
         g!(appearance.max_scrollback_lines),
     ));
-    page.add(&chat);
+    chat
+}
 
-    // ---- Nicks ----
+fn nicks_group(cfg: &Cfg) -> adw::PreferencesGroup {
     let nicks = group("Nicks", None);
     nicks.add(&switch_row(
         cfg,
@@ -150,16 +170,32 @@ pub(super) fn interface_page(cfg: &Cfg) -> adw::PreferencesPage {
         Some("Initials next to nicks in the nick list and queries (Modern style)"),
         g!(appearance.show_avatars),
     ));
-    page.add(&nicks);
+    nicks
+}
 
-    // ---- Events ----
+fn events_group(cfg: &Cfg) -> adw::PreferencesGroup {
     let events = group(
         "Joins, parts and quits",
         Some("Networks can override these in the Network List"),
     );
-    events.add(&switch_row(cfg, "Show joins and parts", None, g!(behavior.show_joins_parts)));
-    events.add(&switch_row(cfg, "Show quits", None, g!(behavior.show_quits)));
-    events.add(&switch_row(cfg, "Show nick changes", None, g!(behavior.show_nick_changes)));
+    events.add(&switch_row(
+        cfg,
+        "Show joins and parts",
+        None,
+        g!(behavior.show_joins_parts),
+    ));
+    events.add(&switch_row(
+        cfg,
+        "Show quits",
+        None,
+        g!(behavior.show_quits),
+    ));
+    events.add(&switch_row(
+        cfg,
+        "Show nick changes",
+        None,
+        g!(behavior.show_nick_changes),
+    ));
     let smart = switch_row(
         cfg,
         "Smart filter",
@@ -182,14 +218,20 @@ pub(super) fn interface_page(cfg: &Cfg) -> adw::PreferencesPage {
         Some("One line per channel for a netsplit and for the netjoin after it"),
         g!(interface.collapse_netsplits),
     ));
-    page.add(&events);
+    events
+}
 
-    // ---- Buffer list ----
+fn buffer_list_group(cfg: &Cfg) -> adw::PreferencesGroup {
     let bufs = group(
         "Buffer list",
         Some("Drag the dividers in the main window to resize the lists"),
     );
-    let show_bufs = switch_row(cfg, "Show buffer list", None, g!(appearance.layout.show_buflist));
+    let show_bufs = switch_row(
+        cfg,
+        "Show buffer list",
+        None,
+        g!(appearance.layout.show_buflist),
+    );
     bufs.add(&show_bufs);
     let rows: Vec<gtk::Widget> = vec![
         combo_row(
@@ -252,22 +294,42 @@ pub(super) fn interface_page(cfg: &Cfg) -> adw::PreferencesPage {
         depends(&show_bufs, r);
         bufs.add(r);
     }
-    page.add(&bufs);
+    bufs
+}
 
-    // ---- Nick list ----
-    let nl = group("Nick list", Some("Shown in channels; away users are greyed out"));
+fn nick_list_group(cfg: &Cfg) -> adw::PreferencesGroup {
+    let nl = group(
+        "Nick list",
+        Some("Shown in channels; away users are greyed out"),
+    );
     let show_nl = switch_row(cfg, "Show nick list", None, g!(appearance.show_user_list));
     nl.add(&show_nl);
     for r in [
-        combo_row(cfg, "Position", None, SIDES, side_label, g!(appearance.layout.nicklist_position)).upcast::<gtk::Widget>(),
-        spin_row(cfg, "Width", Some("Pixels"), (80.0, 800.0, 10.0), g!(appearance.layout.nicklist_width)).upcast(),
+        combo_row(
+            cfg,
+            "Position",
+            None,
+            SIDES,
+            side_label,
+            g!(appearance.layout.nicklist_position),
+        )
+        .upcast::<gtk::Widget>(),
+        spin_row(
+            cfg,
+            "Width",
+            Some("Pixels"),
+            (80.0, 800.0, 10.0),
+            g!(appearance.layout.nicklist_width),
+        )
+        .upcast(),
     ] {
         depends(&show_nl, &r);
         nl.add(&r);
     }
-    page.add(&nl);
+    nl
+}
 
-    // ---- Header & status bar ----
+fn status_bar_group(cfg: &Cfg) -> adw::PreferencesGroup {
     let bar = group("Header and status bar", None);
     bar.add(&switch_row(
         cfg,
@@ -275,7 +337,12 @@ pub(super) fn interface_page(cfg: &Cfg) -> adw::PreferencesPage {
         Some("The channel topic as the window subtitle"),
         g!(appearance.show_topic_bar),
     ));
-    let show_bar = switch_row(cfg, "Show status bar", None, g!(appearance.layout.show_status_bar));
+    let show_bar = switch_row(
+        cfg,
+        "Show status bar",
+        None,
+        g!(appearance.layout.show_status_bar),
+    );
     let bar_fmt = text_row(
         cfg,
         "Status bar format",
@@ -285,9 +352,10 @@ pub(super) fn interface_page(cfg: &Cfg) -> adw::PreferencesPage {
     depends(&show_bar, &bar_fmt);
     bar.add(&show_bar);
     bar.add(&bar_fmt);
-    page.add(&bar);
+    bar
+}
 
-    // ---- Input ----
+fn input_group(cfg: &Cfg) -> adw::PreferencesGroup {
     let input = group("Input", None);
     input.add(&font_row(
         cfg,
@@ -339,9 +407,10 @@ pub(super) fn interface_page(cfg: &Cfg) -> adw::PreferencesPage {
         Some("Unsent text stays with its buffer when you switch"),
         g!(interface.keep_drafts),
     ));
-    page.add(&input);
+    input
+}
 
-    // ---- Window ----
+fn window_group(cfg: &Cfg) -> adw::PreferencesGroup {
     let win = group("Window", None);
     win.add(&switch_row(
         cfg,
@@ -378,31 +447,13 @@ pub(super) fn interface_page(cfg: &Cfg) -> adw::PreferencesPage {
     win.add(&tray);
     win.add(&close);
     win.add(&hidden);
-    page.add(&win);
-
-    page
+    win
 }
 
-pub(super) fn notifications_page(cfg: &Cfg) -> adw::PreferencesPage {
+pub(in crate::ui) fn notifications_page(cfg: &Cfg) -> adw::PreferencesPage {
     let page = page("Notifications", "preferences-system-notifications-symbolic");
 
-    let hl = group(
-        "Highlights",
-        Some("Your nick always counts. Networks can override these in the Network List"),
-    );
-    hl.add(&list_row(
-        cfg,
-        "Highlight words",
-        Some("Comma-separated; whole-word, case-insensitive"),
-        g!(behavior.highlight_words),
-    ));
-    hl.add(&list_row(
-        cfg,
-        "Never highlight from",
-        Some("Comma-separated nicks (e.g. bots)"),
-        g!(behavior.highlight_ignore_nicks),
-    ));
-    page.add(&hl);
+    page.add(&highlights_group(cfg));
 
     let rx = group(
         "Highlight patterns",
@@ -420,25 +471,15 @@ pub(super) fn notifications_page(cfg: &Cfg) -> adw::PreferencesPage {
     }));
     page.add(&rx);
 
-    let desk = group("Desktop notifications", Some("Clicking one opens its buffer"));
-    desk.add(&switch_row(cfg, "On highlights", None, g!(behavior.notify_on_highlight)));
-    desk.add(&switch_row(cfg, "On private messages", None, g!(behavior.notify_on_private)));
-    desk.add(&switch_row(
-        cfg,
-        "Also while zchat is focused",
-        Some("For buffers other than the one you are reading"),
-        g!(interface.notify_when_focused),
-    ));
-    desk.add(&switch_row(
-        cfg,
-        "Show message text",
-        Some("Off: only who and where"),
-        g!(interface.notify_show_text),
-    ));
-    page.add(&desk);
+    page.add(&desktop_group(cfg));
 
     let sound = group("Sound", None);
-    sound.add(&switch_row(cfg, "Beep", Some("The system bell on highlights"), g!(behavior.beep_on_highlight)));
+    sound.add(&switch_row(
+        cfg,
+        "Beep",
+        Some("The system bell on highlights"),
+        g!(behavior.beep_on_highlight),
+    ));
     let play = switch_row(
         cfg,
         "Play a sound",
@@ -518,4 +559,56 @@ pub(super) fn notifications_page(cfg: &Cfg) -> adw::PreferencesPage {
     page.add(&levels);
 
     page
+}
+
+fn highlights_group(cfg: &Cfg) -> adw::PreferencesGroup {
+    let hl = group(
+        "Highlights",
+        Some("Your nick always counts. Networks can override these in the Network List"),
+    );
+    hl.add(&list_row(
+        cfg,
+        "Highlight words",
+        Some("Comma-separated; whole-word, case-insensitive"),
+        g!(behavior.highlight_words),
+    ));
+    hl.add(&list_row(
+        cfg,
+        "Never highlight from",
+        Some("Comma-separated nicks (e.g. bots)"),
+        g!(behavior.highlight_ignore_nicks),
+    ));
+    hl
+}
+
+fn desktop_group(cfg: &Cfg) -> adw::PreferencesGroup {
+    let desk = group(
+        "Desktop notifications",
+        Some("Clicking one opens its buffer"),
+    );
+    desk.add(&switch_row(
+        cfg,
+        "On highlights",
+        None,
+        g!(behavior.notify_on_highlight),
+    ));
+    desk.add(&switch_row(
+        cfg,
+        "On private messages",
+        None,
+        g!(behavior.notify_on_private),
+    ));
+    desk.add(&switch_row(
+        cfg,
+        "Also while zchat is focused",
+        Some("For buffers other than the one you are reading"),
+        g!(interface.notify_when_focused),
+    ));
+    desk.add(&switch_row(
+        cfg,
+        "Show message text",
+        Some("Off: only who and where"),
+        g!(interface.notify_show_text),
+    ));
+    desk
 }

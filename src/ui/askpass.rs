@@ -1,12 +1,12 @@
 //! Answers ssh's prompts (password, key passphrase, unknown host key) with
-//! dialogs. The askpass server (see [`zchat::sshauth`]) runs on its own
+//! dialogs. The askpass server (see [`crate::sshauth`]) runs on its own
 //! thread; each prompt is handed to the GTK main loop and the server thread
 //! waits for the answer.
 
 use adw::prelude::*;
 use gtk::glib;
 
-use zchat::sshauth::{self, PromptKind, Reply, Request};
+use crate::sshauth::{self, PromptKind, Reply, Request};
 
 type Job = (Request, async_channel::Sender<Option<Reply>>);
 
