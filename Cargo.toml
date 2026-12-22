@@ -66,6 +66,10 @@ getrandom = "0.2"
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 ksni = { version = "0.3", features = ["blocking"], optional = true }
 
+# Unix: geteuid() for the core socket's peer check.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 # Windows: owner-only security descriptor for the core's named pipe.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization"] }
