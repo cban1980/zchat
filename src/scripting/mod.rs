@@ -18,6 +18,7 @@ mod embedded;
 mod examples;
 mod external;
 mod host;
+mod theme_api;
 
 pub use backend::ScriptBackend;
 pub use examples::{install_example, EXAMPLES};
@@ -241,7 +242,7 @@ pub(crate) fn host_query(name: &str, a: &[Json]) -> Json {
         "backend" => backend()
             .map(|b| Json::String(b.kind().into()))
             .unwrap_or(Json::Null),
-        _ => Json::Null,
+        other => theme_api::query(other, a).unwrap_or(Json::Null),
     }
 }
 
@@ -530,7 +531,6 @@ impl ScriptEngine {
             Rc::new(embedded::Embedded::new(PRELUDE)?)
         };
         BACKEND.with(|b| *b.borrow_mut() = Some(backend.clone()));
-        // Theming API slot (src/scripting/theme_api.rs registers here).
         Ok(ScriptEngine {
             backend,
             scripts: Vec::new(),

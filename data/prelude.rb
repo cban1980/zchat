@@ -240,6 +240,32 @@ module Zchat
     def __ignored(net, nick, mask)  = __host("ignored", net, nick, mask) ? true : false
     def __settings_path             = __host("settings_path").to_s
 
+    # Theme primitives (used by the theming section at the end of this file).
+    def __theme_info
+      t = __host("theme_info") || {}
+      t[:variant] = t[:variant].to_sym if t[:variant]
+      t[:source] = t[:source].to_sym if t[:source]
+      t[:colors] = (t[:colors] || {}).transform_keys(&:to_s)
+      t
+    end
+
+    def __theme_list
+      (__host("theme_list") || []).map do |t|
+        t.merge(variant: t[:variant].to_s.to_sym, source: t[:source].to_s.to_sym)
+      end
+    end
+
+    def __theme_exists(name) = __host("theme_exists", name.to_s) ? true : false
+
+    def __define_theme(name, meta, colors, nicks, mirc)
+      r = __host("define_theme", name, meta, colors, nicks, mirc) || {}
+      raise ArgumentError, r[:error] if r[:error]
+      r[:id]
+    end
+
+    def __add_css(id, css) = (__host("add_css", id, css); nil)
+    def __remove_css(id) = __host("remove_css", id) ? true : false
+
     # Version of the Ruby running the scripts, e.g. "3.3.6".
     def ruby_version = RUBY_VERSION
     def __ruby_description = RUBY_DESCRIPTION
@@ -908,6 +934,66 @@ module Zchat
       ensure
         @owner = prev
       end
+    end
+  end
+end
+
+# --- theming ---------------------------------------------------------------
+# Primitives: __theme_info, __theme_list, __theme_exists, __define_theme,
+# __add_css, __remove_css (shims above over __host; src/scripting/theme_api.rs).
+module Zchat
+  THEME_META = %i[author description variant inherits base css font chat_font input_font list_font].freeze
+
+  class << self
+    # The active theme: { id:, name:, variant: :dark|:light, author:,
+    # description:, source: :builtin|:user|:script,
+    # colors: { "background" => "#…", … }, nicks: [...], mirc: [16 colors] }.
+    # Colors include the user's [appearance.colors] overrides.
+    def theme
+      __theme_info
+    end
+
+    # Every theme: [{ id:, name:, variant:, source: }, …]
+    def themes
+      __theme_list
+    end
+
+    # Switch theme by id or name, like /theme (saved to the config).
+    # Applies on the next main-loop turn.
+    def set_theme(name)
+      name = name.to_s
+      raise ArgumentError, "unknown theme #{name.inspect} (see Zchat.themes)" unless __theme_exists(name)
+      __exec(nil, "/theme #{name}")
+      true
+    end
+
+    # Register a theme from a script; returns its id. Options: author:,
+    # description:, variant: (:dark/:light), inherits: (theme to start from),
+    # css:, font:, input_font:, list_font:, nicks: [...], mirc: [16 colors];
+    # every other key is a color (see Zchat.theme[:colors] for names).
+    #   Zchat.define_theme("Midnight", inherits: "nord", background: "#0b0e14", link: "#ffcc66")
+    def define_theme(name, colors = {}, **opts)
+      all = colors.to_h.merge(opts).transform_keys(&:to_sym)
+      nicks = Array(all.delete(:nicks)).map(&:to_s)
+      mirc = Array(all.delete(:mirc)).map(&:to_s)
+      meta = {}
+      THEME_META.each { |k| meta[k.to_s] = all.delete(k).to_s if all.key?(k) }
+      cols = all.each_with_object({}) { |(k, v), h| h[k.to_s] = v.to_s }
+      __define_theme(name.to_s, meta, cols, nicks, mirc)
+    end
+
+    # Add CSS on top of the theme (before ~/.config/zchat/style.css).
+    # Returns an id for remove_css; passing the same id replaces the block.
+    def add_css(css, id: nil)
+      @css_seq = (@css_seq || 0) + 1
+      id = (id || "script-css-#{@css_seq}").to_s
+      __add_css(id, css.to_s)
+      id
+    end
+
+    # Remove CSS added with add_css; true if it existed.
+    def remove_css(id)
+      __remove_css(id.to_s)
     end
   end
 end
