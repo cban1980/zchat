@@ -169,6 +169,33 @@ pub(super) fn show(
             })
             .collect()
     };
+    // Built-in buffer settings: notification level, smart filter.
+    let own_buffer = match ctx.kind {
+        "channel" => ctx.channel.eq_ignore_ascii_case(&ctx.buffer),
+        "query" => true,
+        _ => false,
+    };
+    if own_buffer && ctx.net != super::window::GLOBAL {
+        use zchat::interface::NotifyLevel;
+        let (cur, filter) = {
+            let st = state.borrow();
+            let network = st.net_name(ctx.net);
+            (
+                super::activity::level(&st, ctx.net, &ctx.buffer),
+                st.config.interface.smart_filter_for(&network, &ctx.buffer),
+            )
+        };
+        entries.push((String::new(), None));
+        for l in NotifyLevel::ALL {
+            let mark = if l == cur { "✓ " } else { "    " };
+            entries.push((format!("Notifications/{mark}{}", l.label()), Some(format!("b:/buffer notify {}", l.name()))));
+        }
+        if ctx.kind == "channel" {
+            let label = if filter { "Show All Joins and Parts" } else { "Hide Joins of Quiet Users" };
+            let cmd = if filter { "/filter off" } else { "/filter on" };
+            entries.push((label.into(), Some(format!("b:{cmd}"))));
+        }
+    }
     if let Some(eng) = engine.borrow().as_ref() {
         let script = eng.menu_items(ctx.kind);
         if !script.is_empty() {
@@ -233,6 +260,8 @@ fn activate(state: &Shared, engine: &Engine, target: &str) {
         {
             handle_input(state, engine, &run_ctx, line);
         }
+    } else if let Some(line) = target.strip_prefix("b:") {
+        handle_input(state, engine, &run_ctx, line);
     } else if let Some(id) = target
         .strip_prefix("s:")
         .and_then(|i| i.parse::<i64>().ok())

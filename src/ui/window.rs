@@ -3453,9 +3453,37 @@ pub(super) fn open_preferences_page(state: &Shared, engine: &Engine, page: &str)
     };
     let state = state.clone();
     let engine = engine.clone();
+    let opened = cfg.clone();
     super::prefs::present_page(&window, &cfg, page, move |new| {
+        let new = keep_runtime_changes(new, &opened, &state.borrow().config);
         apply_config(&state, &engine, new)
     });
+}
+
+/// Settings the main window changes while Preferences is open (pane widths
+/// and toggles, zoom, window size, buffer order and per-buffer settings,
+/// aliases): keep the window's value unless the dialog itself changed it.
+pub(super) fn keep_runtime_changes(mut new: Config, opened: &Config, live: &Config) -> Config {
+    macro_rules! keep {
+        ($($f:tt)+) => {
+            if new.$($f)+ == opened.$($f)+ {
+                new.$($f)+ = live.$($f)+.clone();
+            }
+        };
+    }
+    keep!(appearance.layout.buflist_width);
+    keep!(appearance.layout.nicklist_width);
+    keep!(appearance.layout.show_buflist);
+    keep!(appearance.layout.buffer_order);
+    keep!(appearance.show_user_list);
+    keep!(interface.zoom_percent);
+    keep!(interface.window_width);
+    keep!(interface.window_height);
+    keep!(interface.window_maximized);
+    keep!(interface.aliases);
+    keep!(interface.buffers);
+    keep!(behavior.ignore);
+    new
 }
 
 /// Persist + live-apply a new configuration.
@@ -3515,6 +3543,10 @@ pub(super) fn apply_config(state: &Shared, engine: &Engine, new: Config) {
         st.config = new.clone();
     }
     theme::apply(&new.appearance);
+    super::view_css::apply(&new);
+    if old.interface.highlight_regex != new.interface.highlight_regex {
+        super::activity::compile_highlights(state);
+    }
     let (ol, nl) = (&old.appearance.layout, &new.appearance.layout);
     if ol.buflist_position != nl.buflist_position
         || ol.nicklist_position != nl.nicklist_position
