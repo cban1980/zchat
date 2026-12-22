@@ -37,6 +37,8 @@ pub(super) struct Activity {
     hl_regex: Vec<glib::Regex>,
     /// A coalesced member-list rebuild is queued.
     pub users_pending: bool,
+    /// When query buffers were opened by incoming messages (rate limit).
+    new_queries: std::collections::VecDeque<i64>,
 }
 
 impl Activity {
@@ -89,6 +91,28 @@ pub(super) fn set_level(state: &Shared, net: NetId, name: &str, lvl: NotifyLevel
     }
     super::layout::schedule(state);
     super::window::update_tray(state);
+}
+
+/// Query buffers opened by strangers' messages, at most this many a minute;
+/// more go to the status buffer (PM floods from many nicks).
+const MAX_NEW_QUERIES_PER_MIN: usize = 5;
+
+/// May a private message from `from` open (or use) a query buffer?
+pub(super) fn may_open_query(state: &Shared, net: NetId, from: &str) -> bool {
+    let mut st = state.borrow_mut();
+    if st.buffer(net, from).is_some() || st.replay_ts.is_some() {
+        return true;
+    }
+    let now = zchat::util::now();
+    let q = &mut st.act.new_queries;
+    while q.front().is_some_and(|t| now - t >= 60) {
+        q.pop_front();
+    }
+    if q.len() >= MAX_NEW_QUERIES_PER_MIN {
+        return false;
+    }
+    q.push_back(now);
+    true
 }
 
 // =========================================================================

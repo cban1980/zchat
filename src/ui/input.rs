@@ -217,7 +217,9 @@ pub(super) fn wire_paste_guard(state: &Shared, engine: &Engine) {
         let threshold = state.borrow().config.interface.paste_confirm_lines;
         let lines: Vec<String> = text.lines().map(|l| l.trim_end_matches('\r').to_string()).collect();
         let n = lines.iter().filter(|l| !l.trim().is_empty()).count();
-        if threshold == 0 || (n as u32) < threshold.max(2) {
+        // A multi-line paste that starts with a /command always asks.
+        let command = lines.iter().find(|l| !l.trim().is_empty()).is_some_and(|l| l.starts_with('/'));
+        if !command && (threshold == 0 || (n as u32) < threshold.max(2)) {
             return;
         }
         ed.stop_signal_emission_by_name("insert-text");
@@ -260,10 +262,17 @@ fn confirm_paste(state: &Shared, engine: &Engine, text: String, n: usize) {
                 let before = entry.text().to_string();
                 entry.set_text("");
                 let ctx = state.borrow().current_ctx();
-                for l in before.lines().chain(text.lines()).map(|l| l.trim_end_matches('\r')) {
-                    if !l.trim().is_empty() {
-                        handle_input(&state, &engine, &ctx, l);
-                    }
+                // Only what was typed before may be a command; pasted
+                // lines are always sent as text.
+                let pasted_first = before.trim().is_empty();
+                let all = if pasted_first { text.clone() } else { format!("{before}\n{text}") };
+                for (i, l) in super::commands::multiline_safe(&all).into_iter().enumerate() {
+                    let l = if i == 0 && pasted_first && l.starts_with('/') && !l.starts_with("//") {
+                        format!("/{l}")
+                    } else {
+                        l
+                    };
+                    handle_input(&state, &engine, &ctx, &l);
                 }
             }
             "join" => {

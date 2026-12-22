@@ -203,9 +203,11 @@ pub(super) fn wire(state: &Shared, engine: &Engine) {
             for id in was_auto_away {
                 send_to(&state, id, ClientCommand::Raw("AWAY".into()));
             }
-            // Multi-line paste: send each line separately.
-            for l in line.lines().filter(|l| !l.is_empty()) {
-                handle_input(&state, &engine, &ctx, l);
+            // Several lines (Shift+Enter, a paste): only the first may be a
+            // command; the rest are sent as text, so a pasted "/rb …" line
+            // can't run code.
+            for l in multiline_safe(&line) {
+                handle_input(&state, &engine, &ctx, &l);
             }
         });
     }
@@ -288,6 +290,34 @@ pub(super) fn wire(state: &Shared, engine: &Engine) {
             entry.set_position(-1);
         });
     }
+}
+
+/// Lines of a multi-line input: the first as typed, later lines that start
+/// with "/" escaped as "//" (sent as text). Empty lines are dropped.
+pub(super) fn multiline_safe(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (i, l) in text.lines().map(|l| l.trim_end_matches('\r')).filter(|l| !l.trim().is_empty()).enumerate() {
+        if i > 0 && l.starts_with('/') && !l.starts_with("//") {
+            out.push(format!("/{l}"));
+        } else {
+            out.push(l.to_string());
+        }
+    }
+    out
+}
+
+/// Commands a script may run while attached to a core (the core can send
+/// script events too): nothing that loads or evaluates code.
+pub(super) fn safe_from_core(line: &str) -> bool {
+    let Some(rest) = line.trim_start().strip_prefix('/') else { return true };
+    if rest.starts_with('/') {
+        return true;
+    }
+    let cmd = rest.split_whitespace().next().unwrap_or("").to_lowercase();
+    !matches!(
+        cmd.as_str(),
+        "rb" | "ruby" | "load" | "reload" | "alias" | "unalias" | "core" | "bouncer" | "trustcert" | "server" | "newserver" | "prefs" | "preferences" | "settings"
+    )
 }
 
 /// Append to an input history, skipping an immediate repeat.
@@ -1505,5 +1535,25 @@ fn autoop_command(state: &Shared, engine: &Engine, net: NetId, cur: &str, args: 
             sys(state, net, cur, &format!("Removed +{} {} from the auto-op list for {c}.", e.mode, e.mask));
         }
         _ => usage(state, &ctx, "/autoop [list | add <mask> [o|h|v] | del <n|mask>] [#chan]"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pasted_commands_become_text() {
+        assert_eq!(multiline_safe("/me hi\n/rb system('x')\n\nok"), vec!["/me hi", "//rb system('x')", "ok"]);
+        assert_eq!(multiline_safe("a\n//b"), vec!["a", "//b"]);
+    }
+
+    #[test]
+    fn core_cannot_run_code() {
+        assert!(!safe_from_core("/rb puts 1"));
+        assert!(!safe_from_core("/LOAD x.rb"));
+        assert!(safe_from_core("/msg bob hi"));
+        assert!(safe_from_core("//rb literal"));
+        assert!(safe_from_core("plain text"));
     }
 }

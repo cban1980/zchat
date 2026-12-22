@@ -87,6 +87,8 @@ pub(super) struct Buffer {
     /// Lines sent from this buffer (Up/Down), and unsent input.
     pub history: Vec<String>,
     pub draft: String,
+    /// Prune unused text tags (links, nicks, colors) above this many.
+    pub tag_limit: i32,
 }
 
 /// Per-network connection state.
@@ -233,8 +235,9 @@ impl State {
 }
 
 /// Show a short in-window notification.
+/// The text is plain (it often contains channel names, masks, nicks).
 pub(super) fn toast(state: &Shared, text: &str) {
-    let t = adw::Toast::new(text);
+    let t = adw::Toast::new(&glib::markup_escape_text(text));
     t.set_timeout(3);
     state.borrow().w.toasts.add_toast(t);
 }
@@ -1050,6 +1053,7 @@ pub(super) fn ensure_buffer(state: &Shared, net: NetId, name: &str, kind: BufKin
             spoke: HashMap::new(),
             history: Vec::new(),
             draft: String::new(),
+            tag_limit: 1000,
         },
     );
     super::layout::relayout_buflist(state);
@@ -1573,6 +1577,12 @@ pub(super) fn print_ex(
             if let Some(mut cut) = text.iter_at_line(text.line_count() - max) {
                 text.delete(&mut start, &mut cut);
             }
+            // Links, nicks and colors each have a tag; drop those whose
+            // lines have scrolled away so the table doesn't grow forever.
+            if text.tag_table().size() > b.tag_limit {
+                let left = prune_tags(&text);
+                b.tag_limit = (left * 2).max(1000);
+            }
         }
 
         text.move_mark(&b.end_mark, &text.end_iter());
@@ -1610,6 +1620,28 @@ pub(super) fn print_ex(
     }
     super::layout::schedule(state);
     update_tray(state);
+}
+
+/// Remove per-link/nick/color tags that no longer cover any text.
+/// Returns the number of tags left.
+fn prune_tags(text: &gtk::TextBuffer) -> i32 {
+    let table = text.tag_table();
+    let mut dead = Vec::new();
+    table.foreach(|t| {
+        let dynamic = t.name().is_some_and(|n| {
+            ["url:", "who:", "fg:", "bg:", "sf:"].iter().any(|p| n.starts_with(p))
+        });
+        if dynamic {
+            let mut it = text.start_iter();
+            if !it.starts_tag(Some(t)) && !it.forward_to_tag_toggle(Some(t)) {
+                dead.push(t.clone());
+            }
+        }
+    });
+    for t in &dead {
+        table.remove(t);
+    }
+    table.size()
 }
 
 /// Pictographic characters that get the "emoji" (larger) tag.
@@ -1761,9 +1793,11 @@ fn notify(state: &Shared, bh: &Behavior, buffer: (NetId, &str), title: &str, bod
     if !wanted || (focused && !st.config.interface.notify_when_focused) {
         return;
     }
-    let n = gio::Notification::new(title);
+    // Plain text: some notification daemons render body markup, and the
+    // text comes from other IRC users.
+    let n = gio::Notification::new(&glib::markup_escape_text(&format::strip(title)));
     if st.config.interface.notify_show_text {
-        n.set_body(Some(&format::strip(body)));
+        n.set_body(Some(&glib::markup_escape_text(&format::strip(body))));
     }
     n.set_icon(&gio::ThemedIcon::new("io.github.cban1980.zchat"));
     // Clicking the notification opens that buffer.
@@ -2286,13 +2320,23 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
         } => {
             let mut c = state.borrow().config.clone();
             if let Some(n) = c.network_mut(&network) {
-                if !n
-                    .tls_fingerprints
-                    .iter()
-                    .any(|f| normalize_fp(f) == fingerprint)
-                {
-                    n.tls_fingerprints.push(pretty_fp(&fingerprint));
+                // Trust on *first* use only: a network that already has pins
+                // never gets another one added behind the user's back.
+                if !n.tls_fingerprints.is_empty() {
+                    if !n.tls_fingerprints.iter().any(|f| normalize_fp(f) == fingerprint) {
+                        sys_err(
+                            state,
+                            net,
+                            STATUS,
+                            &format!(
+                                "{network} presented an unpinned certificate {} — not trusted. /trustcert only if you know it changed.",
+                                pretty_fp(&fingerprint)
+                            ),
+                        );
+                    }
+                    return;
                 }
+                n.tls_fingerprints.push(pretty_fp(&fingerprint));
                 apply_config(state, engine, c);
                 sys(
                     state,
@@ -2398,6 +2442,11 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                 sys_err(state, net, STATUS, &format!("SASL: {message}"))
             }
         }
+        // Connect commands run here only when IRC runs here: the core runs
+        // its own, and must never run commands (e.g. /rb) in the client.
+        AppEvent::RunCommand(line) if state.borrow().remote => {
+            log::warn!("ignored a command from the core: {line}");
+        }
         AppEvent::RunCommand(line) => super::commands::handle_input(
             state,
             engine,
@@ -2425,7 +2474,7 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
             let private = !is_channel(&target);
             let buf = if !private {
                 target.clone()
-            } else if bh.open_query_on_privmsg {
+            } else if bh.open_query_on_privmsg && super::activity::may_open_query(state, net, &from) {
                 from.clone()
             } else {
                 STATUS.to_string()
@@ -2668,6 +2717,7 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
             if let Some(b) = state.borrow_mut().buffer_mut(net, &channel) {
                 b.users.remove(&who.to_lowercase());
             }
+            forget_host_if_gone(state, net, &who);
             if !eaten && bh.show_joins_parts {
                 let r = reason
                     .filter(|r| !r.is_empty())
@@ -2772,6 +2822,7 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                 super::activity::split_quit(state, net, &who, &servers, &chans);
             }
             state.borrow_mut().act.set_away(net, &who, false);
+            forget_host_if_gone(state, net, &who);
             refresh_users_soon(state);
         }
         AppEvent::NickChange { old, new } => {
@@ -3033,6 +3084,13 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                 ],
                 false,
             );
+        }
+        AppEvent::ScriptCommand { line, .. }
+            if state.borrow().remote && !super::commands::safe_from_core(&line) =>
+        {
+            // Local scripts and the core share this channel; code-running
+            // commands are refused in bouncer mode.
+            sys_err(state, GLOBAL, STATUS, &format!("Refused to run {line:?} in bouncer mode (scripts can't run code-loading commands there)."));
         }
         AppEvent::ScriptCommand { buffer, line } => {
             let (n, target) = resolve_script_target(state, net, buffer);
@@ -3328,6 +3386,25 @@ fn refresh_if_current(state: &Shared, net: NetId, channel: &str) {
     }
 }
 
+/// Forget `nick`'s user@host once they share no channel (or query) with us.
+fn forget_host_if_gone(state: &Shared, net: NetId, nick: &str) {
+    let k = nick.to_lowercase();
+    let mut st = state.borrow_mut();
+    let seen = st
+        .buffers
+        .values()
+        .any(|b| b.net == net && (b.users.contains_key(&k) || (b.kind == BufKind::Query && b.name.eq_ignore_ascii_case(nick))));
+    if let Some(ns) = st.nets.get_mut(&net) {
+        if !seen {
+            ns.hosts.remove(&k);
+        }
+        // Hard cap (WHO on huge channels, nick churn).
+        if ns.hosts.len() > 50_000 {
+            ns.hosts.clear();
+        }
+    }
+}
+
 /// Coalesce member-list rebuilds: a netsplit or a big NAMES reply causes
 /// one rebuild instead of one per line.
 pub(super) fn refresh_users_soon(state: &Shared) {
@@ -3600,19 +3677,36 @@ pub(super) fn trust_cert(state: &Shared, engine: &Engine, net: NetId, fp: Option
     let Some(n) = cfg.network_mut(&name) else {
         return sys_err(state, net, STATUS, &format!("{name} is not a configured network — add it in the Network List to pin certificates."));
     };
-    if !n.tls_fingerprints.iter().any(|f| normalize_fp(f) == fp) {
-        n.tls_fingerprints.push(pretty_fp(&fp));
+    let old: Vec<String> = n.tls_fingerprints.iter().map(|f| pretty_fp(&normalize_fp(f))).collect();
+    if n.tls_fingerprints.iter().any(|f| normalize_fp(f) == fp) {
+        return sys(state, net, STATUS, &format!("{} is already pinned for {name}.", pretty_fp(&fp)));
     }
+    n.tls_fingerprints.push(pretty_fp(&fp));
     if n.tls_verify == TlsVerify::Insecure {
         n.tls_verify = TlsVerify::System;
     }
     apply_config(state, engine, cfg);
+    sys_err(
+        state,
+        net,
+        STATUS,
+        "Warning: a pinned certificate is accepted even if it fails normal verification (wrong host name, unknown CA). \
+         Only keep this pin if you checked the fingerprint with the network operators — otherwise someone may be intercepting \
+         the connection. Remove it under Network List → TLS.",
+    );
+    if old.is_empty() {
+        sys(state, net, STATUS, "Previously pinned: none");
+    } else {
+        for o in &old {
+            sys(state, net, STATUS, &format!("Previously pinned: {o}"));
+        }
+    }
     sys(
         state,
         net,
         STATUS,
         &format!(
-            "Pinned {} for {name}. /reconnect to use it.",
+            "Newly pinned:      {} for {name}. /reconnect to use it.",
             pretty_fp(&fp)
         ),
     );
