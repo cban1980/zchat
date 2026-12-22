@@ -17,7 +17,8 @@ makedepends=('rust' 'clang' 'lld' 'git' 'pkgconf')
 makedepends_x86_64=('rust-musl' 'rust-aarch64-musl')
 provides=('zchat')
 conflicts=('zchat')
-options=('!lto')
+# !debug: the cores are stripped already, and makepkg can't split foreign-arch ones.
+options=('!lto' '!debug')
 source=("git+https://github.com/cban1980/zchat.git")
 sha256sums=('SKIP')
 
