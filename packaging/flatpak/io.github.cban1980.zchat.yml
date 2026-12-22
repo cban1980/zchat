@@ -13,12 +13,12 @@
 # commented ssh-host-wrapper module below.
 app-id: io.github.cban1980.zchat
 runtime: org.gnome.Platform
-runtime-version: '48'
+runtime-version: '51'
 sdk: org.gnome.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
   # libclang for bindgen (rb-sys, the Ruby bindings)
-  - org.freedesktop.Sdk.Extension.llvm19
+  - org.freedesktop.Sdk.Extension.llvm22
 command: zchat
 finish-args:
   - --share=network
@@ -27,10 +27,9 @@ finish-args:
   - --socket=fallback-x11
   - --device=dri
   # Desktop notifications go through the portal; the tray icon is a
-  # StatusNotifierItem on the session bus.
+  # StatusNotifierItem on the session bus. In a Flatpak it registers under
+  # its unique bus name (no --own-name, so no org.kde.* such as KWallet).
   - --talk-name=org.kde.StatusNotifierWatcher
-  # Only the tray item's own name — not org.kde.* (KWallet etc.).
-  - --own-name=org.kde.StatusNotifierItem-*
   # Bouncer core over SSH: keys and known_hosts, read-only (a writable
   # ~/.ssh would let the app add ProxyCommand/authorized_keys and escape
   # the sandbox). New host keys go to the app's own known_hosts, see
@@ -41,11 +40,11 @@ finish-args:
   # waybar status file ($XDG_RUNTIME_DIR/zchat/status.json)
   - --filesystem=xdg-run/zchat:create
 build-options:
-  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm19/bin
-  prepend-ld-library-path: /usr/lib/sdk/llvm19/lib
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin
+  prepend-ld-library-path: /usr/lib/sdk/llvm22/lib
   env:
     CARGO_HOME: /run/build/zchat/cargo
-    LIBCLANG_PATH: /usr/lib/sdk/llvm19/lib
+    LIBCLANG_PATH: /usr/lib/sdk/llvm22/lib
 cleanup:
   - /include
   - /lib/pkgconfig

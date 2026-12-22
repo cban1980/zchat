@@ -32,6 +32,25 @@ An XChat/HexChat-style IRC client written in Rust, with a GTK4 + libadwaita UI a
 
 libadwaita **1.6 or newer** is required. Rust **1.85** or newer (Debian 13's). Ruby (MRI) **3.3, 3.4 and 4.0** are tested; zchat links the libruby it was built against, so rebuild it when your distro moves to a new Ruby minor version.
 
+## Install
+
+Each [release](https://github.com/cban1980/zchat/releases) has packages for the common Linux systems (x86_64):
+
+| System | File | Install with |
+|---|---|---|
+| Arch, Manjaro, Omarchy | `zchat-<ver>-1-x86_64.pkg.tar.zst` | `sudo pacman -U zchat-*.pkg.tar.zst` |
+| Debian 13 | `zchat_<ver>-1_amd64.deb`, `zchat-core_<ver>-1_amd64.deb` | `sudo apt install ./zchat_*.deb ./zchat-core_*.deb` |
+| Fedora 45 | `zchat-<ver>-1.fc45.x86_64.rpm`, `zchat-core-…fc*.rpm` | `sudo dnf install ./zchat-*.fc*.rpm` |
+| openSUSE Tumbleweed | `zchat-<ver>-1.suse.x86_64.rpm`, `zchat-core-…suse…rpm` | `sudo zypper install --allow-unsigned-rpm ./zchat-*.suse*.rpm` |
+| Alpine | `zchat-<ver>-r0.apk`, `zchat-core-…apk`, `zchat-core-openrc-…apk` | `sudo apk add --allow-untrusted ./zchat-*.apk` |
+| Void | `zchat-<ver>_1.x86_64.xbps`, `zchat-core-…xbps` | `xbps-rindex -a *.xbps && sudo xbps-install -R $PWD zchat` |
+| Any Linux (sandboxed) | `zchat-<ver>-x86_64.flatpak` | `flatpak install --user zchat-*.flatpak` (needs the Flathub remote for the GNOME runtime) |
+| Any Linux (portable) | `zchat-<ver>-x86_64.AppImage` | `chmod +x` it and run it |
+| Other Linux with libadwaita ≥ 1.6 and Ruby 3.4 | `zchat-<ver>-linux-x86_64.tar.gz` | unpack, then `./install.sh` (into `~/.local`; as root `/usr/local`) |
+| Bouncer servers | `zchat-core-<ver>-linux-<arch>` (x86_64, aarch64, armv7, riscv64, ppc64le, loongarch64, s390x) | static binaries: copy one to the server, or let **Set up core on server…** upload it |
+
+The distro packages link that release's GTK and Ruby (the .deb needs libruby3.3, the .rpm Fedora's Ruby 4.0); on other versions build one from [`packaging/`](packaging/README.md). They are not signed by a distribution key (hence `--allow-untrusted` / `--allow-unsigned-rpm`); check them against the release's `SHA256SUMS` (`sha256sum -c SHA256SUMS --ignore-missing`).
+
 ## Build and run
 
 ```sh

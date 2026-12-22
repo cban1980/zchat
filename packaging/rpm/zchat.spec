@@ -15,8 +15,8 @@ URL:            https://github.com/cban1980/zchat
 Source0:        %{name}-%{version}.tar.gz
 Source1:        %{name}-%{version}-vendor.tar.xz
 
-BuildRequires:  cargo >= 1.82
-BuildRequires:  rust >= 1.82
+BuildRequires:  cargo >= 1.85
+BuildRequires:  rust >= 1.85
 BuildRequires:  gcc
 %if %{with gui}
 BuildRequires:  pkgconfig(gtk4) >= 4.12

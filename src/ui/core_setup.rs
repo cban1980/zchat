@@ -235,7 +235,7 @@ fn find_core_binary(arch: &str) -> Option<PathBuf> {
 fn no_build_message(arch: &str) -> String {
     match core_target(arch) {
         Some((_, triple)) => format!(
-            "No zchat-core build for {arch} found. Install zchat's package or release tarball (they ship static cores for x86_64, aarch64 and armv7 in lib/zchat), or build one with packaging/build-cores.sh (or cargo build --release --target {triple} --no-default-features --bin zchat-core) and set ZCHAT_CORE_BINARY to it."
+            "No zchat-core build for {arch} found. Download zchat-core-<version>-linux-{arch} from the zchat release page, or use the release tarball or Flatpak (they ship static cores for every arch in lib/zchat), or build one (cargo build --release --target {triple} --no-default-features --bin zchat-core) and set ZCHAT_CORE_BINARY to it."
         ),
         None => format!(
             "zchat has no core build for {arch} servers (supported: x86_64, aarch64, armv7, riscv64, ppc64le, loongarch64, s390x). Build zchat-core on the server or cross-compile it, and set ZCHAT_CORE_BINARY to it."

@@ -1,12 +1,16 @@
 name: Release
 
-# On a v* tag: build the static bouncer cores for every server arch, the
-# Linux client tarball (with all cores inside), checksums, and attach them to
-# a GitHub Release. workflow_dispatch builds everything without releasing.
+# On a v* tag: build every Linux package and the static bouncer cores for
+# every server arch, checksum them and attach them to a GitHub Release.
+# workflow_dispatch builds everything without releasing.
 #
 # Adding a platform: add a job that uploads its files as an artifact named
 # `dist-<something>` and list it under `release.needs`. Everything matching
 # dist-* is attached to the release and covered by SHA256SUMS.
+#
+# Containers are pinned by digest so a release build is reproducible; bump
+# them deliberately. No build cache anywhere: a poisoned cache must not reach
+# published artefacts.
 
 on:
   push:
@@ -27,38 +31,44 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - arch: x86_64
-            triple: x86_64-unknown-linux-musl
-          - arch: aarch64
-            triple: aarch64-unknown-linux-musl
-          - arch: armv7
-            triple: armv7-unknown-linux-musleabihf
+          - { arch: x86_64, triple: x86_64-unknown-linux-musl }
+          - { arch: aarch64, triple: aarch64-unknown-linux-musl, qemu: aarch64 }
+          - { arch: armv7, triple: armv7-unknown-linux-musleabihf, qemu: arm }
+          - { arch: riscv64, triple: riscv64gc-unknown-linux-musl, zig: riscv64gc-unknown-linux-musl, qemu: riscv64 }
+          - { arch: ppc64le, triple: powerpc64le-unknown-linux-musl, zig: powerpc64le-unknown-linux-musl, qemu: ppc64le }
+          - { arch: loongarch64, triple: loongarch64-unknown-linux-musl, zig: loongarch64-unknown-linux-musl, qemu: loongarch64 }
+          # s390x musl is tier 3 (no std from rustup): glibc 2.17 instead,
+          # which runs on every s390x distro of the last decade.
+          - { arch: s390x, triple: s390x-unknown-linux-gnu, zig: s390x-unknown-linux-gnu.2.17, qemu: s390x, sysroot: s390x-linux-gnu }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Toolchain
         run: |
           rustup toolchain install stable --profile minimal --target ${{ matrix.triple }}
           rustup default stable
-          clang --version
-      # No build cache in release builds: a poisoned cache must not reach
-      # published artefacts.
       - name: Build
+        if: ${{ !matrix.zig }}
         run: CARGO_FLAGS=--locked packaging/build-cores.sh ${{ matrix.arch }}
-      - name: Smoke test (qemu for ARM)
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
+        if: ${{ matrix.zig }}
+      - name: Build (cargo-zigbuild)
+        if: ${{ matrix.zig }}
         run: |
-          # The cores are static, so plain qemu-user runs them. Newer Ubuntu
-          # images only ship qemu-user (qemu-user-static was folded into it).
-          case ${{ matrix.arch }} in
-            aarch64) q=aarch64 ;;
-            armv7) q=arm ;;
-            *) q= ;;
-          esac
+          cargo install cargo-zigbuild --locked
+          CARGO_PROFILE_RELEASE_STRIP=symbols cargo zigbuild --release --locked \
+            --no-default-features --bin zchat-core --target ${{ matrix.zig }}
+          mkdir -p target/cores
+          cp target/${{ matrix.triple }}/release/zchat-core target/cores/zchat-core-${{ matrix.arch }}
+      - name: Smoke test (qemu for foreign arches)
+        run: |
+          file target/cores/zchat-core-${{ matrix.arch }}
           run=
-          if [ -n "$q" ]; then
+          if [ -n "${{ matrix.qemu }}" ]; then
             sudo apt-get update -qq
-            sudo apt-get install -y -qq qemu-user >/dev/null 2>&1 \
-              || sudo apt-get install -y -qq qemu-user-static >/dev/null
-            run=$(command -v "qemu-$q" || command -v "qemu-$q-static")
+            sudo apt-get install -y -qq qemu-user ${{ matrix.sysroot && format('libc6-{0}-cross', matrix.arch) }} >/dev/null
+            run=qemu-${{ matrix.qemu }}
+            # The glibc build is dynamic: point qemu at the cross libc.
+            [ -z "${{ matrix.sysroot }}" ] || export QEMU_LD_PREFIX=/usr/${{ matrix.sysroot }}
           fi
           $run target/cores/zchat-core-${{ matrix.arch }} version
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -67,13 +77,37 @@ jobs:
           path: target/cores/zchat-core-${{ matrix.arch }}
           if-no-files-found: error
 
-  linux-x86_64:
+  # The bare cores, for servers set up by hand (see README "Bouncer core").
+  cores-dist:
+    needs: cores
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: core-*
+          path: cores
+          merge-multiple: true
+      - name: Name them zchat-core-<version>-linux-<arch>
+        run: |
+          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          mkdir out
+          for c in cores/zchat-core-*; do
+            install -m755 "$c" "out/zchat-core-$ver-linux-${c#cores/zchat-core-}"
+          done
+          ls -l out
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist-cores
+          path: out/*
+          if-no-files-found: error
+
+  tarball:
     name: Linux client tarball (x86_64)
     needs: cores
     runs-on: ubuntu-latest
     # libadwaita >= 1.6; the client links this distro's GTK/Ruby, so the
-    # tarball targets current Arch-based systems. Other distros: packaging/.
-    # Pinned by digest so a release build is reproducible; bump deliberately.
+    # tarball targets current Arch-based systems. Other distros: the packages.
     container: archlinux@sha256:ff915a70e9b20e35d4bd0b596df4d5955ad252c3df03b9fcc8f71890ea5ae334
     steps:
       - name: Dependencies
@@ -95,7 +129,7 @@ jobs:
       - name: Tarball
         run: |
           chmod +x target/cores/*
-          make dist CORE_ARCHES="x86_64 aarch64 armv7"
+          make dist CORE_ARCHES="x86_64 aarch64 armv7 riscv64 ppc64le loongarch64 s390x"
           for z in target/dist/*/bin/zchat; do "$z" --version; done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -103,24 +137,244 @@ jobs:
           path: target/dist/*.tar.gz
           if-no-files-found: error
 
-  # The bare cores, for servers set up by hand (see README "Bouncer core").
-  cores-dist:
+  arch:
+    name: Arch Linux package
+    runs-on: ubuntu-latest
+    container: archlinux@sha256:ff915a70e9b20e35d4bd0b596df4d5955ad252c3df03b9fcc8f71890ea5ae334
+    steps:
+      - name: Dependencies
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git sudo
+          useradd -m builder
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: makepkg
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          mkdir /build
+          # Build this checkout rather than the PKGBUILD's GitHub URL.
+          sed "s|^source=.*|source=(\"zchat::git+file://$GITHUB_WORKSPACE#commit=$GITHUB_SHA\")|" \
+            packaging/arch/PKGBUILD > /build/PKGBUILD
+          chown -R builder /build
+          sudo -u builder git config --global --add safe.directory '*'
+          (cd /build && sudo -u builder makepkg -s --noconfirm)
+          mkdir dist
+          for p in /build/zchat-git-*.pkg.tar.zst; do
+            pacman -Qip "$p" | head -n 3
+            cp "$p" "dist/zchat-$ver-1-x86_64.pkg.tar.zst"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist-arch
+          path: dist/*
+          if-no-files-found: error
+
+  deb:
+    name: Debian/Ubuntu .deb
+    runs-on: ubuntu-latest
+    # Debian 13: rustc 1.85 (the MSRV), so the packages install on Debian 13,
+    # Ubuntu 25.04 and newer.
+    container: debian@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
+    steps:
+      - name: Dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends cargo rustc libgtk-4-dev libadwaita-1-dev ruby-dev libclang-dev pkg-config build-essential git ca-certificates dpkg-dev
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: cargo-deb
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          cargo install cargo-deb --version "~2.7" --locked
+          ~/.cargo/bin/cargo-deb --locked
+          ~/.cargo/bin/cargo-deb --locked --variant core
+          mkdir dist && cp target/debian/*.deb dist/
+          for d in dist/*.deb; do dpkg-deb -I "$d" | grep -E 'Package|Version|Depends'; done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist-deb
+          path: dist/*
+          if-no-files-found: error
+
+  rpm:
+    name: ${{ matrix.name }} .rpm
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Fedora
+            image: fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+            setup: dnf -y install rpm-build cargo rust gcc git xz 'pkgconfig(gtk4)' 'pkgconfig(libadwaita-1)' ruby-devel clang-devel desktop-file-utils systemd-rpm-macros
+            dist: ''
+          - name: openSUSE Tumbleweed
+            image: opensuse/tumbleweed@sha256:ac37b47f9535e391fb7cccddd042657cb4937fc40f98a1a1bdb14049edca3b3f
+            setup: zypper -n install rpm-build cargo rust gcc git xz tar gzip 'pkgconfig(gtk4)' 'pkgconfig(libadwaita-1)' ruby-devel clang-devel desktop-file-utils systemd-rpm-macros
+            # openSUSE has no dist tag; keep its files apart from Fedora's.
+            dist: --define "dist .suse"
+    steps:
+      - name: Dependencies
+        run: ${{ matrix.setup }}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: rpmbuild
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          packaging/rpm/make-vendor.sh
+          ZCHAT_GIT_HASH=$(git rev-parse --short HEAD) rpmbuild -ba ${{ matrix.dist }} packaging/rpm/zchat.spec
+          mkdir dist
+          # Not the -debuginfo/-debugsource subpackages.
+          cp "$(rpm --eval %_rpmdir)"/*/zchat-[0-9]*.rpm "$(rpm --eval %_rpmdir)"/*/zchat-core-[0-9]*.rpm dist/
+          for r in dist/*.rpm; do rpm -qpi "$r" | head -n 3; done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist-rpm-${{ strategy.job-index }}
+          path: dist/*
+          if-no-files-found: error
+
+  apk:
+    name: Alpine .apk
+    runs-on: ubuntu-latest
+    container: alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+    steps:
+      - name: Dependencies
+        run: |
+          apk add alpine-sdk sudo git
+          adduser -D builder
+          addgroup builder abuild
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: abuild
+        run: |
+          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          b=/home/builder/zchat
+          mkdir -p "$b"
+          cp packaging/alpine/* "$b/"
+          # Build this checkout rather than the APKBUILD's GitHub URL.
+          git -c safe.directory="$GITHUB_WORKSPACE" archive --prefix="zchat-$ver/" -o "$b/zchat-$ver.tar.gz" HEAD
+          # shellcheck disable=SC2016 # $pkgname is APKBUILD text
+          sed -i 's|^source="$pkgname-$pkgver.tar.gz::[^ ]*|source="$pkgname-$pkgver.tar.gz|' "$b/APKBUILD"
+          chown -R builder /home/builder
+          # A throwaway signing key: install with `apk add --allow-untrusted`.
+          su builder -c "cd $b && export REPODEST=/home/builder/packages && abuild-keygen -a -i -n -q && abuild checksum && abuild -r"
+          mkdir dist
+          cp /home/builder/packages/*/*/*.apk dist/
+          ls -l dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist-apk
+          path: dist/*
+          if-no-files-found: error
+
+  void:
+    name: Void Linux .xbps
+    runs-on: ubuntu-latest
+    container: ghcr.io/void-linux/void-glibc-full@sha256:7e81d4d41eb8c5e98faf52cc600f4ccebb51681562898809d8ced34ec572fd5d
+    steps:
+      - name: Dependencies
+        run: |
+          xbps-install -Syu -y xbps
+          xbps-install -Sy -y bash git
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: xbps-src
+        run: |
+          git config --global --add safe.directory '*'
+          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          git clone -q --depth 1 https://github.com/void-linux/void-packages.git /vp
+          cp -a packaging/void/srcpkgs/zchat packaging/void/srcpkgs/zchat-core /vp/srcpkgs/
+          # Build this checkout rather than the template's GitHub URL.
+          src=/vp/hostdir/sources/zchat-$ver
+          mkdir -p "$src"
+          git archive --prefix="zchat-$ver/" -o "$src/v$ver.tar.gz" HEAD
+          sum=$(sha256sum "$src/v$ver.tar.gz" | cut -d' ' -f1)
+          sed -i "s/^checksum=.*/checksum=$sum/" /vp/srcpkgs/zchat/template
+          cd /vp
+          # The container is the build root (xbps-src "ethereal" mode).
+          ln -s / masterdir
+          export XBPS_CHROOT_CMD=ethereal XBPS_ALLOW_CHROOT_BREAKOUT=yes
+          ./xbps-src binary-bootstrap
+          ./xbps-src pkg zchat
+          mkdir "$GITHUB_WORKSPACE/dist"
+          cp hostdir/binpkgs/*.xbps "$GITHUB_WORKSPACE/dist/"
+          ls -l "$GITHUB_WORKSPACE/dist"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist-void
+          path: dist/*
+          if-no-files-found: error
+
+  appimage:
+    runs-on: ubuntu-latest
+    container: debian@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
+    steps:
+      - name: Dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends cargo rustc libgtk-4-dev libadwaita-1-dev ruby-dev libclang-dev pkg-config build-essential git ca-certificates curl file patchelf librsvg2-dev
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Build
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          packaging/appimage/build-appimage.sh
+          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          mkdir dist
+          cp target/appimage/*.AppImage "dist/zchat-$ver-x86_64.AppImage"
+          chmod +x dist/*.AppImage
+          "./dist/zchat-$ver-x86_64.AppImage" --appimage-extract-and-run --version
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist-appimage
+          path: dist/*
+          if-no-files-found: error
+
+  flatpak:
     needs: cores
     runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions@sha256:054452fe719c80961f921376e429917d9134e5068c3e011a0204a7a6f153cc3c # gnome-51
+      options: --privileged
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: core-*
-          path: out
+          path: target/cores
           merge-multiple: true
+      - name: Vendored crates (cargo-sources.json)
+        run: |
+          # Pinned by commit and checksum.
+          gen=/tmp/flatpak-cargo-generator.py
+          curl -sfLo "$gen" https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/9d86d336a39b9af38b86f114b6ce5820fe260f91/cargo/flatpak-cargo-generator.py
+          echo "0a2db6be87d75910facef28ab46d4d6460802e8419ab850d0caa6a364d26b380  $gen" | sha256sum -c -
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install -q aiohttp tomlkit
+          /tmp/venv/bin/python -I "$gen" Cargo.lock -o packaging/flatpak/cargo-sources.json
+      - name: flatpak-builder
+        run: |
+          flatpak install -y --noninteractive flathub org.freedesktop.Sdk.Extension.rust-stable//26.08 org.freedesktop.Sdk.Extension.llvm22//26.08
+          chmod +x target/cores/*
+          flatpak-builder --disable-rofiles-fuse --force-clean --repo=repo build-flatpak packaging/flatpak/io.github.cban1980.zchat.yml
+          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          mkdir dist
+          flatpak build-bundle repo "dist/zchat-$ver-x86_64.flatpak" io.github.cban1980.zchat \
+            --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: dist-cores
-          path: out/*
+          name: dist-flatpak
+          path: dist/*
+          if-no-files-found: error
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux-x86_64, cores-dist]
+    needs: [cores-dist, tarball, arch, deb, rpm, apk, void, appimage, flatpak]
     runs-on: ubuntu-latest
     permissions:
       contents: write
