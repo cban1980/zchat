@@ -1,0 +1,339 @@
+"""Headless integration tests for the zchat-core bouncer (spec items 11, 15).
+
+Run:  python3 -m unittest discover -s tests/integration -v
+Slow tests (keep-nick waits for the core's 90 s timer) need ZCHAT_SLOW=1.
+"""
+
+import os
+import stat
+import time
+import unittest
+
+from harness import (CoreClient, CoreProcess, FakeIrcd, Sandbox, config_toml, fake_network,
+                     wait_until)
+
+IDENT = {"nick": "zq", "username": "zqu", "realname": "Zed Q", "away_message": "gone fishing"}
+
+
+class CoreTestBase(unittest.TestCase):
+    channels = [{"name": "#test", "topic": "Fake topic", "members": ["@ChanServ", "alice", "+bob"]},
+                {"name": "#other", "topic": "", "members": ["carol"]}]
+    behavior = None
+    net_extra: dict = {}
+
+    def setUp(self):
+        self.sb = Sandbox()
+        self.irc = FakeIrcd()
+        self.net = self.irc.add_network("alpha", [("127.0.0.1", 0, False)], channels=self.channels,
+                                        taken_nicks=getattr(self, "taken", None))
+        self.irc.start()
+        self.port = self.net.ports[0]
+        netcfg = fake_network("alpha", self.port, autojoin=["#test", "#other"], **self.net_extra)
+        self.core = CoreProcess(self.sb, config_toml(identity=IDENT, behavior=self.behavior,
+                                                     networks=[netcfg]))
+        self.clients = []
+
+    def tearDown(self):
+        for c in self.clients:
+            c.close()
+        self.core.stop()
+        self.irc.stop()
+        self.sb.cleanup()  # kept when ZCHAT_KEEP_TMP=1
+
+    def attach(self, **kw) -> CoreClient:
+        c = self.core.attach(**kw)
+        self.clients.append(c)
+        return c
+
+    def setUp_again(self):
+        self.tearDown()
+        self.setUp()
+
+    def start_and_join(self):
+        self.core.start()
+        self.net.wait_registered()
+        self.net.wait_sent(r"^JOIN #test")
+        self.net.wait_sent(r"366 zq #other", direction="out")
+        time.sleep(0.3)
+
+
+class TestCoreBasics(CoreTestBase):
+    def test_registers_with_identity_and_autojoins(self):
+        self.start_and_join()
+        self.net.wait_sent(r"^NICK zq$")
+        self.net.wait_sent(r"^USER zqu \S+ \S+ :Zed Q$")
+        self.net.wait_sent(r"^CAP LS")
+        self.net.wait_sent(r"^CAP END")
+
+    def test_welcome_snapshot_backlog_and_done(self):
+        self.start_and_join()
+        self.net.user_msg("alice", "#test", "hello from the past 🦀")
+        time.sleep(0.3)
+        c = self.attach(backlog=50)
+        w = c.welcome()
+        self.assertEqual(w["protocol"], 1)
+        nets = w["nets"]
+        self.assertEqual(len(nets), 1)
+        self.assertEqual(nets[0]["name"], "alpha")
+        self.assertTrue(nets[0]["connected"])
+        chans = {ch["name"]: ch for ch in nets[0]["channels"]}
+        self.assertIn("#test", chans)
+        self.assertEqual(chans["#test"]["topic"], "Fake topic")
+        users = set(chans["#test"]["users"])
+        self.assertTrue({"@ChanServ", "alice", "+bob"} <= users, users)
+        c.backlog_done()
+        bl = c.events("Privmsg", t="Backlog")
+        self.assertTrue(any(ev["Privmsg"]["text"] == "hello from the past 🦀" for _, ev in bl), bl)
+
+    def test_backlog_limit_respected(self):
+        self.start_and_join()
+        for i in range(30):
+            self.net.user_msg("alice", "#test", f"line {i}")
+        time.sleep(0.5)
+        c = self.attach(backlog=5)
+        c.backlog_done()
+        bl = c.events(t="Backlog")
+        self.assertLessEqual(len(bl), 5)
+        self.assertEqual(bl[-1][1]["Privmsg"]["text"], "line 29")
+
+    def test_live_events_and_commands(self):
+        self.start_and_join()
+        c = self.attach(backlog=0)
+        c.backlog_done()
+        net_id = c.welcome()["nets"][0]["id"]
+        self.net.user_msg("bob", "#test", "live!")
+        c.wait_event("Privmsg", lambda e: e["text"] == "live!")
+        c.cmd(net_id, {"Privmsg": {"target": "#test", "text": "reply ✓"}})
+        self.net.wait_sent(r"^PRIVMSG #test :reply ✓$")
+
+    def test_own_messages_reach_other_clients_and_backlog(self):
+        self.start_and_join()
+        a = self.attach(backlog=0, client="a")
+        b = self.attach(backlog=0, client="b")
+        a.backlog_done()
+        b.backlog_done()
+        nid = a.welcome()["nets"][0]["id"]
+        a.cmd(nid, {"Privmsg": {"target": "#test", "text": "multi-client"}})
+        b.wait_event("Privmsg", lambda e: e["text"] == "multi-client")
+
+    def test_missed_highlights_and_privmsgs_while_detached(self):
+        self.start_and_join()
+        self.net.user_msg("alice", "#test", "zq: are you there?")
+        self.net.user_msg("alice", "zq", "private hello")
+        self.net.user_msg("alice", "#test", "unrelated chatter")
+        time.sleep(0.4)
+        c = self.attach()
+        missed = c.welcome()["missed"]
+        texts = [m["text"] for m in missed]
+        self.assertIn("zq: are you there?", texts)
+        self.assertIn("private hello", texts)
+        self.assertNotIn("unrelated chatter", texts)
+
+    def test_ctcp_answered_while_detached(self):
+        self.start_and_join()
+        self.net.user_ctcp("alice", "zq", "VERSION")
+        self.net.wait_sent(r"^NOTICE alice :\x01VERSION zchat-core")
+        self.net.user_ctcp("alice", "zq", "PING 12345")
+        self.net.wait_sent(r"^NOTICE alice :\x01PING 12345\x01")
+
+    def test_protocol_mismatch_rejected(self):
+        self.core.start()
+        c = CoreClient(self.core.socket, protocol=999)
+        self.clients.append(c)
+        m = c.wait(lambda m: m.get("t") == "Error", what="Error")
+        self.assertIn("protocol mismatch", m["message"])
+
+    def test_commands_before_hello_rejected(self):
+        self.core.start()
+        c = CoreClient(self.core.socket, hello=False)
+        self.clients.append(c)
+        c.cmd(1, {"Raw": "QUIT"})
+        m = c.wait(lambda m: m.get("t") == "Error", what="Error")
+        self.assertIn("Hello", m["message"])
+
+    def test_garbage_input_does_not_kill_core(self):
+        self.core.start()
+        c = CoreClient(self.core.socket, hello=False)
+        self.clients.append(c)
+        c.sock.sendall(b"{not json\n")
+        c.wait(lambda m: m.get("t") == "Error", what="Error")
+        try:  # invalid UTF-8 / huge lines may get the connection dropped; that's fine
+            c.sock.sendall(b"\xff\xfe\n" + b"A" * 100000 + b"\n")
+        except OSError:
+            pass
+        time.sleep(0.3)
+        self.assertIsNone(self.core.proc.poll(), "core died on garbage input")
+        d = self.attach()
+        d.welcome()
+
+    def test_private_permissions(self):
+        self.core.start()
+        mode = stat.S_IMODE(os.stat(self.core.socket).st_mode)
+        self.assertEqual(mode, 0o600, oct(mode))
+        dmode = stat.S_IMODE(os.stat(self.core.data_dir).st_mode)
+        self.assertEqual(dmode, 0o700, oct(dmode))
+
+    def test_status_probe_does_not_unset_away(self):
+        self.start_and_join()
+        self.net.wait_sent(r"^AWAY :gone fishing")
+        m = self.net.mark()
+        c = self.attach(client="status")
+        c.backlog_done()
+        self.net.assert_not_sent(r"^AWAY$", within=1.0, since=m)
+
+    def test_core_sync_persists_config(self):
+        self.core.start()
+        c = self.attach()
+        c.welcome()
+        c.cmd(0, {"CoreSync": {"identity": {"nick": "synced", "alt_nicks": [], "username": "s",
+                                            "realname": "S", "quit_message": "q", "part_message": "p",
+                                            "away_message": "a"},
+                               "networks": [], "behavior": None}})
+        wait_until(lambda: "synced" in self.core.config_path.read_text(), what="config rewritten")
+        mode = stat.S_IMODE(os.stat(self.core.config_path).st_mode)
+        self.assertEqual(mode & 0o077, 0, f"config.toml (may hold SASL passwords) is {oct(mode)}")
+
+    def test_connect_commands_run_in_core(self):
+        self.net_extra = {"connect_commands": ["/msg NickServ identify sekrit", "PRIVMSG ChanServ :hi"]}
+        self.setUp_again()
+        self.core.start()
+        self.net.wait_sent(r"^PRIVMSG NickServ :identify sekrit$")
+        self.net.wait_sent(r"^PRIVMSG ChanServ :hi$")
+
+class TestAwayOnDetach(CoreTestBase):
+    def test_away_cycle(self):
+        self.start_and_join()
+        # No client yet: core marks itself away after registration.
+        self.net.wait_sent(r"^AWAY :gone fishing$")
+        m = self.net.mark()
+        c = self.attach()
+        c.backlog_done()
+        self.net.wait_sent(r"^AWAY$", since=m)
+        m = self.net.mark()
+        c.close()
+        self.clients.remove(c)
+        self.net.wait_sent(r"^AWAY :gone fishing$", since=m)
+
+    def test_two_clients_away_only_when_last_leaves(self):
+        self.start_and_join()
+        a = self.attach(client="a")
+        b = self.attach(client="b")
+        a.backlog_done()
+        b.backlog_done()
+        time.sleep(0.3)
+        m = self.net.mark()
+        a.close()
+        self.clients.remove(a)
+        self.net.assert_not_sent(r"^AWAY :", within=1.0, since=m)
+        b.close()
+        self.clients.remove(b)
+        self.net.wait_sent(r"^AWAY :gone fishing$", since=m)
+
+
+class TestAwayDisabled(CoreTestBase):
+    behavior = {"away_on_detach": False}
+
+    def test_no_away(self):
+        self.start_and_join()
+        self.net.assert_not_sent(r"^AWAY", within=1.5)
+
+
+class TestAutoOp(CoreTestBase):
+    net_extra = {"auto_modes": [
+        {"channel": "#test", "mask": "alice2", "mode": "o"},
+        {"channel": "#test", "mask": "*!*@trusted.example", "mode": "v"},
+        {"channel": "#other", "mask": "dave", "mode": "o"},
+    ]}
+
+    def test_auto_op_per_channel(self):
+        self.start_and_join()
+        m = self.net.mark()
+        self.net.user_join("alice2", "#test")
+        self.net.wait_sent(r"^MODE #test \+o alice2$", since=m)
+        self.net.user_join("eve", "#test", host="trusted.example")
+        self.net.wait_sent(r"^MODE #test \+v eve$", since=m)
+        # alice2 is only on #test's list: joining #other must not op her.
+        self.net.user_join("alice2", "#other")
+        self.net.assert_not_sent(r"^MODE #other \+o alice2", within=1.0, since=m)
+        # dave is on #other's list, not #test's.
+        self.net.user_join("dave", "#test")
+        self.net.assert_not_sent(r"^MODE #test \+o dave", within=1.0, since=m)
+
+    def test_no_auto_op_without_ops(self):
+        self.start_and_join()
+        self.net.set_mode("#test", "-o zq")
+        time.sleep(0.3)
+        m = self.net.mark()
+        self.net.user_join("alice2", "#test")
+        self.net.assert_not_sent(r"^MODE #test \+o alice2", within=1.5, since=m)
+
+
+class TestSessionPersistence(CoreTestBase):
+    channels = CoreTestBase.channels + [{"name": "#manual", "members": ["frank"]}]
+
+    def test_restart_restores_network_backlog_and_channels(self):
+        self.start_and_join()
+        c = self.attach()
+        nid = c.welcome()["nets"][0]["id"]
+        c.cmd(nid, {"Join": "#manual"})
+        self.net.wait_sent(r"^JOIN #manual")
+        self.net.user_msg("frank", "#manual", "remember me")
+        time.sleep(0.4)
+        c.close()
+        self.clients.remove(c)
+        m = self.net.mark()
+        self.core.stop()
+        self.net.wait_sent(r"^QUIT", since=m)
+        # Restart: network and backlog come back.
+        m = self.net.mark()
+        self.core.start()
+        self.net.wait_sent(r"^NICK zq", since=m)
+        self.net.wait_sent(r"^JOIN #test", since=m)
+        d = self.attach(backlog=500)
+        d.backlog_done()
+        texts = [ev["Privmsg"]["text"] for _, ev in d.events("Privmsg", t="Backlog")]
+        self.assertIn("remember me", texts)
+        # A channel joined by hand (not in autojoin) should be rejoined too.
+        self.net.wait_sent(r"^JOIN .*#manual", since=m, timeout=5)
+
+    def test_session_connect_without_autoconnect(self):
+        """A network connected from the client (not autoconnect) survives a core restart."""
+        self.net_extra = {"autoconnect": False}
+        self.setUp_again()
+        self.core.start()
+        c = self.attach()
+        w = c.welcome()
+        self.assertEqual(w["nets"], [])
+        params = {"network": w["networks"][0], "server_index": 0, "nick": "zq", "alt_nicks": [],
+                  "username": "zqu", "realname": "Zed Q", "quit_message": "bye"}
+        c.cmd(7, {"Connect": params})
+        self.net.wait_registered()
+        c.close()
+        self.clients.remove(c)
+        self.core.stop()
+        sess = (self.core.data_dir / "session.json").read_text()
+        self.assertIn("alpha", sess)
+        m = self.net.mark()
+        self.core.start()
+        self.net.wait_sent(r"^NICK zq", since=m)
+
+class TestNickInUse(CoreTestBase):
+    taken = ["zq"]
+    net_extra = {"alt_nicks": ["zq2"]}
+
+    def test_alt_nick(self):
+        self.core.start()
+        self.net.wait_sent(r"^NICK zq2$")
+        self.net.wait_registered()
+
+    @unittest.skipUnless(os.environ.get("ZCHAT_SLOW"), "keep-nick waits ~90 s (set ZCHAT_SLOW=1)")
+    def test_keep_nick_regains(self):
+        self.core.start()
+        self.net.wait_registered()
+        self.net.release_nick("zq")
+        self.net.wait_sent(r"^ISON zq", timeout=100)
+        self.net.wait_sent(r"^NICK zq$", timeout=5)
+
+
+if __name__ == "__main__":
+    unittest.main()
