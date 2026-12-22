@@ -436,7 +436,7 @@ pub(super) fn play_sound(i: &Interface) {
             ],
         )]
     } else {
-        let f = zchat::config::expand_tilde(file);
+        let f = zchat::util::expand_tilde(file);
         vec![
             ("pw-play", vec![f.clone()]),
             ("paplay", vec![f.clone()]),

@@ -16,6 +16,14 @@ pub fn format_local(ts: i64, fmt: &str) -> String {
     out
 }
 
+/// Expand a leading `~/` to the home directory.
+pub fn expand_tilde(p: &str) -> String {
+    match (p.strip_prefix("~/"), dirs::home_dir()) {
+        (Some(rest), Some(home)) => home.join(rest).to_string_lossy().into_owned(),
+        _ => p.to_string(),
+    }
+}
+
 /// Current unix time in seconds.
 pub fn now() -> i64 {
     chrono::Local::now().timestamp()

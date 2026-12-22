@@ -35,9 +35,7 @@ pub fn expand(fmt: &str, vars: &HashMap<&str, String>) -> String {
     out
 }
 
-fn esc(s: &str) -> String {
-    glib::markup_escape_text(s).to_string()
-}
+use super::esc;
 
 fn span(color: &str, text: &str) -> String {
     if text.is_empty() {
@@ -488,11 +486,7 @@ pub(super) fn render_rows(state: &Shared) {
             .nets
             .get(&b.net)
             .and_then(|n| b.users.get(&n.nick.to_lowercase()))
-            .map(|u| {
-                u.chars()
-                    .take_while(|c| "~&@%+".contains(*c))
-                    .collect::<String>()
-            })
+            .map(|u| crate::irc::members::prefix(u).to_string())
             .unwrap_or_default();
         let colors = super::theme::colors();
         let name_markup = match (b.kind, level_color(&st, b)) {

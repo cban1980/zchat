@@ -74,12 +74,10 @@ pub struct External {
 /// Expand a leading `~/` in the interpreter command.
 fn expand_cmd(cmd: &str) -> String {
     let cmd = cmd.trim();
-    match cmd.strip_prefix("~/") {
-        Some(rest) => dirs::home_dir()
-            .map(|h| format!("{}/{rest}", h.display()))
-            .unwrap_or_else(|| cmd.to_string()),
-        None if cmd.is_empty() => "ruby".into(),
-        None => cmd.to_string(),
+    if cmd.is_empty() {
+        "ruby".into()
+    } else {
+        zchat::util::expand_tilde(cmd)
     }
 }
 

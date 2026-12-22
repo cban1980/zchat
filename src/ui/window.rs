@@ -29,8 +29,8 @@ use super::format;
 use super::theme::{self, nick_color_index, valid_color};
 use crate::config::{Behavior, Colors, Config, Identity, Network, TlsVerify};
 use crate::event::{AppEvent, ClientCommand, ConnectParams, NetCommand, NetEvent, NetId};
-use crate::irc::is_channel;
 use crate::irc::tls::{normalize_fp, pretty_fp};
+use crate::irc::{is_channel, members};
 use crate::logging::ChatLogger;
 use crate::scripting::ScriptEngine;
 use crate::tray::{TrayAction, TrayHandle, TrayState};
@@ -239,7 +239,7 @@ impl State {
 /// Show a short in-window notification.
 /// The text is plain (it often contains channel names, masks, nicks).
 pub(super) fn toast(state: &Shared, text: &str) {
-    let t = adw::Toast::new(&glib::markup_escape_text(text));
+    let t = adw::Toast::new(&super::esc(text));
     t.set_timeout(3);
     state.borrow().w.toasts.add_toast(t);
 }
@@ -1304,16 +1304,16 @@ pub(super) fn refresh_users(state: &Shared) {
                 if valid_color(col) {
                     name.set_markup(&format!(
                         "<span foreground=\"{}\">{}</span>",
-                        glib::markup_escape_text(col.trim()),
-                        glib::markup_escape_text(bare)
+                        super::esc(col.trim()),
+                        super::esc(bare)
                     ));
                 }
             }
             row_box.append(&name);
 
-            let prefix: String = u.chars().take_while(|c| "~&@%+".contains(*c)).collect();
+            let prefix = members::prefix(u);
             if !prefix.is_empty() {
-                let p = gtk::Label::new(Some(&prefix));
+                let p = gtk::Label::new(Some(prefix));
                 p.add_css_class("member-mode");
                 row_box.append(&p);
             }
@@ -1379,20 +1379,7 @@ pub(super) fn refresh_theme(state: &Shared) {
     super::layout::update_status(state);
 }
 
-pub(super) fn rank(nick: &str) -> u8 {
-    match nick.chars().next() {
-        Some('~') => 0,
-        Some('&') => 1,
-        Some('@') => 2,
-        Some('%') => 3,
-        Some('+') => 4,
-        _ => 5,
-    }
-}
-
-pub(super) fn strip_prefix(nick: &str) -> &str {
-    nick.trim_start_matches(['~', '&', '@', '%', '+'])
-}
+pub(super) use crate::irc::members::{rank, strip_prefix};
 
 // =========================================================================
 // Printing
@@ -1873,9 +1860,9 @@ fn notify(
     }
     // Plain text: some notification daemons render body markup, and the
     // text comes from other IRC users.
-    let n = gio::Notification::new(&glib::markup_escape_text(&format::strip(title)));
+    let n = gio::Notification::new(&super::esc(&format::strip(title)));
     if st.config.interface.notify_show_text {
-        n.set_body(Some(&glib::markup_escape_text(&format::strip(body))));
+        n.set_body(Some(&super::esc(&format::strip(body))));
     }
     n.set_icon(&gio::ThemedIcon::new("io.github.cban1980.zchat"));
     // Clicking the notification opens that buffer.
@@ -2853,9 +2840,7 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                         .unwrap_or_default();
                     (
                         st.config.network(&st.net_name(net)).cloned(),
-                        my.chars()
-                            .take_while(|c| "~&@%+".contains(*c))
-                            .collect::<String>(),
+                        members::prefix(&my).to_string(),
                     )
                 };
                 if let Some(m) =
@@ -3055,11 +3040,7 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
             }
             for ch in &chans {
                 if let Some(b) = state.borrow_mut().buffer_mut(net, ch) {
-                    if let Some(prev) = b.users.remove(&ko) {
-                        let prefix: String =
-                            prev.chars().take_while(|c| "~&@%+".contains(*c)).collect();
-                        b.users.insert(new.to_lowercase(), format!("{prefix}{new}"));
-                    }
+                    members::rename(members::DEFAULT_PREFIXES, &mut b.users, &old, &new);
                 }
                 if !eaten && (bh.show_nick_changes || old.eq_ignore_ascii_case(&me)) {
                     let hide = super::activity::smart_filtered(&state.borrow(), net, ch, &old);
@@ -3131,15 +3112,7 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
         AppEvent::Names { channel, names } => {
             ensure_buffer(state, net, &channel, BufKind::Channel);
             if let Some(b) = state.borrow_mut().buffer_mut(net, &channel) {
-                for n in names {
-                    let bare = strip_prefix(&n).to_string();
-                    let best: String = n
-                        .chars()
-                        .take_while(|c| "~&@%+".contains(*c))
-                        .take(1)
-                        .collect();
-                    b.users.insert(bare.to_lowercase(), format!("{best}{bare}"));
-                }
+                members::add_names(members::DEFAULT_PREFIXES, &mut b.users, &names);
             }
             refresh_if_current(state, net, &channel);
         }
@@ -3617,33 +3590,8 @@ fn resolve_script_target(state: &Shared, net: NetId, buffer: Option<String>) -> 
 
 fn apply_channel_modes(state: &Shared, net: NetId, channel: &str, modes: &str) {
     let isup = isupport(state, net);
-    let mut st = state.borrow_mut();
-    let Some(b) = st.buffer_mut(net, channel) else {
-        return;
-    };
-    for m in isup.parse_modes(modes) {
-        let (Some(sym), Some(nick)) = (isup.prefix_symbol(m.mode), m.arg) else {
-            continue;
-        };
-        let k = nick.to_lowercase();
-        let Some(cur) = b.users.get(&k).cloned() else {
-            continue;
-        };
-        // Members keep their highest prefix only.
-        let (prefixes, bare) = isup.split_prefixes(&cur);
-        let have = prefixes.chars().next();
-        let updated = if m.adding {
-            if isup.rank(Some(sym)) < isup.rank(have) {
-                format!("{sym}{bare}")
-            } else {
-                cur.clone()
-            }
-        } else if have == Some(sym) {
-            bare.to_string()
-        } else {
-            cur.clone()
-        };
-        b.users.insert(k, updated);
+    if let Some(b) = state.borrow_mut().buffer_mut(net, channel) {
+        members::apply_modes(&isup, &mut b.users, modes);
     }
 }
 

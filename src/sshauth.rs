@@ -27,7 +27,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{expand_tilde, Config, CoreAuth, CoreLink};
+use crate::config::{Config, CoreAuth, CoreLink};
+use crate::util::expand_tilde;
 
 // ---------------------------------------------------------------------------
 // Askpass

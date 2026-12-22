@@ -12,7 +12,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::glib;
 
-use super::window::{apply_config, send_to, strip_prefix, Engine, Shared};
+use super::window::{apply_config, rank, send_to, strip_prefix, Engine, Shared};
 use crate::config::AutoMode;
 use crate::event::{ClientCommand, NetId};
 
@@ -141,7 +141,6 @@ fn snapshot(state: &Shared, h: &Handle) -> Option<Snap> {
             )
         })
         .collect();
-    let rank = |n: &str| "~&@%+".find(n.chars().next().unwrap_or(' ')).unwrap_or(9);
     members.sort_by_key(|(n, _)| (rank(n), strip_prefix(n).to_lowercase()));
     let i_am_op = b
         .users
@@ -569,11 +568,11 @@ pub(super) fn open(state: &Shared, engine: &Engine, net: NetId, channel: &str, p
                         zchat::automation::auto_mode_for(n, &h.channel, &nick, &full)
                     });
                     let row = adw::ActionRow::builder()
-                        .title(glib::markup_escape_text(pnick).to_string())
+                        .title(super::esc(pnick))
                         .subtitle(if uh.is_empty() {
                             "fetching host…".to_string()
                         } else {
-                            glib::markup_escape_text(uh).to_string()
+                            super::esc(uh)
                         })
                         .build();
                     if let Some(m) = auto {
@@ -595,10 +594,7 @@ pub(super) fn open(state: &Shared, engine: &Engine, net: NetId, channel: &str, p
                     page_auto.remove(&g);
                 }
                 let g = adw::PreferencesGroup::builder()
-                    .title(format!(
-                        "Auto-op List for {}",
-                        glib::markup_escape_text(&h.channel)
-                    ))
+                    .title(format!("Auto-op List for {}", super::esc(&h.channel)))
                     .description(if snap.auto.is_empty() {
                         "Empty — matching users get their mode when they join."
                     } else {
@@ -607,7 +603,7 @@ pub(super) fn open(state: &Shared, engine: &Engine, net: NetId, channel: &str, p
                     .build();
                 for e in &snap.auto {
                     let row = adw::ActionRow::builder()
-                        .title(glib::markup_escape_text(&e.mask).to_string())
+                        .title(super::esc(&e.mask))
                         .subtitle(format!("+{} — {}", e.mode, mode_name(&e.mode)))
                         .build();
                     let del = gtk::Button::builder()
@@ -645,11 +641,11 @@ pub(super) fn open(state: &Shared, engine: &Engine, net: NetId, channel: &str, p
                     .build();
                 for (mask, by) in &snap.bans {
                     let row = adw::ActionRow::builder()
-                        .title(glib::markup_escape_text(mask).to_string())
+                        .title(super::esc(mask))
                         .subtitle(if by.is_empty() {
                             String::new()
                         } else {
-                            format!("set by {}", glib::markup_escape_text(by))
+                            format!("set by {}", super::esc(by))
                         })
                         .build();
                     let del = gtk::Button::builder()

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use super::proto::{ChanSnap, NetSnap};
 use crate::event::{AppEvent, ConnectParams, NetId};
-use crate::irc::NetInfo;
+use crate::irc::{members, NetInfo};
 
 /// Tracked channels per network before ones we're not in are dropped.
 const MAX_CHANS: usize = 1000;
@@ -144,59 +144,22 @@ impl NetTrack {
                 if self.is_me(old) {
                     self.nick = new.clone();
                 }
-                let k = old.to_lowercase();
-                let isup = self.info.isupport.clone();
+                let syms = self.info.isupport.prefix_symbols();
                 for c in self.chans.values_mut() {
-                    if let Some(prev) = c.users.remove(&k) {
-                        let p = isup.split_prefixes(&prev).0;
-                        c.users.insert(new.to_lowercase(), format!("{p}{new}"));
-                    }
+                    members::rename(&syms, &mut c.users, old, new);
                 }
             }
             AppEvent::Topic { channel, topic } => self.chan(channel).topic = topic.clone(),
             AppEvent::Names { channel, names } => {
-                let isup = self.info.isupport.clone();
-                let c = self.chan(channel);
-                for n in names {
-                    let (prefixes, bare) = isup.split_prefixes(n);
-                    let best: String = prefixes.chars().take(1).collect();
-                    c.users.insert(bare.to_lowercase(), format!("{best}{bare}"));
-                }
+                let syms = self.info.isupport.prefix_symbols();
+                members::add_names(&syms, &mut self.chan(channel).users, names);
             }
             AppEvent::Mode { target, modes, .. } if self.info.isupport.is_channel(target) => {
                 let isup = self.info.isupport.clone();
-                apply_modes(&isup, self.chan(target), modes);
+                members::apply_modes(&isup, &mut self.chan(target).users, modes);
             }
             _ => {}
         }
-    }
-}
-
-/// Track op/voice/etc. prefix changes from a channel MODE (keeps the
-/// highest prefix per member, like the UI).
-pub fn apply_modes(isup: &crate::irc::Isupport, c: &mut Chan, modes: &str) {
-    for m in isup.parse_modes(modes) {
-        let (Some(sym), Some(nick)) = (isup.prefix_symbol(m.mode), m.arg) else {
-            continue;
-        };
-        let k = nick.to_lowercase();
-        let Some(cur) = c.users.get(&k).cloned() else {
-            continue;
-        };
-        let (prefixes, bare) = isup.split_prefixes(&cur);
-        let have = prefixes.chars().next();
-        let updated = if m.adding {
-            if isup.rank(Some(sym)) < isup.rank(have) {
-                format!("{sym}{bare}")
-            } else {
-                cur.clone()
-            }
-        } else if have == Some(sym) {
-            bare.to_string()
-        } else {
-            cur.clone()
-        };
-        c.users.insert(k, updated);
     }
 }
 
