@@ -192,32 +192,58 @@ impl Interface {
 /// `vars`; `$$` is a literal `$`. Commands are separated by `;` (`\;` for a
 /// literal semicolon). Lines that don't start with `/` are sent as text.
 pub fn expand_alias(body: &str, args: &str, vars: &[(&str, &str)]) -> Vec<String> {
+    // Split the *body* into commands before filling in anything, so a `;`
+    // inside an argument, channel name or nick can never start a new
+    // command (e.g. `$*` = "x; /rb …").
+    let mut pieces = vec![String::new()];
+    let mut chars = body.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars.peek() == Some(&';') => {
+                chars.next();
+                pieces.last_mut().unwrap().push(';');
+            }
+            ';' => pieces.push(String::new()),
+            c => pieces.last_mut().unwrap().push(c),
+        }
+    }
+    let mut used_args = false;
+    let mut lines: Vec<String> = pieces
+        .iter()
+        .map(|p| fill_alias(p, args, vars, &mut used_args).trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+    // No placeholders at all: append the arguments (like `/alias j /join`).
+    if !used_args && !args.trim().is_empty() {
+        if let Some(last) = lines.last_mut() {
+            last.push(' ');
+            last.push_str(args.trim());
+        }
+    }
+    lines
+}
+
+/// Fills `$…` placeholders in one command of an alias body.
+fn fill_alias(body: &str, args: &str, vars: &[(&str, &str)], used_args: &mut bool) -> String {
     let words: Vec<&str> = args.split_whitespace().collect();
     let mut out = String::new();
-    let mut used_args = false;
     let chars: Vec<char> = body.chars().collect();
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
-        if c == '\\' && chars.get(i + 1) == Some(&';') {
-            out.push('\u{1}');
-            i += 2;
-            continue;
-        }
         if c != '$' {
             out.push(c);
             i += 1;
             continue;
         }
-        let next = chars.get(i + 1).copied();
-        match next {
+        match chars.get(i + 1).copied() {
             Some('$') => {
                 out.push('$');
                 i += 2;
             }
             Some('*') => {
                 out.push_str(args.trim());
-                used_args = true;
+                *used_args = true;
                 i += 2;
             }
             Some(d) if d.is_ascii_digit() && d != '0' => {
@@ -229,7 +255,7 @@ pub fn expand_alias(body: &str, args: &str, vars: &[(&str, &str)]) -> Vec<String
                     out.push_str(words.get(n - 1).copied().unwrap_or(""));
                     i += 2;
                 }
-                used_args = true;
+                *used_args = true;
             }
             Some(a) if a.is_ascii_alphabetic() => {
                 let name: String = chars[i + 1..]
@@ -251,24 +277,30 @@ pub fn expand_alias(body: &str, args: &str, vars: &[(&str, &str)]) -> Vec<String
             }
         }
     }
-    let mut lines: Vec<String> = out
-        .split(';')
-        .map(|l| l.trim().replace('\u{1}', ";"))
-        .filter(|l| !l.is_empty())
-        .collect();
-    // No placeholders at all: append the arguments (like `/alias j /join`).
-    if !used_args && !args.trim().is_empty() {
-        if let Some(last) = lines.last_mut() {
-            last.push(' ');
-            last.push_str(args.trim());
-        }
-    }
-    lines
+    // Filled-in values never add lines either.
+    out.replace(['\r', '\n'], " ")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alias_arguments_cannot_inject_commands() {
+        let vars = [("chan", "#a;/quit")];
+        assert_eq!(
+            expand_alias("/openurl https://x/?q=$*", "look; /rb system('id')", &vars),
+            vec!["/openurl https://x/?q=look; /rb system('id')"]
+        );
+        assert_eq!(
+            expand_alias("/msg $chan hello", "", &vars),
+            vec!["/msg #a;/quit hello"]
+        );
+        assert_eq!(
+            expand_alias("/say $*", "a\n/quit", &vars),
+            vec!["/say a /quit"]
+        );
+    }
 
     #[test]
     fn alias_expansion() {
