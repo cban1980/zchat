@@ -973,6 +973,13 @@ pub struct Scripting {
     /// Empty = ~/.config/zchat/scripts
     pub directory: String,
     pub autoload: bool,
+    /// Scripts (file names without `.rb`) not loaded at startup.
+    pub disabled: Vec<String>,
+    /// "embedded" (Ruby linked into zchat) or "external" (run `ruby`).
+    pub backend: String,
+    /// External backend: the interpreter command, e.g. "ruby",
+    /// "~/.rbenv/versions/3.2.4/bin/ruby" or "mise exec ruby@3.3 -- ruby".
+    pub ruby: String,
 }
 
 impl Default for Scripting {
@@ -981,6 +988,9 @@ impl Default for Scripting {
             enabled: true,
             directory: String::new(),
             autoload: true,
+            disabled: Vec::new(),
+            backend: "embedded".into(),
+            ruby: "ruby".into(),
         }
     }
 }
