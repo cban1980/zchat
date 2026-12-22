@@ -363,7 +363,7 @@ pub fn build(
             GLOBAL,
             STATUS,
             &format!(
-                "Bouncer mode: attaching to zchat-core on {} (Main menu → Bouncer Core to change).",
+                "Bouncer mode: attaching to zchat-core on {} (Main menu → Bouncer… to change).",
                 config.core.host
             ),
         );

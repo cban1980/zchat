@@ -118,7 +118,12 @@ async fn ask(app: &adw::Application, req: &Request) -> Option<Reply> {
         }
     }
     alert.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
-    alert.set_default_response(Some("ok"));
+    // Trusting a host key must be a deliberate click, never a stray Enter.
+    alert.set_default_response(Some(if req.kind == PromptKind::HostKey {
+        "cancel"
+    } else {
+        "ok"
+    }));
     if let Some(e) = &entry {
         let e = e.clone();
         alert.connect_map(move |_| {

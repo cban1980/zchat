@@ -1019,19 +1019,52 @@ impl CoreLink {
     /// prompts (BatchMode) — for callers that can't answer them.
     pub fn ssh_command(&self, remote_cmd: &str) -> Vec<String> {
         let mut a = self.ssh_options(false);
-        a.push(self.destination());
-        a.push("--".into());
+        a.extend(self.destination_args());
         a.push(remote_cmd.to_string());
         a
     }
 
-    /// `user@host` (or just `host`).
+    /// `user@host` (or just `host`), for display.
     pub fn destination(&self) -> String {
         if self.user.trim().is_empty() {
             self.host.trim().to_string()
         } else {
             format!("{}@{}", self.user.trim(), self.host.trim())
         }
+    }
+
+    /// The destination as ssh arguments: `-l user -- host`. The `--` ends
+    /// option parsing, so neither the host nor the remote command can be
+    /// taken for an ssh option (see also [`CoreLink::validate`]).
+    pub fn destination_args(&self) -> Vec<String> {
+        let mut a = vec![];
+        if !self.user.trim().is_empty() {
+            a.push("-l".into());
+            a.push(self.user.trim().to_string());
+        }
+        a.push("--".into());
+        a.push(self.host.trim().to_string());
+        a
+    }
+
+    /// Reject host / user values ssh could misread (options, spaces,
+    /// control characters).
+    pub fn validate(&self) -> Result<(), String> {
+        let bad = |s: &str| {
+            s.starts_with('-') || s.chars().any(|c| c.is_whitespace() || c.is_control())
+        };
+        let host = self.host.trim();
+        if host.is_empty() {
+            return Err("No server address set".into());
+        }
+        if bad(host) || host.contains('@') {
+            return Err(format!("“{host}” is not a valid server address"));
+        }
+        let user = self.user.trim();
+        if bad(user) || user.contains('@') || user.contains(':') {
+            return Err(format!("“{user}” is not a valid user name"));
+        }
+        Ok(())
     }
 
     /// A stable name for this login, e.g. for the keyring: `user@host:port`.
@@ -1311,7 +1344,13 @@ mod tests {
         assert_eq!(&a[..4], ["-o", "BatchMode=no", "-J", "jump"]);
         assert!(a.contains(&"PasswordAuthentication=no".to_string()));
         assert!(a.windows(2).any(|w| w == ["-i", "/k"]));
-        assert_eq!(&a[a.len() - 3..], ["u@h", "--", "cmd"]);
+        assert_eq!(&a[a.len() - 5..], ["-l", "u", "--", "h", "cmd"]);
+        assert!(l.validate().is_ok());
+        for (h, u) in [("-oProxyCommand=x", ""), ("h", "-x"), ("a b", ""), ("", ""), ("h\nx", "")] {
+            let bad = CoreLink { host: h.into(), user: u.into(), ..CoreLink::default() };
+            assert!(bad.validate().is_err(), "{h:?} {u:?}");
+        }
+        assert!(CoreLink { host: "::1".into(), ..CoreLink::default() }.validate().is_ok());
         assert_eq!(l.target(), "u@h:2222");
         l.auth = CoreAuth::Password;
         let a = l.ssh_options(true);

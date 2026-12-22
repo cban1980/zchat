@@ -31,15 +31,22 @@ pub(super) enum Log {
 #[derive(Clone)]
 pub(super) struct Logger(async_channel::Sender<Log>);
 
+/// Drop control characters (terminal escapes) from remote output.
+pub(super) fn clean(s: &str) -> String {
+    s.chars()
+        .filter(|c| *c == '\t' || !c.is_control())
+        .collect()
+}
+
 impl Logger {
     pub fn line(&self, s: impl Into<String>) {
-        let _ = self.0.send_blocking(Log::Line(s.into()));
+        let _ = self.0.send_blocking(Log::Line(clean(&s.into())));
     }
     pub fn err(&self, s: impl Into<String>) {
-        let _ = self.0.send_blocking(Log::Err(s.into()));
+        let _ = self.0.send_blocking(Log::Err(clean(&s.into())));
     }
     pub fn step(&self, s: impl Into<String>) {
-        let _ = self.0.send_blocking(Log::Step(s.into()));
+        let _ = self.0.send_blocking(Log::Step(clean(&s.into())));
     }
     fn output(&self, o: &sshauth::Output) {
         o.out.iter().for_each(|l| self.line(l.clone()));
@@ -276,7 +283,7 @@ fn parse_remote_info(out: &[String]) -> RemoteInfo {
         if l.trim() == "@@" {
             sec.push(vec![]);
         } else if let Some(s) = sec.last_mut() {
-            s.push(l.clone());
+            s.push(clean(l));
         }
     }
     sec.resize(6, vec![]);
@@ -883,6 +890,16 @@ fn address_page(w: &Rc<Wizard>) -> adw::NavigationPage {
             let (user, host, port) = parse_address(&addr.text());
             if host.is_empty() {
                 err.set_text("Enter the address of your server.");
+                err.set_visible(true);
+                return;
+            }
+            let probe_link = CoreLink {
+                host: host.clone(),
+                user: user.clone().unwrap_or_default(),
+                ..CoreLink::default()
+            };
+            if let Err(e) = probe_link.validate() {
+                err.set_text(&e);
                 err.set_visible(true);
                 return;
             }
@@ -1626,6 +1643,11 @@ fn done_page(w: &Rc<Wizard>) -> adw::NavigationPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strips_escapes() {
+        assert_eq!(clean("ok\x1b[2Jhi\x07\tx"), "ok[2Jhi\tx");
+    }
 
     #[test]
     fn parses_addresses() {

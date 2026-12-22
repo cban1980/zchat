@@ -113,12 +113,8 @@ async fn session(
     ui_tx: &async_channel::Sender<NetEvent>,
     link: &CoreLink,
 ) -> (bool, String, bool) {
-    if link.host.trim().is_empty() {
-        return (
-            false,
-            "No core host configured (Bouncer settings)".into(),
-            true,
-        );
+    if let Err(e) = link.validate() {
+        return (false, format!("{e} (Bouncer settings)"), true);
     }
     let remote = format!("{} attach", link.remote_bin());
     let mut child = match tokio::process::Command::from(sshauth::command(link, &remote, None, false))
