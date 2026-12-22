@@ -103,7 +103,7 @@ fn scroll_edge(state: &Shared, top: bool) {
     adj.set_value(if top { adj.lower() } else { adj.upper() - adj.page_size() });
 }
 
-fn relative(state: &Shared, delta: i32) {
+pub(super) fn relative(state: &Shared, delta: i32) {
     let names = super::layout::ordered_keys(&state.borrow());
     if names.is_empty() {
         return;

@@ -235,7 +235,7 @@ pub(super) fn wire(state: &Shared, engine: &Engine) {
             if mods.contains(gdk::ModifierType::CONTROL_MASK)
                 && matches!(keyval, gdk::Key::Page_Up | gdk::Key::Page_Down)
             {
-                switch_relative(&state, if keyval == gdk::Key::Page_Up { -1 } else { 1 });
+                super::input::relative(&state, if keyval == gdk::Key::Page_Up { -1 } else { 1 });
                 return glib::Propagation::Stop;
             }
             match keyval {
@@ -330,33 +330,11 @@ fn push_history(h: &mut Vec<String>, line: &str, max: usize) {
     }
 }
 
-/// Buffers in sidebar order.
-fn ordered_buffers(state: &Shared) -> Vec<String> {
-    let st = state.borrow();
-    let mut out = Vec::new();
-    let mut child = st.w.buffer_list.first_child();
-    while let Some(c) = child {
-        out.push(c.widget_name().to_string());
-        child = c.next_sibling();
-    }
-    out
-}
-
 fn switch_nth(state: &Shared, n: usize) {
-    if let Some(name) = ordered_buffers(state).get(n) {
-        switch_to_key(state, name);
+    let key = super::layout::ordered_keys(&state.borrow()).get(n).cloned();
+    if let Some(k) = key {
+        switch_to_key(state, &k);
     }
-}
-
-fn switch_relative(state: &Shared, delta: i32) {
-    let names = ordered_buffers(state);
-    if names.is_empty() {
-        return;
-    }
-    let cur = state.borrow().current.clone();
-    let idx = names.iter().position(|n| *n == cur).unwrap_or(0) as i32;
-    let next = (idx + delta).rem_euclid(names.len() as i32) as usize;
-    switch_to_key(state, &names[next]);
 }
 
 fn complete_nick(state: &Shared, entry: &gtk::Entry) {
