@@ -7,7 +7,7 @@
 //! * **netsplit / netjoin collapsing** into one line per channel,
 //! * **highlight regexes**, notification **sounds**, and away-state of nicks.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use gtk::glib;
 use gtk::prelude::*;
@@ -27,8 +27,6 @@ struct Pending {
 
 #[derive(Default)]
 pub(super) struct Activity {
-    /// (net, lowercase nick) of users known to be away (away-notify / WHO).
-    pub away: HashSet<(NetId, String)>,
     splits: HashMap<NetId, Pending>,
     joins: HashMap<NetId, Pending>,
     /// (net, lowercase nick) → when they left in a netsplit.
@@ -42,19 +40,7 @@ pub(super) struct Activity {
 }
 
 impl Activity {
-    pub fn is_away(&self, net: NetId, nick: &str) -> bool {
-        self.away.contains(&(net, nick.to_lowercase()))
-    }
-    pub fn set_away(&mut self, net: NetId, nick: &str, away: bool) {
-        let k = (net, nick.to_lowercase());
-        if away {
-            self.away.insert(k);
-        } else {
-            self.away.remove(&k);
-        }
-    }
     pub fn forget_net(&mut self, net: NetId) {
-        self.away.retain(|(n, _)| *n != net);
         self.split_nicks.retain(|(n, _), _| *n != net);
     }
 }

@@ -86,6 +86,16 @@ impl NetInfo {
                 return before != *a;
             }
             AppEvent::Monitor { nick, online } => self.set_online(nick, *online),
+            // A WHO reply the user asked for (zchat's own come as UserState):
+            // "<chan> <user> <host> <server> <nick> <flags> :<hops> <real>".
+            AppEvent::Numeric { code: 352, text } => {
+                let f: Vec<&str> = text.split_whitespace().collect();
+                if let (Some(nick), Some(flags)) = (f.get(4), f.get(5)) {
+                    let before = self.is_away(nick);
+                    self.set_away(nick, flags.starts_with('G'));
+                    return before != self.is_away(nick);
+                }
+            }
             AppEvent::NickChange { old, new } => {
                 if self.is_away(old) {
                     self.set_away(old, false);
@@ -135,6 +145,16 @@ mod tests {
             userhost: None,
             away: Some(false),
             account: None,
+        }));
+        assert!(!i.is_away("rob"));
+        assert!(i.apply(&AppEvent::Numeric {
+            code: 352,
+            text: "#c u host srv Rob G :0 Rob".into(),
+        }));
+        assert!(i.is_away("rob"));
+        assert!(i.apply(&AppEvent::Numeric {
+            code: 352,
+            text: "#c u host srv rob H :0 Rob".into(),
         }));
         assert!(!i.is_away("rob"));
         i.apply(&AppEvent::Monitor {
