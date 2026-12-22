@@ -10,6 +10,13 @@ use crate::event::{AppEvent, ClientCommand, ConnectParams, NetId};
 
 /// Bumped on incompatible changes.
 pub const PROTOCOL: u32 = 1;
+/// Bumped on compatible additions. The client announces its revision in
+/// `Hello`; the core doesn't send it events it wouldn't understand (see
+/// [`AppEvent::min_revision`]).
+///
+/// 1: Isupport, Caps, Lag, UserState, Monitor and Netsplit events;
+///    `NetSnap::info`; `ClientCommand::Monitor`.
+pub const REVISION: u32 = 1;
 
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -19,6 +26,9 @@ pub enum ToCore {
         protocol: u32,
         client: String,
         backlog: u32,
+        /// Absent (0) from clients older than revision 1.
+        #[serde(default)]
+        revision: u32,
     },
     Cmd {
         net: NetId,
@@ -81,6 +91,9 @@ pub struct NetSnap {
     pub connected: bool,
     pub params: Option<ConnectParams>,
     pub channels: Vec<ChanSnap>,
+    /// ISUPPORT, caps, lag, away and notify state (revision 1).
+    #[serde(default)]
+    pub info: crate::irc::NetInfo,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -90,6 +103,45 @@ pub struct ChanSnap {
     /// Nicks with their highest mode prefix, e.g. "@alice".
     pub users: Vec<String>,
     pub joined: bool,
+}
+
+/// Longest line the client accepts from the core (a Welcome with many
+/// large channels can be big).
+pub const MAX_FROM_CORE: usize = 64 << 20;
+/// Longest line the core accepts from a client.
+pub const MAX_TO_CORE: usize = 1 << 20;
+
+/// Read one protocol line of at most `max` bytes. `buf` keeps partial data
+/// between calls, so this is cancel-safe in `select!`. `Ok(None)` at EOF;
+/// an over-long line is an error (the peer is broken or hostile).
+pub async fn read_line<R>(
+    r: &mut R,
+    buf: &mut Vec<u8>,
+    max: usize,
+) -> std::io::Result<Option<String>>
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+{
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt};
+    loop {
+        let room = (max + 1).saturating_sub(buf.len()).max(1) as u64;
+        let n = (&mut *r).take(room).read_until(b'\n', buf).await?;
+        if buf.ends_with(b"\n") {
+            let line = String::from_utf8_lossy(buf).trim_end().to_string();
+            buf.clear();
+            return Ok(Some(line));
+        }
+        if buf.len() > max {
+            buf.clear();
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "protocol line too long",
+            ));
+        }
+        if n == 0 {
+            return Ok(None);
+        }
+    }
 }
 
 /// Serialize a message as one protocol line (with trailing newline).
@@ -103,6 +155,19 @@ pub fn line<T: Serialize>(msg: &T) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn line_length_is_capped() {
+        let data = format!("{{}}\n{}\n", "x".repeat(100));
+        let mut r = tokio::io::BufReader::new(data.as_bytes());
+        let mut buf = Vec::new();
+        assert_eq!(
+            read_line(&mut r, &mut buf, 50).await.unwrap().as_deref(),
+            Some("{}")
+        );
+        assert!(read_line(&mut r, &mut buf, 50).await.is_err());
+        assert!(buf.len() <= 51);
+    }
 
     #[test]
     fn roundtrip() {
@@ -124,8 +189,25 @@ mod tests {
             protocol: PROTOCOL,
             client: "t".into(),
             backlog: 5,
+            revision: REVISION,
         }))
         .unwrap();
-        assert!(matches!(h, ToCore::Hello { backlog: 5, .. }));
+        assert!(matches!(
+            h,
+            ToCore::Hello {
+                backlog: 5,
+                revision: REVISION,
+                ..
+            }
+        ));
+        // A revision-0 client's Hello and snapshot still parse.
+        let old: ToCore =
+            serde_json::from_str(r#"{"t":"Hello","protocol":1,"client":"x","backlog":0}"#).unwrap();
+        assert!(matches!(old, ToCore::Hello { revision: 0, .. }));
+        let snap: NetSnap = serde_json::from_str(
+            r#"{"id":1,"name":"n","nick":"me","connected":true,"params":null,"channels":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(snap.info, crate::irc::NetInfo::default());
     }
 }

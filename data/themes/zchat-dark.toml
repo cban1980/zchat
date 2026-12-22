@@ -1,0 +1,24 @@
+name = "zchat Dark"
+author = "zchat"
+description = "The default: libadwaita's dark window with your desktop accent and a soft One Dark-style chat palette."
+variant = "dark"
+
+[colors]
+timestamp = "#7f8490"
+system = "#8b95a7"
+error = "#ff6b6b"
+event = "#7fa37f"
+notice = "#d7a65f"
+action = "#c678dd"
+script = "#b48ead"
+highlight_background = "rgba(224,108,117,0.18)"
+link = "#61afef"
+hotlist_low = "#8b949e"
+hotlist_message = "#e6edf3"
+hotlist_private = "#7ee787"
+hotlist_highlight = "#ff7bd8"
+bar_background = "#1b2538"
+bar_foreground = "#c9d1d9"
+bar_dim = "#6e7681"
+nicks = ["#e06c75", "#e5a050", "#d7ba7d", "#98c379", "#56b6c2", "#61afef", "#c678dd", "#ff79c6", "#8fbcbb", "#b5bd68", "#de935f", "#81a2be"]
+mirc = ["#ffffff", "#000000", "#00007f", "#009300", "#ff0000", "#7f0000", "#9c009c", "#fc7f00", "#ffff00", "#00fc00", "#009393", "#00ffff", "#0000fc", "#ff00ff", "#7f7f7f", "#d2d2d2"]

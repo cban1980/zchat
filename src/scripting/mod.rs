@@ -6,6 +6,8 @@
 
 use std::path::{Path, PathBuf};
 
+mod theme_api;
+
 use magnus::{embed, function, prelude::*, RHash, RModule, Ruby, Value};
 
 use std::cell::Cell;
@@ -55,6 +57,7 @@ impl ScriptEngine {
             m.define_module_function("__send_raw", function!(rb_send_raw, 1))?;
             m.define_module_function("__print", function!(rb_print, 2))?;
             m.define_module_function("__exec", function!(rb_exec, 2))?;
+            theme_api::register(&m)?;
             ruby.eval::<Value>(PRELUDE)?;
             Ok(())
         };
