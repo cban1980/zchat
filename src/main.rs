@@ -75,7 +75,7 @@ fn main() -> gtk::glib::ExitCode {
 
     let (cmd_tx, cmd_rx) = async_channel::unbounded::<event::NetCommand>();
     let (ui_tx, ui_rx) = async_channel::unbounded::<event::NetEvent>();
-    event::install_globals(cmd_tx.clone(), ui_tx.clone());
+    scripting::install_globals(cmd_tx.clone(), ui_tx.clone());
 
     let app = adw::Application::builder().application_id(APP_ID).build();
     // Answer ssh's password / host-key prompts with dialogs (bouncer mode).
@@ -120,9 +120,9 @@ fn main() -> gtk::glib::ExitCode {
             // would only fire inside Ruby code; quit cleanly instead.
             for sig in [libc_sig::SIGTERM, libc_sig::SIGINT, libc_sig::SIGHUP] {
                 let app = app.clone();
-                glib::unix_signal_add_local(sig, move || {
+                gtk::glib::unix_signal_add_local(sig, move || {
                     app.quit();
-                    glib::ControlFlow::Break
+                    gtk::glib::ControlFlow::Break
                 });
             }
         }

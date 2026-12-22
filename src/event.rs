@@ -6,12 +6,9 @@
 //! * [`AppEvent`] flows *out* of the IRC core (and out of scripts) toward
 //!   the GTK main loop, which updates the UI and fans the event out to Ruby.
 //!
-//! Both directions are plain `async_channel` queues. Because the Ruby
-//! primitives are ordinary `fn`s with no access to captured state, the two
-//! sender halves are also parked in process-global [`OnceCell`]s so the
-//! scripting layer can reach them.
+//! Both directions are plain `async_channel` queues. The GUI's scripting
+//! layer also keeps global copies of the senders (`scripting::bus`).
 
-use once_cell::sync::OnceCell;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{Config, Identity, Network, ServerAddr};
@@ -353,33 +350,5 @@ pub struct EventTx {
 impl EventTx {
     pub async fn send(&self, ev: AppEvent) -> Result<(), async_channel::SendError<NetEvent>> {
         self.inner.send((self.id, ev)).await
-    }
-}
-
-/// Global sender the scripting layer uses to push commands.
-static CMD_TX: OnceCell<async_channel::Sender<NetCommand>> = OnceCell::new();
-/// Global sender the scripting layer uses to push events.
-static UI_TX: OnceCell<async_channel::Sender<NetEvent>> = OnceCell::new();
-
-/// Record the global senders. Safe to call once at startup.
-pub fn install_globals(
-    cmd_tx: async_channel::Sender<NetCommand>,
-    ui_tx: async_channel::Sender<NetEvent>,
-) {
-    let _ = CMD_TX.set(cmd_tx);
-    let _ = UI_TX.set(ui_tx);
-}
-
-/// Queue a command for a network session (used by Ruby primitives).
-pub fn emit_command(net: NetId, cmd: ClientCommand) {
-    if let Some(tx) = CMD_TX.get() {
-        let _ = tx.send_blocking((net, cmd));
-    }
-}
-
-/// Queue an app event (used by Ruby primitives).
-pub fn emit_app_event(net: NetId, ev: AppEvent) {
-    if let Some(tx) = UI_TX.get() {
-        let _ = tx.send_blocking((net, ev));
     }
 }
