@@ -4,7 +4,7 @@
 class Zchat < Formula
   desc "XChat/HexChat-style IRC client with Ruby scripting (GTK4/libadwaita)"
   homepage "https://github.com/cban1980/zchat"
-  url "https://github.com/cban1980/zchat/archive/refs/tags/v0.1.0.tar.gz"
+  url "https://github.com/cban1980/zchat/archive/refs/tags/v0.2.0.tar.gz"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000" # update on release
   license "GPL-2.0-or-later"
   head "https://github.com/cban1980/zchat.git", branch: "main"

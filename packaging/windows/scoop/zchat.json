@@ -1,5 +1,5 @@
 {
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "XChat/HexChat-style IRC client with Ruby scripting (GTK4/libadwaita)",
     "homepage": "https://github.com/cban1980/zchat",
     "license": "GPL-2.0-or-later",
@@ -8,11 +8,11 @@
     },
     "architecture": {
         "64bit": {
-            "url": "https://github.com/cban1980/zchat/releases/download/v0.1.0/zchat-0.1.0-windows-x64.zip",
+            "url": "https://github.com/cban1980/zchat/releases/download/v0.2.0/zchat-0.2.0-windows-x64.zip",
             "hash": "0000000000000000000000000000000000000000000000000000000000000000"
         },
         "arm64": {
-            "url": "https://github.com/cban1980/zchat/releases/download/v0.1.0/zchat-0.1.0-windows-arm64.zip",
+            "url": "https://github.com/cban1980/zchat/releases/download/v0.2.0/zchat-0.2.0-windows-arm64.zip",
             "hash": "0000000000000000000000000000000000000000000000000000000000000000"
         }
     },

@@ -6,7 +6,7 @@
 # `rustup target add armv7-unknown-linux-musleabihf`; Arch has no package
 # for it). zchat links libruby: rebuild after a ruby soname bump.
 pkgname=zchat-git
-pkgver=0.1.0.r0.g0000000
+pkgver=0.2.0.r0.g0000000
 pkgrel=1
 pkgdesc='XChat-style IRC client in Rust (GTK4/libadwaita) with Ruby scripting and an SSH bouncer core'
 arch=('x86_64' 'aarch64')
@@ -28,7 +28,7 @@ pkgver() {
   cd zchat
   # Without tags, git describe fails; pipefail makes that reach the ||.
   (set -o pipefail; git describe --long --tags 2>/dev/null | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g') ||
-    printf '0.1.0.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+    printf '0.2.0.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
 }
 
 # Core arches whose Rust std is installed (the native one is required).
