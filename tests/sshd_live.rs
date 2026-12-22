@@ -27,7 +27,11 @@ fn session_probe_and_key_install() {
     };
     // The server offers only keys.
     let probe = sshauth::probe(&link, false).expect("probe");
-    assert!(probe.methods.contains(&"publickey".to_string()), "{:?}", probe.methods);
+    assert!(
+        probe.methods.contains(&"publickey".to_string()),
+        "{:?}",
+        probe.methods
+    );
     assert!(!probe.password_allowed());
     assert!(sshauth::try_login(&link).ok);
     // A wrong key is refused with advice.
@@ -37,7 +41,11 @@ fn session_probe_and_key_install() {
     };
     let o = sshauth::try_login(&bad);
     assert!(!o.ok);
-    assert!(o.reason(bad.port).contains("Permission denied"), "{}", o.reason(bad.port));
+    assert!(
+        o.reason(bad.port).contains("Permission denied"),
+        "{}",
+        o.reason(bad.port)
+    );
     // Password login against a key-only server: refused, not hanging.
     let pw = CoreLink {
         auth: CoreAuth::Password,
@@ -51,10 +59,16 @@ fn session_probe_and_key_install() {
     // A fresh scratch home for authorized_keys.
     assert!(s.run(&format!("rm -rf {home}/.ssh"), None).ok);
     // Installing a key is idempotent and keeps permissions tight.
-    let script = format!("HOME={home} sh -c {}", zchat::config::shell_quote(sshauth::INSTALL_KEY_SCRIPT));
+    let script = format!(
+        "HOME={home} sh -c {}",
+        zchat::config::shell_quote(sshauth::INSTALL_KEY_SCRIPT)
+    );
     let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKeyForTest zchat-test\n";
     assert_eq!(s.run(&script, Some(key.as_bytes())).out, ["key installed"]);
-    assert_eq!(s.run(&script, Some(key.as_bytes())).out, ["key already installed"]);
+    assert_eq!(
+        s.run(&script, Some(key.as_bytes())).out,
+        ["key already installed"]
+    );
     let o = s.run(&format!("stat -c %a {home}/.ssh {home}/.ssh/authorized_keys; grep -c zchat-test {home}/.ssh/authorized_keys"), None);
     assert_eq!(o.out, ["700", "600", "1"]);
     assert!(!s.run(&script, Some(b"not a key\n")).ok);

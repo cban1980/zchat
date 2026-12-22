@@ -220,7 +220,10 @@ pub(super) fn no_build_message(arch: &str) -> String {
 
 /// The version a local core binary reports (when it can run here).
 fn binary_version(bin: &std::path::Path) -> Option<String> {
-    let o = std::process::Command::new(bin).arg("version").output().ok()?;
+    let o = std::process::Command::new(bin)
+        .arg("version")
+        .output()
+        .ok()?;
     parse_version(&String::from_utf8_lossy(&o.stdout))
 }
 
@@ -272,7 +275,11 @@ impl RemoteInfo {
     pub fn linger_command(&self) -> String {
         format!(
             "sudo loginctl enable-linger {}",
-            if self.user.is_empty() { "$USER" } else { &self.user }
+            if self.user.is_empty() {
+                "$USER"
+            } else {
+                &self.user
+            }
         )
     }
 }
@@ -360,10 +367,10 @@ pub(super) fn install_service(sess: &Session, log: &Logger) -> (bool, Option<Str
     log.step("Installing and starting the service…");
     let o = sess.run(&format!("{} install", sess.link.remote_bin()), None);
     log.output(&o);
-    let linger = o
-        .out
-        .iter()
-        .find_map(|l| l.split_once("ask an admin to run: ").map(|(_, c)| c.trim().to_string()));
+    let linger = o.out.iter().find_map(|l| {
+        l.split_once("ask an admin to run: ")
+            .map(|(_, c)| c.trim().to_string())
+    });
     (o.ok, linger)
 }
 
@@ -396,7 +403,10 @@ pub(super) fn import_profile(sess: &Session, profile: &Config, log: &Logger) -> 
     log.output(&o);
     if o.ok {
         // The core reads its config at startup.
-        sess.run("systemctl --user try-restart zchat-core.service 2>/dev/null; true", None);
+        sess.run(
+            "systemctl --user try-restart zchat-core.service 2>/dev/null; true",
+            None,
+        );
     }
     o.ok
 }
@@ -411,7 +421,10 @@ pub(super) fn install_key(sess: &Session, key: &std::path::Path, log: &Logger) -
         }
     };
     log.step("Adding the key to ~/.ssh/authorized_keys on the server…");
-    let o = sess.run(sshauth::INSTALL_KEY_SCRIPT, Some(format!("{pubkey}\n").as_bytes()));
+    let o = sess.run(
+        sshauth::INSTALL_KEY_SCRIPT,
+        Some(format!("{pubkey}\n").as_bytes()),
+    );
     log.output(&o);
     o.ok
 }
@@ -545,7 +558,11 @@ pub(super) fn restart_app() {
 }
 
 /// Ask whether to restart now; `on_restart` runs before restarting.
-pub(super) fn ask_restart(parent: &impl IsA<gtk::Widget>, enabled: bool, on_restart: impl Fn() + 'static) {
+pub(super) fn ask_restart(
+    parent: &impl IsA<gtk::Widget>,
+    enabled: bool,
+    on_restart: impl Fn() + 'static,
+) {
     let alert = adw::AlertDialog::builder()
         .heading("Restart zchat?")
         .body(if enabled {
@@ -713,7 +730,9 @@ enum Login {
     KeyFile(PathBuf),
     /// Install this key with the password, then use it.
     InstallKey(PathBuf),
-    Password { save: bool },
+    Password {
+        save: bool,
+    },
 }
 
 struct Wizard {
@@ -1121,7 +1140,9 @@ fn fill_choices(
         let choice = choice.clone();
         let row_c = row.clone();
         pick.connect_clicked(move |b| {
-            let fd = gtk::FileDialog::builder().title("Choose SSH private key").build();
+            let fd = gtk::FileDialog::builder()
+                .title("Choose SSH private key")
+                .build();
             if let Some(home) = dirs::home_dir() {
                 fd.set_initial_folder(Some(&gio::File::for_path(home.join(".ssh"))));
             }
@@ -1150,13 +1171,17 @@ fn fill_choices(
         if save {
             let sw = gtk::Switch::new();
             sw.set_valign(gtk::Align::Center);
-            sw.set_tooltip_text(Some("Remember the password in the keyring (Secret Service)"));
+            sw.set_tooltip_text(Some(
+                "Remember the password in the keyring (Secret Service)",
+            ));
             row.add_suffix(&gtk::Label::new(Some("Keyring")));
             row.add_suffix(&sw);
             let choice = choice.clone();
             sw.connect_active_notify(move |s| {
                 if let Some(Login::Password { .. }) = &*choice.borrow() {
-                    *choice.borrow_mut() = Some(Login::Password { save: s.is_active() });
+                    *choice.borrow_mut() = Some(Login::Password {
+                        save: s.is_active(),
+                    });
                 }
             });
         }
@@ -1216,7 +1241,13 @@ fn connect_page(w: &Rc<Wizard>, login: Login) -> adw::NavigationPage {
                 move |log| connect_worker(&base, &login_c, password_ok, log),
                 move |r| match r {
                     Ok((link, sess, info)) => {
-                        log_c.result(true, &format!("Logged in as {} on {} ({})", info.user, link.host, info.arch));
+                        log_c.result(
+                            true,
+                            &format!(
+                                "Logged in as {} on {} ({})",
+                                info.user, link.host, info.arch
+                            ),
+                        );
                         *w.link.borrow_mut() = link;
                         *w.session.borrow_mut() = Some(Arc::new(sess));
                         *w.info.borrow_mut() = Some(info);
@@ -1287,7 +1318,10 @@ fn connect_worker(
         log.step("Logging in with your password to install the key…");
         let sess = Session::open(&password_link, false).map_err(|e| (e, false))?;
         if !install_key(&sess, key, log) {
-            return Err(("Could not add the key on the server (see above).".into(), false));
+            return Err((
+                "Could not add the key on the server (see above).".into(),
+                false,
+            ));
         }
         sess.close();
         Ok(sshauth::with_key(base, key))
@@ -1300,7 +1334,10 @@ fn connect_worker(
         },
         Login::MakeKey => {
             let key = sshauth::zchat_key_path();
-            log.step(format!("Creating a key for zchat in {}…", sshauth::tilde_path(&key)));
+            log.step(format!(
+                "Creating a key for zchat in {}…",
+                sshauth::tilde_path(&key)
+            ));
             sshauth::generate_key(&key).map_err(|e| (e, false))?;
             install_with_password(&key)?
         }
@@ -1416,7 +1453,9 @@ fn install_page(w: &Rc<Wizard>) -> adw::NavigationPage {
         );
         let (linger_group, cmd_row) = (linger_group.clone(), cmd_row.clone());
         Rc::new(move || {
-            let Some(i) = w.info.borrow().clone() else { return };
+            let Some(i) = w.info.borrow().clone() else {
+                return;
+            };
             server.set_subtitle(&format!("{} — logged in as {}", i.arch, i.user));
             let ship = shipped_version(&i.arch);
             installed.set_subtitle(&match (&i.version, &ship) {
@@ -1465,13 +1504,19 @@ fn install_page(w: &Rc<Wizard>) -> adw::NavigationPage {
         );
         let reinstall = reinstall.clone();
         Rc::new(move || {
-            let Some(sess) = w.session.borrow().clone() else { return };
+            let Some(sess) = w.session.borrow().clone() else {
+                return;
+            };
             log.widget.set_visible(true);
             log.clear();
             err.set_visible(false);
             next.set_sensitive(false);
             reinstall.set_sensitive(false);
-            let was_installed = w.info.borrow().as_ref().is_some_and(|i| i.version.is_some());
+            let was_installed = w
+                .info
+                .borrow()
+                .as_ref()
+                .is_some_and(|i| i.version.is_some());
             let (w, log_c, err, next, refresh, reinstall) = (
                 w.clone(),
                 log.clone(),
@@ -1524,7 +1569,9 @@ fn install_page(w: &Rc<Wizard>) -> adw::NavigationPage {
     {
         let (w, refresh) = (w.clone(), refresh.clone());
         recheck.connect_clicked(move |b| {
-            let Some(sess) = w.session.borrow().clone() else { return };
+            let Some(sess) = w.session.borrow().clone() else {
+                return;
+            };
             b.set_sensitive(false);
             let (w, refresh, b) = (w.clone(), refresh.clone(), b.clone());
             work(
@@ -1551,7 +1598,11 @@ fn networks_page(w: &Rc<Wizard>) -> adw::NavigationPage {
         "Your Networks",
         "The bouncer connects to IRC with its own copy of your nick and network list. You can change them later in Preferences — while attached, edits go to the bouncer.",
     ));
-    let existing = w.info.borrow().as_ref().map_or(0, RemoteInfo::configured_networks);
+    let existing = w
+        .info
+        .borrow()
+        .as_ref()
+        .map_or(0, RemoteInfo::configured_networks);
     let names: Vec<String> = w.profile.networks.iter().map(|n| n.name.clone()).collect();
     let g = adw::PreferencesGroup::new();
     let copy = adw::SwitchRow::builder()
@@ -1651,7 +1702,10 @@ mod tests {
 
     #[test]
     fn parses_addresses() {
-        assert_eq!(parse_address("example.org"), (None, "example.org".into(), None));
+        assert_eq!(
+            parse_address("example.org"),
+            (None, "example.org".into(), None)
+        );
         assert_eq!(
             parse_address(" me@example.org:2222 "),
             (Some("me".into()), "example.org".into(), Some(2222))
@@ -1660,7 +1714,10 @@ mod tests {
             parse_address("ssh://me@example.org:22/"),
             (Some("me".into()), "example.org".into(), Some(22))
         );
-        assert_eq!(parse_address("[::1]:2200"), (None, "::1".into(), Some(2200)));
+        assert_eq!(
+            parse_address("[::1]:2200"),
+            (None, "::1".into(), Some(2200))
+        );
         assert_eq!(parse_address("fe80::1"), (None, "fe80::1".into(), None));
         let l = CoreLink {
             host: "h".into(),
@@ -1669,7 +1726,10 @@ mod tests {
             ..CoreLink::default()
         };
         assert_eq!(format_address(&l), "u@h:2222");
-        assert_eq!(parse_address(&format_address(&l)), (Some("u".into()), "h".into(), Some(2222)));
+        assert_eq!(
+            parse_address(&format_address(&l)),
+            (Some("u".into()), "h".into(), Some(2222))
+        );
     }
 
     #[test]
@@ -1701,7 +1761,15 @@ mod tests {
         assert_eq!(i.linger, Some(false));
         assert_eq!(i.linger_command(), "sudo loginctl enable-linger me");
         // Nothing installed: empty sections.
-        let i = parse_remote_info(&["aarch64".into(), "@@".into(), "@@".into(), "@@".into(), "@@".into(), "@@".into(), "u".into()]);
+        let i = parse_remote_info(&[
+            "aarch64".into(),
+            "@@".into(),
+            "@@".into(),
+            "@@".into(),
+            "@@".into(),
+            "@@".into(),
+            "u".into(),
+        ]);
         assert_eq!(i.version, None);
         assert!(!i.running);
         assert_eq!(i.user, "u");

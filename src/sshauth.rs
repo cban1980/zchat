@@ -130,7 +130,11 @@ struct Memory {
 
 impl Memory {
     /// A remembered answer for `req`, unless this ssh already rejected it.
-    fn recall(&mut self, req: &Request, keyring: impl Fn(&str) -> Option<String>) -> Option<String> {
+    fn recall(
+        &mut self,
+        req: &Request,
+        keyring: impl Fn(&str) -> Option<String>,
+    ) -> Option<String> {
         if req.kind != PromptKind::Password {
             return None;
         }
@@ -515,7 +519,11 @@ pub fn explain(line: &str, port: u16) -> String {
     let low = l.to_lowercase();
     if low.contains("permission denied") {
         let methods = auth_methods(l);
-        return if !methods.is_empty() && !methods.iter().any(|m| m == "password" || m == "keyboard-interactive") {
+        return if !methods.is_empty()
+            && !methods
+                .iter()
+                .any(|m| m == "password" || m == "keyboard-interactive")
+        {
             "Permission denied — the server only accepts keys, and the key wasn't accepted. Add your public key to ~/.ssh/authorized_keys on the server, or choose another key.".into()
         } else {
             "Permission denied — wrong user name or password, or that kind of login is disabled on the server. Check them, or switch between key and password login.".into()
@@ -525,7 +533,8 @@ pub fn explain(line: &str, port: u16) -> String {
         return "WARNING: the server's identity key changed since the last connection. Someone may be intercepting it — or the server was reinstalled. Only if you are sure it's the latter, run `ssh-keygen -R <host>` and try again.".into();
     }
     if low.contains("host key verification failed") {
-        return "The server's identity (host key) was not confirmed, so zchat did not connect.".into();
+        return "The server's identity (host key) was not confirmed, so zchat did not connect."
+            .into();
     }
     if low.contains("could not resolve hostname") || low.contains("name or service not known") {
         return "Unknown host name — check the server address for typos.".into();
@@ -533,14 +542,18 @@ pub fn explain(line: &str, port: u16) -> String {
     if low.contains("connection refused") {
         return format!("Connection refused on port {port} — is SSH running on the server, or does it use another port?");
     }
-    if low.contains("timed out") || low.contains("no route to host") || low.contains("network is unreachable") {
+    if low.contains("timed out")
+        || low.contains("no route to host")
+        || low.contains("network is unreachable")
+    {
         return format!("The server did not answer on port {port} — check the address, your network connection and any firewall.");
     }
     if low.contains("too many authentication failures") {
         return "Too many authentication failures — your ssh agent offered too many keys. Pick one key file in the bouncer settings.".into();
     }
     if low.contains("command not found") || low.contains("no such file") {
-        return "zchat-core is not installed on the server yet — run the bouncer setup assistant.".into();
+        return "zchat-core is not installed on the server yet — run the bouncer setup assistant."
+            .into();
     }
     l.to_string()
 }
@@ -549,7 +562,12 @@ pub fn explain(line: &str, port: u16) -> String {
 pub fn auth_methods(line: &str) -> Vec<String> {
     line.split_once("denied (")
         .and_then(|(_, r)| r.split_once(')'))
-        .map(|(m, _)| m.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect())
+        .map(|(m, _)| {
+            m.split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -674,10 +692,7 @@ impl Session {
 
     /// Run a shell command on the host over the session.
     pub fn run(&self, cmd: &str, stdin: Option<&[u8]>) -> Output {
-        run(
-            command(&self.link, cmd, Some(&self.path), self.tty),
-            stdin,
-        )
+        run(command(&self.link, cmd, Some(&self.path), self.tty), stdin)
     }
 
     /// Close the connection.
@@ -858,9 +873,8 @@ pub fn key_path(identity_file: &str) -> PathBuf {
 
 /// Whether `secret-tool` is installed.
 pub fn keyring_available() -> bool {
-    std::env::var_os("PATH").is_some_and(|paths| {
-        std::env::split_paths(&paths).any(|d| d.join("secret-tool").is_file())
-    })
+    std::env::var_os("PATH")
+        .is_some_and(|paths| std::env::split_paths(&paths).any(|d| d.join("secret-tool").is_file()))
 }
 
 fn secret_tool(args: &[&str], stdin: Option<&[u8]>) -> Output {
@@ -887,7 +901,13 @@ pub fn keyring_store(target: &str, password: &str) -> Result<(), String> {
     let label = format!("zchat: SSH password for {target}");
     let o = secret_tool(
         &[
-            "store", "--label", &label, "service", "zchat-core", "target", target,
+            "store",
+            "--label",
+            &label,
+            "service",
+            "zchat-core",
+            "target",
+            target,
         ],
         Some(password.as_bytes()),
     );
@@ -901,7 +921,8 @@ pub fn keyring_store(target: &str, password: &str) -> Result<(), String> {
 /// Delete the saved password for `target`.
 pub fn keyring_clear(target: &str) -> bool {
     forget_password(target);
-    keyring_available() && secret_tool(&["clear", "service", "zchat-core", "target", target], None).ok
+    keyring_available()
+        && secret_tool(&["clear", "service", "zchat-core", "target", target], None).ok
 }
 
 #[cfg(test)]
@@ -921,7 +942,10 @@ mod tests {
 
     #[test]
     fn classifies_prompts() {
-        assert_eq!(PromptKind::of("me@h's password: ", None), PromptKind::Password);
+        assert_eq!(
+            PromptKind::of("me@h's password: ", None),
+            PromptKind::Password
+        );
         assert_eq!(PromptKind::of("Password:", None), PromptKind::Password);
         assert_eq!(
             PromptKind::of("Enter passphrase for key '/x/id_ed25519': ", None),
@@ -934,8 +958,14 @@ mod tests {
             ),
             PromptKind::HostKey
         );
-        assert_eq!(PromptKind::of("Allow use of key x?", Some("confirm")), PromptKind::Confirm);
-        assert_eq!(PromptKind::of("Verification code: ", None), PromptKind::Other);
+        assert_eq!(
+            PromptKind::of("Allow use of key x?", Some("confirm")),
+            PromptKind::Confirm
+        );
+        assert_eq!(
+            PromptKind::of("Verification code: ", None),
+            PromptKind::Other
+        );
         assert!(!PromptKind::HostKey.is_secret());
     }
 
@@ -1014,7 +1044,13 @@ mod tests {
     fn finds_keys_with_public_halves() {
         let dir = std::env::temp_dir().join(format!("zchat-keys-test-{}", random_hex(4)));
         std::fs::create_dir_all(&dir).unwrap();
-        for f in ["id_ed25519", "id_ed25519.pub", "id_rsa", "known_hosts", "id_x.pub"] {
+        for f in [
+            "id_ed25519",
+            "id_ed25519.pub",
+            "id_rsa",
+            "known_hosts",
+            "id_x.pub",
+        ] {
             std::fs::write(dir.join(f), "x").unwrap();
         }
         assert_eq!(keys_in(&dir), vec![dir.join("id_ed25519")]);
@@ -1045,8 +1081,14 @@ mod tests {
         assert!(explain("me@h: Permission denied (publickey).", 22).contains("only accepts keys"));
         assert!(explain("me@h: Permission denied (publickey,password).", 22).contains("password"));
         assert!(explain("ssh: Could not resolve hostname x: Name", 22).contains("Unknown host"));
-        assert!(explain("ssh: connect to host x port 2222: Connection refused", 2222).contains("port 2222"));
-        assert_eq!(auth_methods("u@h: Permission denied (publickey,password)."), ["publickey", "password"]);
+        assert!(
+            explain("ssh: connect to host x port 2222: Connection refused", 2222)
+                .contains("port 2222")
+        );
+        assert_eq!(
+            auth_methods("u@h: Permission denied (publickey,password)."),
+            ["publickey", "password"]
+        );
         assert!(is_auth_failure("Host key verification failed."));
         assert!(!is_auth_failure("Connection refused"));
     }

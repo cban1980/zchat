@@ -28,7 +28,10 @@ pub fn page(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> adw::PreferencesPage 
 }
 
 /// The page, plus a function that opens the setup assistant.
-pub(super) fn build(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> (adw::PreferencesPage, Rc<dyn Fn()>) {
+pub(super) fn build(
+    dialog: &adw::PreferencesDialog,
+    cfg: &Cfg,
+) -> (adw::PreferencesPage, Rc<dyn Fn()>) {
     let page = adw::PreferencesPage::builder()
         .title("Bouncer")
         .icon_name("network-server-symbolic")
@@ -107,7 +110,9 @@ pub(super) fn build(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> (adw::Prefere
         .build();
     let forget = gtk::Button::with_label("Forget");
     forget.set_valign(gtk::Align::Center);
-    forget.set_tooltip_text(Some("Delete the saved password from the keyring and from memory"));
+    forget.set_tooltip_text(Some(
+        "Delete the saved password from the keyring and from memory",
+    ));
     save_pw.add_suffix(&forget);
     let adv = adw::ExpanderRow::builder()
         .title("Advanced")
@@ -163,14 +168,15 @@ pub(super) fn build(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> (adw::Prefere
         .build();
     let svc_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     svc_box.set_valign(gtk::Align::Center);
-    let svc_buttons: Vec<(gtk::Button, &str)> = [("Start", "start"), ("Stop", "stop"), ("Restart", "restart")]
-        .into_iter()
-        .map(|(l, v)| {
-            let b = gtk::Button::with_label(l);
-            svc_box.append(&b);
-            (b, v)
-        })
-        .collect();
+    let svc_buttons: Vec<(gtk::Button, &str)> =
+        [("Start", "start"), ("Stop", "stop"), ("Restart", "restart")]
+            .into_iter()
+            .map(|(l, v)| {
+                let b = gtk::Button::with_label(l);
+                svc_box.append(&b);
+                (b, v)
+            })
+            .collect();
     service.add_suffix(&svc_box);
     let logrow = adw::ActionRow::builder()
         .title("Core log")
@@ -208,8 +214,12 @@ pub(super) fn build(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> (adw::Prefere
             backlog.clone(),
             extra.clone(),
         );
-        let (setup_row, here, server, manage) =
-            (setup_row.clone(), here.clone(), server.clone(), manage.clone());
+        let (setup_row, here, server, manage) = (
+            setup_row.clone(),
+            here.clone(),
+            server.clone(),
+            manage.clone(),
+        );
         Rc::new(move || {
             let c = cfg.borrow().core.clone();
             loading.set(true);
@@ -327,7 +337,9 @@ pub(super) fn build(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> (adw::Prefere
     {
         let (key, edit, dialog) = (key.clone(), edit.clone(), dialog.clone());
         pick.connect_clicked(move |_| {
-            let fd = gtk::FileDialog::builder().title("Choose SSH private key").build();
+            let fd = gtk::FileDialog::builder()
+                .title("Choose SSH private key")
+                .build();
             if let Some(home) = dirs::home_dir() {
                 fd.set_initial_folder(Some(&gio::File::for_path(home.join(".ssh"))));
             }
@@ -380,8 +392,12 @@ pub(super) fn build(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> (adw::Prefere
 
     // ---- Setup assistant ---------------------------------------------
     let open_wizard: Rc<dyn Fn()> = {
-        let (cfg, dialog, reload, offer_restart) =
-            (cfg.clone(), dialog.clone(), reload.clone(), offer_restart.clone());
+        let (cfg, dialog, reload, offer_restart) = (
+            cfg.clone(),
+            dialog.clone(),
+            reload.clone(),
+            offer_restart.clone(),
+        );
         Rc::new(move || {
             let link = cfg.borrow().core.clone();
             // In bouncer mode the in-memory networks are the core's own;
@@ -461,9 +477,7 @@ pub(super) fn build(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> (adw::Prefere
             check.clone(),
         );
         Rc::new(
-            move |show_log: bool,
-                  f: RemoteJob,
-                  done: Box<dyn FnOnce(Result<String, String>)>| {
+            move |show_log: bool, f: RemoteJob, done: Box<dyn FnOnce(Result<String, String>)>| {
                 let link = cfg.borrow().core.clone();
                 let cached = session.borrow().clone();
                 manage.set_sensitive(false);
@@ -472,8 +486,12 @@ pub(super) fn build(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> (adw::Prefere
                     activity.widget.set_visible(true);
                     activity.clear();
                 }
-                let (session, manage, check, activity_c) =
-                    (session.clone(), manage.clone(), check.clone(), activity.clone());
+                let (session, manage, check, activity_c) = (
+                    session.clone(),
+                    manage.clone(),
+                    check.clone(),
+                    activity.clone(),
+                );
                 work(
                     show_log.then_some(&activity),
                     move |log| {

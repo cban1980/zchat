@@ -1050,9 +1050,8 @@ impl CoreLink {
     /// Reject host / user values ssh could misread (options, spaces,
     /// control characters).
     pub fn validate(&self) -> Result<(), String> {
-        let bad = |s: &str| {
-            s.starts_with('-') || s.chars().any(|c| c.is_whitespace() || c.is_control())
-        };
+        let bad =
+            |s: &str| s.starts_with('-') || s.chars().any(|c| c.is_whitespace() || c.is_control());
         let host = self.host.trim();
         if host.is_empty() {
             return Err("No server address set".into());
@@ -1083,7 +1082,11 @@ impl CoreLink {
             a.push("-o".into());
             a.push(opt.into());
         };
-        o(if interactive { "BatchMode=no" } else { "BatchMode=yes" });
+        o(if interactive {
+            "BatchMode=no"
+        } else {
+            "BatchMode=yes"
+        });
         o("ServerAliveInterval=30");
         o("ServerAliveCountMax=3");
         o("ConnectTimeout=15");
@@ -1346,11 +1349,26 @@ mod tests {
         assert!(a.windows(2).any(|w| w == ["-i", "/k"]));
         assert_eq!(&a[a.len() - 5..], ["-l", "u", "--", "h", "cmd"]);
         assert!(l.validate().is_ok());
-        for (h, u) in [("-oProxyCommand=x", ""), ("h", "-x"), ("a b", ""), ("", ""), ("h\nx", "")] {
-            let bad = CoreLink { host: h.into(), user: u.into(), ..CoreLink::default() };
+        for (h, u) in [
+            ("-oProxyCommand=x", ""),
+            ("h", "-x"),
+            ("a b", ""),
+            ("", ""),
+            ("h\nx", ""),
+        ] {
+            let bad = CoreLink {
+                host: h.into(),
+                user: u.into(),
+                ..CoreLink::default()
+            };
             assert!(bad.validate().is_err(), "{h:?} {u:?}");
         }
-        assert!(CoreLink { host: "::1".into(), ..CoreLink::default() }.validate().is_ok());
+        assert!(CoreLink {
+            host: "::1".into(),
+            ..CoreLink::default()
+        }
+        .validate()
+        .is_ok());
         assert_eq!(l.target(), "u@h:2222");
         l.auth = CoreAuth::Password;
         let a = l.ssh_options(true);
