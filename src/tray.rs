@@ -281,13 +281,20 @@ pub fn write_status_file(state: &TrayState) {
     );
     let tmp = dir.join("status.json.tmp");
     let res = (|| -> std::io::Result<()> {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(json.as_bytes())?;
-        f.sync_all()?;
+        // No fsync: the runtime dir is a tmpfs and this changes often;
+        // the rename alone keeps readers from seeing a partial file.
+        std::fs::File::create(&tmp)?.write_all(json.as_bytes())?;
         std::fs::rename(&tmp, dir.join("status.json"))
     })();
     if let Err(e) = res {
         log::debug!("tray: status file write failed: {e}");
+    }
+}
+
+/// Remove the status file when zchat exits, so bars don't show stale counts.
+pub fn remove_status_file() {
+    if let Some(rt) = std::env::var_os("XDG_RUNTIME_DIR") {
+        let _ = std::fs::remove_file(std::path::Path::new(&rt).join("zchat/status.json"));
     }
 }
 

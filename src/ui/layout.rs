@@ -252,7 +252,6 @@ pub(super) fn ordered_keys(st: &State) -> Vec<String> {
     statuses.sort_by_key(|b| (b.order, b.net));
     let mut children: Vec<&Buffer> = st.buffers.values().filter(|b| b.kind != BufKind::Status).collect();
     let net_rank: HashMap<u32, usize> = statuses.iter().enumerate().map(|(i, b)| (b.net, i)).collect();
-    let rank = |b: &Buffer| net_rank.get(&b.net).copied().unwrap_or(usize::MAX);
     match lay.buflist_sort {
         BufSort::Number => children.sort_by_key(|b| (b.order, sort_name(b))),
         BufSort::Name => children.sort_by_key(|b| (sort_name(b), b.order)),
@@ -268,7 +267,6 @@ pub(super) fn ordered_keys(st: &State) -> Vec<String> {
             }
             // Children of networks without a status buffer (shouldn't happen).
             out.extend(children.iter().filter(|c| !net_rank.contains_key(&c.net)).map(|c| bkey(c.net, &c.name)));
-            let _ = rank;
         }
         BufGrouping::Flat => {
             out.extend(statuses.iter().map(|s| bkey(s.net, &s.name)));
@@ -310,8 +308,8 @@ pub(super) fn relayout_buflist(state: &Shared) {
 }
 
 /// Hotlist text for a buffer: "(highlights,private/messages,low)" nonzero parts, colored.
-fn hotlist_markup(st: &State, b: &Buffer) -> String {
-    let c = &st.config.appearance.colors;
+fn hotlist_markup(_st: &State, b: &Buffer) -> String {
+    let c = super::theme::colors();
     let mut parts = Vec::new();
     if b.highlights > 0 {
         parts.push(span(&c.hotlist_highlight, &b.highlights.to_string()));
@@ -326,21 +324,21 @@ fn hotlist_markup(st: &State, b: &Buffer) -> String {
     if parts.is_empty() {
         String::new()
     } else {
-        format!("<span foreground=\"{}\">(</span>{}<span foreground=\"{}\">)</span>", esc(&c.hotlist_low), parts.join(","), esc(&c.hotlist_low))
+        format!("{}{}{}", span(&c.hotlist_low, "("), parts.join(","), span(&c.hotlist_low, ")"))
     }
 }
 
 /// Color of a buffer name by its activity level.
-fn level_color<'a>(st: &'a State, b: &Buffer) -> Option<&'a str> {
-    let c = &st.config.appearance.colors;
+fn level_color(_st: &State, b: &Buffer) -> Option<String> {
+    let c = super::theme::colors();
     if b.highlights > 0 {
-        Some(&c.hotlist_highlight)
+        Some(c.hotlist_highlight.clone())
     } else if b.unread > 0 && b.kind == BufKind::Query {
-        Some(&c.hotlist_private)
+        Some(c.hotlist_private.clone())
     } else if b.unread > 0 {
-        Some(&c.hotlist_message)
+        Some(c.hotlist_message.clone())
     } else if b.low > 0 {
-        Some(&c.hotlist_low)
+        Some(c.hotlist_low.clone())
     } else {
         None
     }
@@ -383,20 +381,21 @@ pub(super) fn render_rows(state: &Shared) {
             .and_then(|n| b.users.get(&n.nick.to_lowercase()))
             .map(|u| u.chars().take_while(|c| "~&@%+".contains(*c)).collect::<String>())
             .unwrap_or_default();
+        let colors = super::theme::colors();
         let name_markup = match (b.kind, level_color(&st, b)) {
-            (_, Some(col)) => format!("<b>{}</b>", span(col, &name)),
-            (BufKind::Status, None) if b.net != GLOBAL && !st.connected(b.net) => span("#8b949e", &name),
-            (BufKind::Channel, None) if !b.joined => span("#8b949e", &name),
+            (_, Some(col)) => format!("<b>{}</b>", span(&col, &name)),
+            (BufKind::Status, None) if b.net != GLOBAL && !st.connected(b.net) => span(&colors.hotlist_low, &name),
+            (BufKind::Channel, None) if !b.joined => span(&colors.hotlist_low, &name),
             _ => esc(&name),
         };
         let indent = if b.kind != BufKind::Status && lay.buflist_grouping == BufGrouping::Tree { lay.buflist_indent.clone() } else { String::new() };
         let mut vars: HashMap<&str, String> = HashMap::new();
-        vars.insert("number", span("#6e7681", &format!("{:>width$}.", i + 1)));
+        vars.insert("number", span(&colors.bar_dim, &format!("{:>width$}.", i + 1)));
         vars.insert("indent", esc(&indent));
         vars.insert("name", name_markup);
         vars.insert("short_name", esc(name.trim_start_matches('#')));
         vars.insert("network", esc(&st.net_name(b.net)));
-        vars.insert("nick_prefix", span("#3fb950", &my_prefix));
+        vars.insert("nick_prefix", span(if colors.success.is_empty() { &colors.event } else { &colors.success }, &my_prefix));
         vars.insert("hotlist", hotlist_markup(&st, b));
         vars.insert(
             "type",
@@ -450,12 +449,12 @@ pub(super) fn update_status(state: &Shared) {
     if !st.config.appearance.layout.show_status_bar {
         return;
     }
-    let c = &st.config.appearance.colors;
+    let c = super::theme::colors();
     let keys = ordered_keys(&st);
     let Some(b) = st.cur() else { return };
     let number = keys.iter().position(|k| *k == st.current).map(|i| i + 1).unwrap_or(0);
     let ns = st.nets.get(&b.net);
-    let dim = |t: &str| span("#6e7681", t);
+    let dim = |t: &str| span(&c.bar_dim, t);
     let mut vars: HashMap<&str, String> = HashMap::new();
     vars.insert("time", esc(&zchat::util::format_local(zchat::util::now(), "%H:%M")));
     vars.insert("number", esc(&number.to_string()));
@@ -472,7 +471,7 @@ pub(super) fn update_status(state: &Shared) {
     vars.insert("modes", if b.modes.is_empty() { String::new() } else { dim(&format!("({})", b.modes)) });
     vars.insert("users", if b.kind == BufKind::Channel { dim(&format!("{{{}}}", b.users.len())) } else { String::new() });
     vars.insert("away", if ns.is_some_and(|n| n.away) { span(&c.hotlist_low, " (away)") } else { String::new() });
-    vars.insert("lag", String::new());
+    vars.insert("lag", ns.and_then(|n| n.info.lag_ms).filter(|ms| *ms >= 500).map(|ms| dim(&format!("lag {:.1}s", ms as f64 / 1000.0))).unwrap_or_default());
     // [Act: 3,5,7] — buffers with activity, colored by level, by number.
     let act: Vec<String> = keys
         .iter()
@@ -482,7 +481,7 @@ pub(super) fn update_status(state: &Shared) {
             if *k == st.current {
                 return None;
             }
-            level_color(&st, b).filter(|_| b.highlights + b.unread > 0 || b.low > 0).map(|col| span(col, &(i + 1).to_string()))
+            level_color(&st, b).filter(|_| b.highlights + b.unread > 0 || b.low > 0).map(|col| span(&col, &(i + 1).to_string()))
         })
         .collect();
     vars.insert("hotlist", if act.is_empty() { String::new() } else { format!("{}{}{}", dim("[Act: "), act.join(&dim(",")), dim("]")) });

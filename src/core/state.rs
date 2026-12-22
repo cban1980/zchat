@@ -5,6 +5,10 @@ use std::collections::BTreeMap;
 
 use super::proto::{ChanSnap, NetSnap};
 use crate::event::{AppEvent, ConnectParams, NetId};
+use crate::irc::NetInfo;
+
+/// Tracked channels per network before ones we're not in are dropped.
+const MAX_CHANS: usize = 1000;
 
 #[derive(Default)]
 pub struct Chan {
@@ -24,23 +28,8 @@ pub struct NetTrack {
     /// Set while the user wants this network connected.
     pub params: Option<ConnectParams>,
     pub chans: BTreeMap<String, Chan>,
-}
-
-const PREFIXES: &str = "~&@%+";
-
-pub fn rank(nick: &str) -> u8 {
-    match nick.chars().next() {
-        Some('~') => 0,
-        Some('&') => 1,
-        Some('@') => 2,
-        Some('%') => 3,
-        Some('+') => 4,
-        _ => 5,
-    }
-}
-
-pub fn strip_prefix(nick: &str) -> &str {
-    nick.trim_start_matches(|c| PREFIXES.contains(c))
+    /// Server settings, lag, away and notify state.
+    pub info: NetInfo,
 }
 
 impl NetTrack {
@@ -61,7 +50,13 @@ impl NetTrack {
                     joined: c.joined,
                 })
                 .collect(),
+            info: self.info.clone(),
         }
+    }
+
+    /// The prefix symbols of a member entry ("@alice" → "@").
+    fn prefix_of<'a>(&self, entry: &'a str) -> &'a str {
+        self.info.isupport.split_prefixes(entry).0
     }
 
     /// Our own prefix in `channel` ("@", "+", "" …).
@@ -69,11 +64,15 @@ impl NetTrack {
         self.chans
             .get(&channel.to_lowercase())
             .and_then(|c| c.users.get(&self.nick.to_lowercase()))
-            .map(|u| u.chars().take_while(|c| PREFIXES.contains(*c)).collect())
+            .map(|u| self.prefix_of(u).to_string())
             .unwrap_or_default()
     }
 
     fn chan(&mut self, name: &str) -> &mut Chan {
+        // Bound growth from events about channels we're not in.
+        if self.chans.len() >= MAX_CHANS && !self.chans.contains_key(&name.to_lowercase()) {
+            self.chans.retain(|_, c| c.joined);
+        }
         self.chans
             .entry(name.to_lowercase())
             .or_insert_with(|| Chan {
@@ -86,8 +85,16 @@ impl NetTrack {
         nick.eq_ignore_ascii_case(&self.nick)
     }
 
+    fn remove_everywhere(&mut self, nick: &str) {
+        let k = nick.to_lowercase();
+        for c in self.chans.values_mut() {
+            c.users.remove(&k);
+        }
+    }
+
     /// Update the tracked state from an event of this network.
     pub fn apply(&mut self, ev: &AppEvent) {
+        self.info.apply(ev);
         match ev {
             AppEvent::Connected { .. } => self.connected = true,
             AppEvent::Registered { nick, .. } => {
@@ -127,10 +134,10 @@ impl NetTrack {
                     c.users.remove(&who.to_lowercase());
                 }
             }
-            AppEvent::Quit { who, .. } => {
-                let k = who.to_lowercase();
-                for c in self.chans.values_mut() {
-                    c.users.remove(&k);
+            AppEvent::Quit { who, .. } => self.remove_everywhere(who),
+            AppEvent::Netsplit { nicks, .. } => {
+                for n in nicks {
+                    self.remove_everywhere(n);
                 }
             }
             AppEvent::NickChange { old, new } => {
@@ -138,78 +145,58 @@ impl NetTrack {
                     self.nick = new.clone();
                 }
                 let k = old.to_lowercase();
+                let isup = self.info.isupport.clone();
                 for c in self.chans.values_mut() {
                     if let Some(prev) = c.users.remove(&k) {
-                        let p: String =
-                            prev.chars().take_while(|c| PREFIXES.contains(*c)).collect();
+                        let p = isup.split_prefixes(&prev).0;
                         c.users.insert(new.to_lowercase(), format!("{p}{new}"));
                     }
                 }
             }
             AppEvent::Topic { channel, topic } => self.chan(channel).topic = topic.clone(),
             AppEvent::Names { channel, names } => {
+                let isup = self.info.isupport.clone();
                 let c = self.chan(channel);
                 for n in names {
-                    let bare = strip_prefix(n).to_string();
-                    let best: String = n
-                        .chars()
-                        .take_while(|c| PREFIXES.contains(*c))
-                        .take(1)
-                        .collect();
+                    let (prefixes, bare) = isup.split_prefixes(n);
+                    let best: String = prefixes.chars().take(1).collect();
                     c.users.insert(bare.to_lowercase(), format!("{best}{bare}"));
                 }
             }
-            AppEvent::Mode { target, modes, .. } if crate::irc::is_channel(target) => {
-                apply_modes(self.chan(target), modes);
+            AppEvent::Mode { target, modes, .. } if self.info.isupport.is_channel(target) => {
+                let isup = self.info.isupport.clone();
+                apply_modes(&isup, self.chan(target), modes);
             }
             _ => {}
         }
     }
 }
 
-/// Track op/voice/etc. prefix changes from a channel MODE.
-pub fn apply_modes(c: &mut Chan, modes: &str) {
-    let mut words = modes.split_whitespace();
-    let Some(flags) = words.next() else { return };
-    let mut adding = true;
-    for f in flags.chars() {
-        match f {
-            '+' => adding = true,
-            '-' => adding = false,
-            'q' | 'a' | 'o' | 'h' | 'v' => {
-                let Some(nick) = words.next() else { continue };
-                let sym = match f {
-                    'q' => '~',
-                    'a' => '&',
-                    'o' => '@',
-                    'h' => '%',
-                    _ => '+',
-                };
-                let k = nick.to_lowercase();
-                if let Some(cur) = c.users.get(&k).cloned() {
-                    let bare = strip_prefix(&cur).to_string();
-                    let updated = if adding {
-                        if rank(&sym.to_string()) < rank(&cur) {
-                            format!("{sym}{bare}")
-                        } else {
-                            cur
-                        }
-                    } else if cur.starts_with(sym) {
-                        bare
-                    } else {
-                        cur
-                    };
-                    c.users.insert(k, updated);
-                }
+/// Track op/voice/etc. prefix changes from a channel MODE (keeps the
+/// highest prefix per member, like the UI).
+pub fn apply_modes(isup: &crate::irc::Isupport, c: &mut Chan, modes: &str) {
+    for m in isup.parse_modes(modes) {
+        let (Some(sym), Some(nick)) = (isup.prefix_symbol(m.mode), m.arg) else {
+            continue;
+        };
+        let k = nick.to_lowercase();
+        let Some(cur) = c.users.get(&k).cloned() else {
+            continue;
+        };
+        let (prefixes, bare) = isup.split_prefixes(&cur);
+        let have = prefixes.chars().next();
+        let updated = if m.adding {
+            if isup.rank(Some(sym)) < isup.rank(have) {
+                format!("{sym}{bare}")
+            } else {
+                cur.clone()
             }
-            'b' | 'e' | 'I' | 'k' | 'f' | 'j' => {
-                words.next();
-            }
-            'l' if adding => {
-                words.next();
-            }
-            _ => {}
-        }
+        } else if have == Some(sym) {
+            bare.to_string()
+        } else {
+            cur.clone()
+        };
+        c.users.insert(k, updated);
     }
 }
 
@@ -223,6 +210,11 @@ mod tests {
             nick: "me".into(),
             ..NetTrack::default()
         };
+        t.apply(&AppEvent::Isupport(Box::new({
+            let mut i = crate::irc::Isupport::default();
+            i.apply(["PREFIX=(qov)~@+", "CHANMODES=beI,k,l,imnst"]);
+            i
+        })));
         t.apply(&AppEvent::Join {
             who: "me".into(),
             channel: "#Rust".into(),
@@ -230,21 +222,26 @@ mod tests {
         });
         t.apply(&AppEvent::Names {
             channel: "#rust".into(),
-            names: vec!["@me".into(), "bob".into()],
+            names: vec!["~@me".into(), "bob".into(), "eve".into()],
         });
         t.apply(&AppEvent::Mode {
             target: "#rust".into(),
             by: "me".into(),
-            modes: "+v bob".into(),
+            modes: "+bv *!*@x bob".into(),
         });
         t.apply(&AppEvent::NickChange {
             old: "bob".into(),
             new: "rob".into(),
         });
+        t.apply(&AppEvent::Netsplit {
+            servers: "a b".into(),
+            nicks: vec!["eve".into()],
+        });
+        assert_eq!(t.my_prefix("#RUST"), "~");
         let s = t.snapshot();
         assert_eq!(s.channels.len(), 1);
         assert_eq!(s.channels[0].name, "#Rust");
-        assert!(s.channels[0].users.contains(&"+rob".to_string()));
+        assert_eq!(s.channels[0].users, vec!["~me", "+rob"]);
         t.apply(&AppEvent::Part {
             who: "me".into(),
             channel: "#rust".into(),

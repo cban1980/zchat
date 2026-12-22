@@ -1,10 +1,11 @@
 //! The Preferences dialog. It edits every field of [`Config`].
 //!
 //! The dialog works on a private copy of the config (`Rc<RefCell<Config>>`).
-//! Every widget writes into that copy as it changes. When the dialog is
-//! closed, the copy is handed to the caller's `on_apply` callback, but only
-//! if it differs from the config the dialog was opened with. Saving to disk
-//! and live-applying are the caller's job.
+//! Every widget writes into that copy as it changes. Changes are applied
+//! live: once the copy has stopped changing for a moment it is handed to
+//! the caller's `on_apply` callback (and once more when the dialog closes,
+//! if anything is still pending). Saving to disk and applying are the
+//! caller's job.
 
 #![allow(clippy::type_complexity, clippy::needless_range_loop)]
 
@@ -16,7 +17,7 @@ use gtk::{gdk, gio, glib, pango};
 
 use crate::config::{
     Colors, Config, IpFamily, MenuItem, Menus, Network, ProxyType, SaslMechanism, ServerAddr,
-    ThemeMode, TlsVerify, TlsVersion, COMMON_ENCODINGS, DEFAULT_CAPS,
+    TlsVerify, TlsVersion, COMMON_ENCODINGS, DEFAULT_CAPS,
 };
 
 type Cfg = Rc<RefCell<Config>>;
@@ -37,12 +38,16 @@ macro_rules! nf {
     };
 }
 
+#[path = "prefs_interface.rs"]
+mod interface;
+
 // ---------------------------------------------------------------------------
 // Entry point
 // ---------------------------------------------------------------------------
 
 /// Open the Preferences dialog over `parent` on `page`: "general", "networks",
-/// "appearance", "behavior", "logging" or "menus". Unknown names open General.
+/// "interface", "notifications", "appearance", "behavior", "logging" or
+/// "menus". Unknown names open General.
 pub fn present_page(
     parent: &impl IsA<gtk::Widget>,
     config: &Config,
@@ -78,8 +83,9 @@ pub fn present_network(
 fn page_name(page: &str) -> &'static str {
     match page {
         "networks" => "networks",
-        "appearance" => "appearance",
-        "layout" => "layout",
+        "appearance" | "colors" | "theme" => "appearance",
+        "interface" | "layout" | "chat" | "input" | "window" => "interface",
+        "notifications" | "highlights" | "sounds" | "tray" => "notifications",
         "behavior" | "behaviour" => "behavior",
         "logging" | "scripts" => "logging",
         "menus" => "menus",
@@ -99,30 +105,56 @@ fn build(config: &Config, on_apply: impl Fn(Config) + 'static) -> Built {
     let dialog = adw::PreferencesDialog::new();
     dialog.set_title("Preferences");
     dialog.set_search_enabled(true);
+    // Wide enough for every page tab in the header bar.
+    dialog.set_content_width(820);
 
     let (networks_page, networks) = networks_page(&dialog, &cfg);
     let pages = [
         ("general", general_page(&cfg)),
         ("networks", networks_page),
+        ("interface", interface::interface_page(&cfg)),
+        ("notifications", interface::notifications_page(&cfg)),
         ("appearance", appearance_page(&dialog, &cfg)),
-        ("layout", layout_page(&cfg)),
         ("behavior", behavior_page(&cfg)),
         ("logging", logging_scripts_page(&cfg)),
         ("menus", menus_page(&dialog, &cfg)),
+        ("bouncer", super::prefs_bouncer::page(&dialog, &cfg)),
     ];
     for (name, page) in pages {
         page.set_name(Some(name));
         dialog.add(&page);
     }
 
-    let applied = Cell::new(false);
+    // Live apply: every 300 ms, hand over the copy if it changed and has
+    // been stable since the previous tick (so typing isn't applied per key).
+    let on_apply = Rc::new(on_apply);
+    let applied = Rc::new(RefCell::new(original));
+    let seen: Rc<RefCell<Option<Config>>> = Rc::new(RefCell::new(None));
+    let closed = Rc::new(Cell::new(false));
+    {
+        let (cfg, applied, on_apply, closed) = (cfg.clone(), applied.clone(), on_apply.clone(), closed.clone());
+        glib::timeout_add_local(std::time::Duration::from_millis(300), move || {
+            if closed.get() {
+                return glib::ControlFlow::Break;
+            }
+            let now = cfg.borrow().clone();
+            let stable = seen.borrow().as_ref() == Some(&now);
+            if stable && now != *applied.borrow() {
+                *applied.borrow_mut() = now.clone();
+                on_apply(now);
+            } else if !stable {
+                *seen.borrow_mut() = Some(now);
+            }
+            glib::ControlFlow::Continue
+        });
+    }
     let cfg_c = cfg.clone();
     dialog.connect_closed(move |_| {
-        if applied.replace(true) {
+        if closed.replace(true) {
             return;
         }
         let edited = cfg_c.borrow().clone();
-        if edited != original {
+        if edited != *applied.borrow() {
             on_apply(edited);
         }
     });
@@ -563,8 +595,16 @@ where
         let set_subtitle = set_subtitle.clone();
         move || {
             let value = read(&cfg, &*f).unwrap_or_default();
+            let shown = if value.is_empty() {
+                // Not overridden: show the active theme's color.
+                let mut tc = Config::default();
+                tc.appearance.colors = (*super::theme::base_colors()).clone();
+                f(&mut tc).cloned().unwrap_or_default()
+            } else {
+                value.clone()
+            };
             guard.set(true);
-            button.set_rgba(&css_to_rgba(&value));
+            button.set_rgba(&css_to_rgba(&shown));
             guard.set(false);
             set_subtitle(&value);
         }
@@ -589,7 +629,9 @@ where
     row.add_suffix(&button);
     row.set_activatable_widget(Some(&button));
 
-    if allow_empty {
+    // Every color can follow the theme now; `allow_empty` is kept for callers.
+    let _ = allow_empty;
+    {
         let reset = gtk::Button::builder()
             .icon_name("edit-clear-symbolic")
             .tooltip_text("Reset to theme")
@@ -636,9 +678,24 @@ const MIRC_NAMES: [&str; 16] = [
 ];
 
 fn palette_vec(c: &mut Config, p: Palette) -> &mut Vec<String> {
-    match p {
+    let theme = theme_palette(p);
+    let v = match p {
         Palette::Nicks => &mut c.appearance.colors.nicks,
         Palette::Mirc => &mut c.appearance.colors.mirc,
+    };
+    // An empty override follows the theme; editing starts from its palette.
+    if v.is_empty() {
+        *v = theme;
+    }
+    v
+}
+
+/// The active theme's own palette.
+fn theme_palette(p: Palette) -> Vec<String> {
+    let c = super::theme::base_colors();
+    match p {
+        Palette::Nicks => c.nicks.clone(),
+        Palette::Mirc => c.mirc.clone(),
     }
 }
 
@@ -659,15 +716,19 @@ fn palette_flowbox() -> gtk::FlowBox {
 fn rebuild_palette(fb: &gtk::FlowBox, cfg: &Cfg, p: Palette) {
     fb.remove_all();
     let (values, count) = {
-        let mut c = cfg.borrow_mut();
-        let v = palette_vec(&mut c, p).clone();
+        let c = cfg.borrow();
+        let v = match p {
+            Palette::Nicks => &c.appearance.colors.nicks,
+            Palette::Mirc => &c.appearance.colors.mirc,
+        };
+        let v = if v.is_empty() { theme_palette(p) } else { v.clone() };
         let n = match p {
             Palette::Nicks => v.len(),
             Palette::Mirc => 16,
         };
         (v, n)
     };
-    let mirc_defaults = Colors::default().mirc;
+    let mirc_defaults = theme_palette(Palette::Mirc);
     for i in 0..count {
         let value = values
             .get(i)
@@ -690,7 +751,7 @@ fn rebuild_palette(fb: &gtk::FlowBox, cfg: &Cfg, p: Palette) {
             let mut c = cfg.borrow_mut();
             let v = palette_vec(&mut c, p);
             if matches!(p, Palette::Mirc) && v.len() < 16 {
-                let defaults = Colors::default().mirc;
+                let defaults = theme_palette(Palette::Mirc);
                 let start = v.len();
                 v.extend(defaults.into_iter().skip(start));
             }
@@ -2411,132 +2472,7 @@ fn multiline_editor(initial: &str, on_change: impl Fn(&str) + 'static) -> gtk::W
 fn appearance_page(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> adw::PreferencesPage {
     let page = page("Appearance", "applications-graphics-symbolic");
 
-    let theme = group("Theme", None);
-    theme.add(&combo_row(
-        cfg,
-        "Color scheme",
-        Some("“Follow system” matches your GTK/desktop theme"),
-        &ThemeMode::ALL,
-        ThemeMode::label,
-        g!(appearance.theme),
-    ));
-    page.add(&theme);
-
-    let fonts = group("Fonts", None);
-    fonts.add(&font_row(cfg, "Chat font", None, g!(appearance.chat_font)));
-    fonts.add(&font_row(
-        cfg,
-        "Input font",
-        Some("Not set: same as the chat font"),
-        g!(appearance.input_font),
-    ));
-    fonts.add(&font_row(
-        cfg,
-        "List font",
-        Some("Not set: system UI font"),
-        g!(appearance.list_font),
-    ));
-    page.add(&fonts);
-
-    let chat = group("Chat view", None);
-    chat.add(&switch_row(
-        cfg,
-        "Show timestamps",
-        None,
-        g!(appearance.show_timestamps),
-    ));
-    chat.add(&text_row(
-        cfg,
-        "Timestamp format",
-        Some("strftime-style, e.g. %H:%M or [%d %b %H:%M:%S]"),
-        g!(appearance.timestamp_format),
-    ));
-    chat.add(&switch_row(
-        cfg,
-        "Colored nicks",
-        Some("Color each nick from the nick palette"),
-        g!(appearance.colored_nicks),
-    ));
-    chat.add(&switch_row(
-        cfg,
-        "Render mIRC formatting",
-        Some("Show bold/color/italic/underline codes; otherwise strip them"),
-        g!(appearance.render_mirc_formatting),
-    ));
-    chat.add(&switch_row(
-        cfg,
-        "Show nick mode prefix",
-        Some("Show @ / + in front of nicks in messages"),
-        g!(appearance.show_nick_prefix_in_messages),
-    ));
-    chat.add(&spin_row(
-        cfg,
-        "Nick max width",
-        Some("Truncate longer nicks in the chat view (0 = never)"),
-        (0.0, 64.0, 1.0),
-        g!(appearance.nick_max_width),
-    ));
-    chat.add(&spin_row(
-        cfg,
-        "Line spacing",
-        Some("Extra pixels between lines"),
-        (0.0, 20.0, 1.0),
-        g!(appearance.line_spacing),
-    ));
-    chat.add(&spin_row(
-        cfg,
-        "Scrollback lines",
-        Some("Max lines kept per buffer"),
-        (100.0, 1_000_000.0, 100.0),
-        g!(appearance.max_scrollback_lines),
-    ));
-    page.add(&chat);
-
-    let layout = group("Layout", None);
-    layout.add(&switch_row(
-        cfg,
-        "Show user list",
-        None,
-        g!(appearance.show_user_list),
-    ));
-    layout.add(&switch_row(
-        cfg,
-        "Show topic in the header",
-        None,
-        g!(appearance.show_topic_bar),
-    ));
-    layout.add(&switch_row(
-        cfg,
-        "Show avatars",
-        Some("Small avatars next to nicks"),
-        g!(appearance.show_avatars),
-    ));
-    layout.add(&switch_row(
-        cfg,
-        "Show day separators",
-        Some("A divider when the date changes"),
-        g!(appearance.show_day_separators),
-    ));
-    let align = switch_row(
-        cfg,
-        "Align nicks in a column",
-        Some("Messages start at the same position"),
-        g!(appearance.align_nicks),
-    );
-    let width = spin_row(
-        cfg,
-        "Nick column width",
-        Some("Characters"),
-        (6.0, 30.0, 1.0),
-        g!(appearance.nick_column_width),
-    );
-    align
-        .bind_property("active", &width, "sensitive")
-        .sync_create()
-        .build();
-    layout.add(&align);
-    layout.add(&width);
-    page.add(&layout);
+    super::prefs_theme::add_groups(&page, dialog, cfg);
 
     // Colors
     let refreshers: Refreshers = Rc::new(RefCell::new(Vec::new()));
@@ -2644,10 +2580,13 @@ fn appearance_page(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> adw::Preferenc
         add.connect_clicked(move |_| {
             {
                 let mut c = cfg.borrow_mut();
-                let defaults = Colors::default().nicks;
-                let n = c.appearance.colors.nicks.len();
-                let next = defaults[n % defaults.len()].clone();
-                c.appearance.colors.nicks.push(next);
+                let defaults = theme_palette(Palette::Nicks);
+                let nicks = palette_vec(&mut c, Palette::Nicks);
+                let next = defaults
+                    .get(nicks.len() % defaults.len().max(1))
+                    .cloned()
+                    .unwrap_or_else(|| "#888888".into());
+                nicks.push(next);
             }
             rebuild_palette(&fb, &cfg, Palette::Nicks);
         });
@@ -2659,7 +2598,8 @@ fn appearance_page(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> adw::Preferenc
             let changed = {
                 let mut c = cfg.borrow_mut();
                 // Keep at least one color so nick coloring has something to use.
-                c.appearance.colors.nicks.len() > 1 && c.appearance.colors.nicks.pop().is_some()
+                let nicks = palette_vec(&mut c, Palette::Nicks);
+                nicks.len() > 1 && nicks.pop().is_some()
             };
             if changed {
                 rebuild_palette(&fb, &cfg, Palette::Nicks);
@@ -2683,8 +2623,8 @@ fn appearance_page(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> adw::Preferenc
     // Reset
     let reset_group = group("", None);
     let reset_row = adw::ActionRow::builder()
-        .title("Reset colors to defaults")
-        .subtitle("Restores every color, the nick palette and the mIRC palette")
+        .title("Reset colors to theme")
+        .subtitle("Clears your color overrides so every color, the nick palette and the mIRC palette follow the theme")
         .build();
     let reset = gtk::Button::builder()
         .label("Reset")
@@ -2705,7 +2645,7 @@ fn appearance_page(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> adw::Preferenc
             confirm(
                 &dialog,
                 "Reset colors?",
-                "All colors and palettes will be restored to their defaults.",
+                "Your color overrides will be removed; everything follows the selected theme.",
                 "Reset",
                 move || {
                     cfg.borrow_mut().appearance.colors = Colors::default();
@@ -2723,181 +2663,26 @@ fn appearance_page(dialog: &adw::PreferencesDialog, cfg: &Cfg) -> adw::Preferenc
 }
 
 // ---------------------------------------------------------------------------
-// Layout
-// ---------------------------------------------------------------------------
-
-fn layout_page(cfg: &Cfg) -> adw::PreferencesPage {
-    use crate::config::{BufGrouping, BufSort, Side, UiStyle};
-    let page = page("Layout", "view-dual-symbolic");
-
-    let style = group("Style", Some("Pane sizes are changed by dragging the dividers in the main window"));
-    style.add(&combo_row(
-        cfg,
-        "List style",
-        Some("WeeChat: compact, numbered text lists · Modern: icons and badges"),
-        &[UiStyle::Weechat, UiStyle::Modern],
-        |s| match s {
-            UiStyle::Weechat => "WeeChat",
-            UiStyle::Modern => "Modern",
-        },
-        g!(appearance.layout.style),
-    ));
-    page.add(&style);
-
-    const SIDES: &[Side] = &[Side::Left, Side::Right];
-    fn side_label(s: Side) -> &'static str {
-        match s {
-            Side::Left => "Left",
-            Side::Right => "Right",
-        }
-    }
-    let bufs = group("Buffer list", None);
-    bufs.add(&switch_row(cfg, "Show buffer list", None, g!(appearance.layout.show_buflist)));
-    bufs.add(&combo_row(cfg, "Position", None, SIDES, side_label, g!(appearance.layout.buflist_position)));
-    bufs.add(&combo_row(
-        cfg,
-        "Grouping",
-        Some("Tree puts channels and queries under their network"),
-        &[BufGrouping::Tree, BufGrouping::Flat],
-        |g| match g {
-            BufGrouping::Tree => "Tree",
-            BufGrouping::Flat => "Flat",
-        },
-        g!(appearance.layout.buflist_grouping),
-    ));
-    bufs.add(&combo_row(
-        cfg,
-        "Sort by",
-        Some("Number keeps the opening order; /buffer move <n> reorders"),
-        &[BufSort::Number, BufSort::Name, BufSort::Activity],
-        |s| match s {
-            BufSort::Number => "Number",
-            BufSort::Name => "Name",
-            BufSort::Activity => "Activity",
-        },
-        g!(appearance.layout.buflist_sort),
-    ));
-    bufs.add(&text_row(
-        cfg,
-        "Row format",
-        Some("${number} ${indent} ${nick_prefix} ${name} ${short_name} ${network} ${type} ${hotlist} (WeeChat style)"),
-        g!(appearance.layout.buflist_format),
-    ));
-    bufs.add(&text_row(cfg, "Indent", Some("Inserted by ${indent} for channels under a network"), g!(appearance.layout.buflist_indent)));
-    bufs.add(&spin_row(cfg, "Width", Some("Pixels"), (80.0, 800.0, 10.0), g!(appearance.layout.buflist_width)));
-    page.add(&bufs);
-
-    let nicks = group("Nick list", None);
-    nicks.add(&switch_row(cfg, "Show nick list", Some("In channel buffers"), g!(appearance.show_user_list)));
-    nicks.add(&combo_row(cfg, "Position", None, SIDES, side_label, g!(appearance.layout.nicklist_position)));
-    nicks.add(&spin_row(cfg, "Width", Some("Pixels"), (80.0, 800.0, 10.0), g!(appearance.layout.nicklist_width)));
-    page.add(&nicks);
-
-    let bar = group("Status bar", None);
-    bar.add(&switch_row(cfg, "Show status bar", None, g!(appearance.layout.show_status_bar)));
-    bar.add(&text_row(
-        cfg,
-        "Format",
-        Some("${time} ${network} ${nick} ${usermodes} ${number} ${buffer} ${modes} ${users} ${away} ${hotlist}"),
-        g!(appearance.layout.status_format),
-    ));
-    page.add(&bar);
-    page
-}
-
-// ---------------------------------------------------------------------------
 // Behavior
 // ---------------------------------------------------------------------------
 
 fn behavior_page(cfg: &Cfg) -> adw::PreferencesPage {
     let page = page("Behavior", "preferences-other-symbolic");
 
-    let events = group("Events", None);
-    events.add(&switch_row(
-        cfg,
-        "Show joins and parts",
-        None,
-        g!(behavior.show_joins_parts),
-    ));
-    events.add(&switch_row(
-        cfg,
-        "Show quits",
-        None,
-        g!(behavior.show_quits),
-    ));
-    events.add(&switch_row(
-        cfg,
-        "Show nick changes",
-        None,
-        g!(behavior.show_nick_changes),
-    ));
-    events.add(&switch_row(
+    let msgs = group("Messages", None);
+    msgs.add(&switch_row(
         cfg,
         "Server notices to status buffer",
         Some("Otherwise they appear in the current buffer"),
         g!(behavior.server_notices_to_status),
     ));
-    events.add(&switch_row(
+    msgs.add(&switch_row(
         cfg,
         "Open query on private message",
         Some("Open a buffer when someone messages you privately"),
         g!(behavior.open_query_on_privmsg),
     ));
-    page.add(&events);
-
-    let hl = group("Highlights & notifications", None);
-    hl.add(&list_row(
-        cfg,
-        "Highlight words",
-        Some("Comma-separated; whole-word, case-insensitive. Your nick always counts"),
-        g!(behavior.highlight_words),
-    ));
-    hl.add(&list_row(
-        cfg,
-        "Never highlight from",
-        Some("Comma-separated nicks (e.g. bots)"),
-        g!(behavior.highlight_ignore_nicks),
-    ));
-    hl.add(&switch_row(
-        cfg,
-        "Notify on highlight",
-        Some("Desktop notification"),
-        g!(behavior.notify_on_highlight),
-    ));
-    hl.add(&switch_row(
-        cfg,
-        "Notify on private message",
-        Some("Desktop notification"),
-        g!(behavior.notify_on_private),
-    ));
-    hl.add(&switch_row(
-        cfg,
-        "Beep on highlight",
-        None,
-        g!(behavior.beep_on_highlight),
-    ));
-    page.add(&hl);
-
-    let tray = group("Tray", None);
-    let tray_icon = switch_row(
-        cfg,
-        "Show tray icon",
-        Some("Unread/highlight counts in your desktop bar; restart to apply"),
-        g!(behavior.tray_icon),
-    );
-    let close_to_tray = switch_row(
-        cfg,
-        "Close to tray",
-        Some("Closing the window keeps zchat running in the tray"),
-        g!(behavior.close_to_tray),
-    );
-    tray_icon
-        .bind_property("active", &close_to_tray, "sensitive")
-        .sync_create()
-        .build();
-    tray.add(&tray_icon);
-    tray.add(&close_to_tray);
-    page.add(&tray);
+    page.add(&msgs);
 
     let ignore = group("Ignore", None);
     ignore.add(&list_row(
@@ -2907,6 +2692,16 @@ fn behavior_page(cfg: &Cfg) -> adw::PreferencesPage {
         g!(behavior.ignore),
     ));
     page.add(&ignore);
+
+    let away = group("Away", None);
+    away.add(&spin_row(
+        cfg,
+        "Auto-away after",
+        Some("Idle minutes before marking you away (0 = off)"),
+        (0.0, 1440.0, 1.0),
+        g!(behavior.auto_away_minutes),
+    ));
+    page.add(&away);
 
     let servers = group("Servers", None);
     servers.add(&switch_row(
@@ -2931,41 +2726,6 @@ fn behavior_page(cfg: &Cfg) -> adw::PreferencesPage {
         g!(behavior.ctcp_version_reply),
     ));
     page.add(&ctcp);
-
-    let input = group("Input", None);
-    input.add(&text_row(
-        cfg,
-        "Nick completion suffix",
-        Some("Added after a completed nick at line start, e.g. “: ”"),
-        g!(behavior.completion_suffix),
-    ));
-    input.add(&switch_row(
-        cfg,
-        "Replace emoji shortcodes",
-        Some("Turn :shortcodes: such as :thumbsup: into emoji when sending"),
-        g!(behavior.replace_emoji_shortcodes),
-    ));
-    input.add(&switch_row(
-        cfg,
-        "Show emoji button",
-        Some("Emoji picker button in the input line (Ctrl+. also opens it)"),
-        g!(behavior.show_emoji_button),
-    ));
-    input.add(&spin_row(
-        cfg,
-        "Input history size",
-        Some("Lines remembered per buffer"),
-        (0.0, 100_000.0, 50.0),
-        g!(behavior.input_history_size),
-    ));
-    input.add(&spin_row(
-        cfg,
-        "Auto-away after",
-        Some("Idle minutes before marking you away (0 = off)"),
-        (0.0, 1440.0, 1.0),
-        g!(behavior.auto_away_minutes),
-    ));
-    page.add(&input);
 
     page
 }
