@@ -1,6 +1,25 @@
-# ring needs a C compiler for the static (musl) zchat-core build; plain gcc works.
+# Static (musl) builds of the headless bouncer core, for uploading to servers:
+#   cargo build --release --no-default-features --bin zchat-core --target <triple>
+# with <triple> one of x86_64-unknown-linux-musl, aarch64-unknown-linux-musl,
+# armv7-unknown-linux-musleabihf (`rustup target add <triple>` first), or all
+# at once with packaging/build-cores.sh.
+# ring needs a C compiler for the target: clang cross-compiles out of the box.
+# Rust ships musl's libc and crt objects itself, so linking only needs a
+# target-agnostic linker: rust-lld from the toolchain. Override with
+# CARGO_TARGET_<TRIPLE>_LINKER=ld.lld if your Rust lacks rust-lld.
 [env]
-CC_x86_64_unknown_linux_musl = "gcc"
+CC_x86_64_unknown_linux_musl = "clang"
+CC_aarch64_unknown_linux_musl = "clang"
+CC_armv7_unknown_linux_musleabihf = "clang"
+
+[target.x86_64-unknown-linux-musl]
+linker = "rust-lld"
+
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
+
+[target.armv7-unknown-linux-musleabihf]
+linker = "rust-lld"
 
 # Keep Cargo.lock buildable with the oldest rustc we support (rust-version in
 # Cargo.toml = Debian 13's rustc 1.85): `cargo update` then picks the newest

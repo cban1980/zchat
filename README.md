@@ -12,7 +12,7 @@ An XChat/HexChat-style IRC client written in Rust, with a GTK4 + libadwaita UI a
 - **Encodings:** UTF-8 by default, any WHATWG encoding per network, with a fallback for invalid UTF-8
 - **Emoji:** picker button, `:shortcode:` replacement and Tab completion
 - **Right-click menus** for nicks, channels, queries, networks, links and selected text — configurable in TOML and extensible from Ruby
-- **Ruby scripting:** events, custom `/commands`, menu items, ability to swallow events
+- **Ruby scripting:** events, `/commands`, menus, input/output modifiers, timers, script buffers, status-bar items, per-script settings, a Script Manager with a REPL; embedded Ruby or any external Ruby ≥ 3.0
 - **WeeChat-style layout:** numbered buffer tree, activity hotlist, status bar, mouse-resizable panes that can sit on either side
 - **Channel settings window:** modes, topic, members with hostnames, per-channel auto-op lists and the ban list in one place
 - **Bouncer core:** a headless `zchat-core` on your server stays connected and keeps backlog, reached over SSH (Quassel-style)
@@ -38,7 +38,9 @@ libadwaita **1.6 or newer** is required. Rust **1.85** or newer (Debian 13's). R
 cargo run --release
 ```
 
-On Arch you can also build a package from `packaging/arch/PKGBUILD` (`makepkg -si`). Recipes for other systems are in [`packaging/`](packaging/README.md).
+On Arch you can also build a package from `packaging/arch/PKGBUILD` (`makepkg -si`). `make && sudo make install` (or `make PREFIX=~/.local install`) installs the client, the bouncer cores and the desktop files anywhere; release tarballs come with an `install.sh`. A Flatpak manifest is in `packaging/flatpak/`. See [packaging/README.md](packaging/README.md) for all of these.
+
+`zchat --version` prints the version and git commit.
 
 ## Platforms
 
@@ -78,7 +80,7 @@ zchat reads `~/.config/zchat/config.toml`. A complete default file is written on
 | `[appearance.colors]` | `background`, `foreground`, `timestamp`, `system`, `error`, `event`, `notice`, `action`, `script`, `own_message`, `highlight_background`, `highlight_foreground`, `link`, `unread`, `unread_highlight`, `nicks` (palette), `mirc` (16 colors). Any CSS color; empty = follow the theme |
 | `[behavior]` | `autoconnect`, `default_network`, `show_joins_parts`, `show_quits`, `show_nick_changes`, `server_notices_to_status`, `open_query_on_privmsg`, `highlight_words`, `highlight_ignore_nicks`, `notify_on_highlight`, `notify_on_private`, `beep_on_highlight`, `ignore` (nicks or `nick!user@host` globs), `ctcp_version_reply`, `reply_to_ctcp`, `completion_suffix`, `tray_icon`, `close_to_tray`, `save_adhoc_servers`, `replace_emoji_shortcodes`, `show_emoji_button`, `input_history_size`, `auto_away_minutes` |
 | `[logging]` | `enabled`, `directory` (empty = `~/.local/share/zchat/logs`), `timestamp_format`, `log_status_buffer` |
-| `[scripting]` | `enabled`, `directory` (empty = `~/.config/zchat/scripts`), `autoload` |
+| `[scripting]` | `enabled`, `directory` (empty = `~/.config/zchat/scripts`), `autoload`, `disabled` (script names not loaded), `backend` (`embedded` / `external`), `ruby` (external interpreter command). Script settings live in `script_settings.json` |
 | `[core]` | Bouncer mode: `enabled`, `host`, `port`, `user`, `auth` (`key` / `password`), `identity_file`, `save_password` (keyring), `remote_path`, `backlog_lines`, `ssh_args`, `setup_hint` — see [docs/bouncer-setup.md](docs/bouncer-setup.md) |
 | `[menus]` | Right-click menu items — see [Right-click menus](#right-click-menus) |
 | `[[networks]]` | One table per network — see below |
@@ -284,6 +286,18 @@ Ruby scripts run in the client only.
 
 On the server: `zchat-core status`, `zchat-core start|stop|restart`, `zchat-core log` (systemd: `systemctl --user status zchat-core`). Config: `~/.config/zchat-core/config.toml`; state and backlog: `~/.local/share/zchat-core/` (macOS: `~/Library/Application Support/zchat-core/`; Windows: `%APPDATA%\zchat-core\`). Packages also ship system services (rc.d, OpenRC, runit, SMF, a `zchat-core@user` systemd template) — see [`packaging/`](packaging/README.md).
 
+### Supported server architectures
+
+The core is a static Linux binary, so it runs on any distribution. zchat picks the build matching the server's `uname -m`:
+
+| Server | Core |
+|---|---|
+| x86_64 PCs, VPSes | `zchat-core-x86_64` |
+| 64-bit ARM (`aarch64`): Raspberry Pi 3/4/5 with a 64-bit OS, ARM VPSes | `zchat-core-aarch64` |
+| 32-bit ARM (`armv7l`): Raspberry Pi 2/3/4 with a 32-bit OS | `zchat-core-armv7` |
+
+Packages and release tarballs include all three (in `/usr/lib/zchat/`). From a source checkout, build them with `packaging/build-cores.sh` (needs `rustup target add …` and clang, see [packaging/README.md](packaging/README.md)). Anything else (ARMv6 Pi Zero/1): build `zchat-core` there or cross-compile it, and point `ZCHAT_CORE_BINARY` at it; riscv64, ppc64le, loongarch64 and s390x cores build with `cargo zigbuild` (see the `extra-arch-cores` CI job). BSD, macOS and illumos servers: install `zchat-core` from their package manager (see [Platforms](#platforms)) and the setup assistant uses it.
+
 ## Tray icon and status bar
 
 With `behavior.tray_icon` (default on) zchat shows a StatusNotifierItem tray icon (Linux and the BSDs; macOS and Windows have no tray yet, so closing the window quits). Its tooltip lists unread/highlight counts and network connection states; it switches to a "needs attention" state when there is a highlight. Left-click toggles the window; the menu offers Show/Hide, network connect entries, mark-all-read, Preferences and Quit. With `behavior.close_to_tray` (default on), closing the window hides it to the tray instead of quitting.
@@ -463,110 +477,35 @@ Type `/help` in the app for the list. Anything not recognized as a built-in or s
 | `/copy <text>`, `/openurl <url>` | Copy to clipboard / open a link |
 | `/prefs [page]` | Open Preferences (optionally on `interface`, `notifications`, `networks`, …) |
 | `/rb <ruby code>` (`/ruby`) | Evaluate Ruby |
-| `/load <file.rb>`, `/scripts`, `/reload` | Load a script / list scripts / reload all |
+| `/scripts`, `/script [list\|load\|unload\|reload\|enable\|disable\|install\|edit] [name]` | Script Manager / manage scripts from the input line |
+| `/load <file.rb>`, `/reload` | Load a script file / reload all scripts |
 | `/help` | List commands, including script commands |
 
 ## Scripting with Ruby
 
-Scripts are `.rb` files in `~/.config/zchat/scripts/` (configurable via `scripting.directory`). They are loaded at startup when `scripting.autoload = true`. Use `/load <file>` to load one by hand, `/reload` to clear all handlers and commands and reload the directory, and `/rb <code>` to evaluate a one-liner. Examples to copy live in [`scripts/`](scripts/) (installed to `/usr/share/zchat/scripts` by the Arch package).
-
-Errors in handlers and commands are printed into the current buffer and do not crash zchat.
-
-### Events
+Scripts are `.rb` files in `~/.config/zchat/scripts/` (`scripting.directory`), loaded at startup. **Main menu → Scripts…** (`/scripts`) opens the Script Manager: enable/disable, reload, edit, create from a template, install bundled examples, per-script settings, and a console with a Ruby REPL. **The full API reference is in [docs/scripting.md](docs/scripting.md).**
 
 ```ruby
-handler = Zchat.on(:privmsg) { |ev| ... }
-Zchat.off(:privmsg, handler)
-```
+Zchat.register(name: "Greeter", version: "1.0", author: "me")
+cfg = Zchat.config
+cfg.declare(:channel, "#mychan", "Where to greet")        # editable in the Script Manager
 
-`ev` is a Hash with symbol keys; all values are Strings. Handlers run in the context of the network the event came from, so `Zchat.nick`, `Zchat.network` and the output calls below act on that network.
-
-| Event | Fields |
-|---|---|
-| `:connected` | `server`, `addr` |
-| `:registered` | `server`, `nick` |
-| `:disconnected` | `reason` |
-| `:privmsg` | `from`, `mask`, `target`, `text` |
-| `:notice` | `from`, `mask`, `target`, `text` |
-| `:join` | `who`, `channel` |
-| `:part` | `who`, `channel`, `reason` |
-| `:quit` | `who`, `reason` |
-| `:kick` | `channel`, `who`, `by`, `reason` |
-| `:mode` | `target`, `by`, `modes` |
-| `:nick` | `old`, `new` |
-| `:topic` | `channel`, `topic` |
-| `:invite` | `from`, `channel` |
-| `:away` | `who`, `message` |
-| `:numeric` | `code` (3 digits, e.g. `"433"`), `text` |
-| `:notify` | `nick`, `online` (`"true"` / `"false"`) — a nick on the notify list came online / went offline |
-| `:input` | `text`, `buffer` — text typed by the user (not `/commands`) |
-
-Return `:eat` from a handler to stop zchat's default display/handling of the event; any other return value lets it continue.
-
-```ruby
-Zchat.on(:privmsg) do |ev|
-  next :eat if ev[:from] == "annoying_bot"   # hidden
+Zchat.on(:join) do |ev|                                     # events; return :eat to hide
+  Zchat.say("welcome, #{ev[:who]}!", to: ev[:channel]) if ev[:channel] == cfg[:channel]
   nil
 end
+Zchat.command("hug", "/hug <nick>") { |args, ctx| Zchat.action("hugs #{args}", to: ctx[:buffer]) }
+Zchat.on_input { |text, _| text.gsub("teh", "the") }       # rewrite (or drop with nil) what you type
+Zchat.every(60_000) { Zchat.refresh_status }                # timers
+Zchat.status_item(:clock) { Time.now.strftime("%H:%M") }    # ${script:clock} in the status bar
+notes = Zchat.buffer("notes") { |line, buf| buf.print("noted: #{line}") }   # a buffer of your own
 ```
 
-### Commands
+What scripts can do: events (`Zchat.on`), `/commands`, right-click menu items, **modifiers** for typed input, outgoing IRC lines and displayed messages, CTCP handlers, timers and non-blocking `Zchat.spawn`, script-owned buffers, status-bar items, Tab-completion hooks, state queries (`Zchat.buffers`, `channels`, `users` with modes/hosts/away, `topic`, `networks`, `me`), buffer switching and queries, notifications, clipboard, opening URLs, highlight/ignore helpers, a console log, persistent per-script settings, `register`/`on_unload` metadata and lifecycle, and themes. Unloading a script removes everything it registered; errors are caught and reported with backtraces.
 
-```ruby
-Zchat.command("hello", "/hello [name] — say hi") do |args, ctx|
-  Zchat.say("hi #{args.empty? ? ctx[:nick] : args}")
-end
-```
+**Ruby versions.** Scripts run either in the Ruby linked into zchat (`scripting.backend = "embedded"`, the default) or in any external `ruby` ≥ 3.0 you choose — rbenv, rvm, mise, asdf, with your own gems and crash isolation (`backend = "external"`, `ruby = "mise exec ruby@3.3 -- ruby"`). The API is tested on Ruby 3.0–3.4. See [Choosing a Ruby](docs/scripting.md#choosing-a-ruby-embedded-or-external).
 
-`args` is the rest of the line as a String; `ctx` is a copy of the context (`{buffer:, nick:, network:, net:}`). `Zchat.commands` returns a Hash of name => help, and the help is shown by `/help`.
-
-### Output and actions
-
-| Call | Effect |
-|---|---|
-| `Zchat.say(text, to: nil)` | Send a message (default: current buffer; multi-line text is split) |
-| `Zchat.action(text, to: nil)` | Send a `/me` action |
-| `Zchat.notice(target, text)` | Send a NOTICE |
-| `Zchat.print(text, buffer: nil)` | Print locally, never sent to IRC |
-| `Zchat.join(channel)` | JOIN |
-| `Zchat.part(channel, reason = nil)` | PART |
-| `Zchat.raw(line)` | Send a raw IRC line |
-| `Zchat.exec(line, buffer: nil)` | Run a zchat command line as if typed, e.g. `Zchat.exec("/whois bob")` |
-
-### Context
-
-- `Zchat.nick` — your current nick (on the current network)
-- `Zchat.network` — name of the current network
-- `Zchat.current_buffer` — name of the buffer in focus (`"status"` for a status buffer)
-- `Zchat.context` — Hash `{ buffer:, nick:, network:, net: }`
-- `Zchat::VERSION`
-
-### Menus
-
-```ruby
-id = Zchat.menu(:nick, "Fun/Slap") do |m|
-  Zchat.action("slaps #{m[:nick]}", to: m[:channel])
-end
-Zchat.menu_remove(id)
-```
-
-`context` is one of `:nick`, `:channel`, `:query`, `:network`, `:url`, `:text` (same as `[menus]`). `/` in the label makes submenus. The block receives a Hash with whichever of `:nick`, `:channel`, `:buffer`, `:network`, `:url`, `:text` apply. `Zchat.menu` returns an id for `Zchat.menu_remove` (`/reload` clears handlers and commands but not menu items, so a reloaded script registers its menu items again — remove them with `Zchat.menu_remove` if that matters).
-
-### Example
-
-```ruby
-# ~/.config/zchat/scripts/greet.rb
-Zchat.on(:join) do |ev|
-  Zchat.say("welcome, #{ev[:who]}!", to: ev[:channel]) unless ev[:who] == Zchat.nick
-  nil
-end
-
-Zchat.command("slap", "/slap <nick>") do |args, _|
-  Zchat.action("slaps #{args} with a large trout")
-end
-```
-
-Bundled examples: `autogreet.rb`, `highlight_logger.rb`, `slap.rb`, `nowplaying.rb` (`/np`, needs `playerctl`), `ignore_bots.rb`.
+Bundled examples (`/script install <name>`): `autogreet`, `autoreplace`, `ctcp_extras`, `highlights`, `ignore_bots`, `nowplaying`, `slap`, `url_titles`.
 
 ## Contributing
 

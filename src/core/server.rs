@@ -28,8 +28,10 @@ const BACKLOG_CAP: usize = 5000;
 /// re-attach and gets the backlog again).
 const CLIENT_QUEUE_CAP: usize = 50_000;
 
+/// Cargo version plus the git commit when known (see build.rs); the client
+/// reports the same string for `zchat --version`.
 pub fn version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
+    env!("ZCHAT_VERSION")
 }
 
 pub fn data_dir() -> PathBuf {
@@ -52,6 +54,44 @@ pub fn socket_path() -> PathBuf {
 
 fn session_path() -> PathBuf {
     data_dir().join("session.json")
+}
+
+/// A network as saved in session.json: how to connect, plus the channels
+/// the user was in (so channels joined by hand come back after a restart).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedNet {
+    params: ConnectParams,
+    #[serde(default)]
+    channels: Vec<String>,
+}
+
+/// Reads session.json; older cores saved a bare list of ConnectParams.
+fn load_session(body: &str) -> Vec<SavedNet> {
+    serde_json::from_str::<Vec<SavedNet>>(body)
+        .or_else(|_| {
+            serde_json::from_str::<Vec<ConnectParams>>(body).map(|v| {
+                v.into_iter()
+                    .map(|params| SavedNet { params, channels: Vec::new() })
+                    .collect()
+            })
+        })
+        .unwrap_or_default()
+}
+
+/// Adds or removes `chan` (case-insensitively); true if the list changed.
+fn track_channel(list: &mut Vec<String>, chan: &str, joined: bool) -> bool {
+    let pos = list.iter().position(|c| c.eq_ignore_ascii_case(chan));
+    match (joined, pos) {
+        (true, None) if list.len() < 1000 => {
+            list.push(chan.to_string());
+            true
+        }
+        (false, Some(i)) => {
+            list.remove(i);
+            true
+        }
+        _ => false,
+    }
 }
 
 fn backlog_path(network: &str) -> PathBuf {
@@ -302,6 +342,10 @@ struct Core {
     ison_pending: HashSet<NetId>,
     /// Status probes (connected but not counted as attached clients).
     observers: HashSet<u64>,
+    /// Networks where keep-nick watches the wanted nick with MONITOR.
+    nick_monitored: HashSet<NetId>,
+    /// Channels the user is in, per network, saved for a restart.
+    rejoin: HashMap<NetId, Vec<String>>,
 }
 
 const MISSED_CAP: usize = 200;
@@ -331,10 +375,15 @@ impl Core {
     }
 
     fn save_session(&self) {
-        let active: Vec<&ConnectParams> = self
+        let active: Vec<SavedNet> = self
             .nets
             .values()
-            .filter_map(|n| n.params.as_ref())
+            .filter_map(|n| {
+                n.params.as_ref().map(|p| SavedNet {
+                    params: p.clone(),
+                    channels: self.rejoin.get(&n.id).cloned().unwrap_or_default(),
+                })
+            })
             .collect();
         if let Ok(body) = serde_json::to_string_pretty(&active) {
             let p = session_path();
@@ -448,8 +497,53 @@ impl Core {
         }
     }
 
+    /// The nick we want on `net` and the one we have, if they differ.
+    fn nick_wanted(&self, net: NetId) -> Option<String> {
+        let t = self.nets.get(&net).filter(|t| t.connected)?;
+        let want = t.params.as_ref()?.nick.clone();
+        (!want.is_empty() && !want.eq_ignore_ascii_case(&t.nick)).then_some(want)
+    }
+
+    /// Keep-nick via MONITOR where the server has it: watch the wanted nick
+    /// and take it the moment it goes offline (ISON polling is the fallback).
+    fn keep_nick_event(&mut self, net: NetId, ev: &AppEvent) {
+        match ev {
+            AppEvent::Disconnected { .. } => {
+                self.nick_monitored.remove(&net);
+                return;
+            }
+            AppEvent::Monitor { nick, online: false } => {
+                if self.nick_monitored.contains(&net)
+                    && self.nick_wanted(net).is_some_and(|w| w.eq_ignore_ascii_case(nick))
+                {
+                    self.send_irc(net, ClientCommand::Nick(nick.clone()));
+                }
+                return;
+            }
+            AppEvent::Registered { .. } | AppEvent::Isupport(_) | AppEvent::NickChange { .. } => {}
+            _ => return,
+        }
+        if !self.config.behavior.keep_nick || self.nick_monitored.contains(&net) {
+            return;
+        }
+        let has_monitor = self
+            .nets
+            .get(&net)
+            .is_some_and(|t| t.info.isupport.monitor.is_some());
+        if let (true, Some(want)) = (has_monitor, self.nick_wanted(net)) {
+            self.nick_monitored.insert(net);
+            self.send_irc(
+                net,
+                ClientCommand::Monitor {
+                    add: vec![want],
+                    remove: Vec::new(),
+                },
+            );
+        }
+    }
+
     /// Periodic: try to regain the configured nick (ISON first, so no
-    /// "nick in use" noise).
+    /// "nick in use" noise). Networks watched with MONITOR are skipped.
     fn keep_nick_tick(&mut self) {
         if !self.config.behavior.keep_nick {
             return;
@@ -457,7 +551,7 @@ impl Core {
         let want: Vec<(NetId, String)> = self
             .nets
             .iter()
-            .filter(|(_, t)| t.connected)
+            .filter(|(id, t)| t.connected && !self.nick_monitored.contains(id))
             .filter_map(|(id, t)| {
                 t.params
                     .as_ref()
@@ -622,8 +716,24 @@ impl Core {
         if self.clients.is_empty() {
             self.auto_ctcp(net, &ev);
         }
+        // Remember the channels we're in, for a restart.
+        let chan_change = self.nets.get(&net).and_then(|t| match &ev {
+            AppEvent::Join { who, channel, .. } if t.is_me(who) => Some((channel.clone(), true)),
+            AppEvent::Part { who, channel, .. } | AppEvent::Kick { who, channel, .. }
+                if t.is_me(who) =>
+            {
+                Some((channel.clone(), false))
+            }
+            _ => None,
+        });
         if let Some(t) = self.nets.get_mut(&net) {
             t.apply(&ev);
+        }
+        self.keep_nick_event(net, &ev);
+        if let Some((chan, joined)) = chan_change {
+            if track_channel(self.rejoin.entry(net).or_default(), &chan, joined) {
+                self.save_session();
+            }
         }
         self.automate(net, &ev);
         let ts = now();
@@ -916,31 +1026,46 @@ pub async fn serve() -> Result<()> {
         missed: Vec::new(),
         ison_pending: HashSet::new(),
         observers: HashSet::new(),
+        rejoin: HashMap::new(),
+        nick_monitored: HashSet::new(),
     };
 
     // Restore the networks that were connected when the core last stopped,
     // plus networks marked "connect on startup".
-    let mut restore: Vec<ConnectParams> = std::fs::read_to_string(session_path())
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
+    let mut restore: Vec<SavedNet> = std::fs::read_to_string(session_path())
+        .map(|s| load_session(&s))
         .unwrap_or_default();
     for n in core.config.networks.iter().filter(|n| n.autoconnect) {
         if !restore
             .iter()
-            .any(|p| p.network.name.eq_ignore_ascii_case(&n.name))
+            .any(|s| s.params.network.name.eq_ignore_ascii_case(&n.name))
         {
-            restore.push(ConnectParams::new(&core.config, n));
+            restore.push(SavedNet {
+                params: ConnectParams::new(&core.config, n),
+                channels: Vec::new(),
+            });
         }
     }
-    for mut p in restore {
+    for SavedNet { params: mut p, channels } in restore {
         // Pick up edits made to the network since it was saved.
         if let Some(n) = core.config.network(&p.network.name) {
             let idx = p.server_index;
             p = ConnectParams::new(&core.config, n);
             p.server_index = idx.min(n.servers.len().saturating_sub(1));
         }
+        // Channels joined by hand come back too (autojoin ones already do).
+        for c in &channels {
+            if !p.network.autojoin.iter().any(|a| {
+                a.split_whitespace()
+                    .next()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(c))
+            }) {
+                p.network.autojoin.push(c.clone());
+            }
+        }
         let id = core.next_net;
         log::info!("restoring {} as net {id}", p.network.name);
+        core.rejoin.insert(id, channels);
         core.connect(id, p);
     }
     log::info!(
@@ -1236,6 +1361,26 @@ pub fn install() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn session_keeps_joined_channels_and_reads_old_format() {
+        let mut list = vec!["#a".to_string()];
+        assert!(track_channel(&mut list, "#B", true));
+        assert!(!track_channel(&mut list, "#b", true));
+        assert!(track_channel(&mut list, "#A", false));
+        assert_eq!(list, vec!["#B".to_string()]);
+        let p = serde_json::to_value(vec![SavedNet {
+            params: ConnectParams::new(&Config::default(), &Config::default().networks[0]),
+            channels: list,
+        }])
+        .unwrap();
+        let back = load_session(&p.to_string());
+        assert_eq!(back[0].channels, vec!["#B".to_string()]);
+        let old = serde_json::to_string(&vec![back[0].params.clone()]).unwrap();
+        let back = load_session(&old);
+        assert_eq!(back.len(), 1);
+        assert!(back[0].channels.is_empty());
+    }
+
     use super::*;
 
     #[test]

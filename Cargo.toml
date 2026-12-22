@@ -39,9 +39,9 @@ pango = { version = "0.20", features = ["v1_50"], optional = true }
 
 # Async networking for the IRC core
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros", "process", "signal", "fs", "io-std"] }
-# default-features = false: the default pulls in aws-lc-rs (CMake + C, hard to
-# cross-compile for BSD/macOS/Windows) next to ring, which is what tls.rs uses.
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "logging", "tls12"] }
+# Default features would also pull in aws-lc-rs (a big C/asm build that breaks
+# cross-compiling the core); src/irc/tls.rs uses the ring provider explicitly.
+tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "tls12", "ring"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
 rustls-pemfile = "2"
