@@ -400,7 +400,7 @@ fn upload(sess: &Session, arch: &str, log: &Logger) -> bool {
 /// static (musl) build uploaded. Other systems (BSDs, macOS, illumos) can't
 /// run those: use the one their package manager installed, linked to the
 /// configured path so attaching works unchanged.
-pub(super) fn put_core(sess: &Session, info: &RemoteInfo, log: &Logger) -> bool {
+fn put_core(sess: &Session, info: &RemoteInfo, log: &Logger) -> bool {
     if info.os.is_empty() || info.os == "Linux" {
         return upload(sess, &info.arch, log);
     }
@@ -429,7 +429,7 @@ pub(super) fn put_core(sess: &Session, info: &RemoteInfo, log: &Logger) -> bool 
 }
 
 /// How to install zchat-core on a server that isn't Linux (`uname -s`).
-pub(super) fn package_hint(os: &str) -> &'static str {
+fn package_hint(os: &str) -> &'static str {
     match os {
         "FreeBSD" => "pkg install zchat-core (or the net-im/zchat port without GUI)",
         "OpenBSD" => "pkg_add zchat (no_gui flavor) or build net/zchat from packaging/openbsd",
