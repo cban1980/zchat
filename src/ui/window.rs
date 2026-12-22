@@ -277,6 +277,16 @@ pub fn build(
             }
         });
     }
+    {
+        // Theme changes outside Preferences (live reload, /theme, scripts)
+        // re-render text tags, lists and the status bar.
+        let weak = Rc::downgrade(&state);
+        theme::set_refresh_hook(move || {
+            if let Some(s) = weak.upgrade() {
+                refresh_theme(&s);
+            }
+        });
+    }
     ensure_buffer(&state, GLOBAL, STATUS, BufKind::Status);
     switch_to(&state, GLOBAL, STATUS);
     apply_view_settings(&state);
@@ -767,6 +777,13 @@ pub(super) fn apply_tag_colors(buf: &gtk::TextBuffer, c: &Colors) {
         set_bg(&t, &c.highlight_background);
         set_fg(&t, &c.highlight_foreground);
     }
+    if let Some(t) = get("rev") {
+        // Reverse video: swap the chat colors (fixed grey if the theme
+        // leaves them to libadwaita).
+        let (fg, bg) = (&c.foreground, &c.background);
+        set_bg(&t, if valid_color(fg) { fg } else { "#d0d0d0" });
+        set_fg(&t, if valid_color(bg) { bg } else { "#101010" });
+    }
     let palette = c.nicks.clone();
     let link = c.link.clone();
     table.foreach(|tag| {
@@ -841,7 +858,7 @@ pub(super) fn ensure_buffer(state: &Shared, net: NetId, name: &str, kind: BufKin
         return;
     }
     let text = gtk::TextBuffer::new(None);
-    make_tags(&text, &state.borrow().config.appearance.colors);
+    make_tags(&text, &theme::colors());
     let end_mark = text.create_mark(None, &text.end_iter(), false);
 
     let show_avatars = state.borrow().config.appearance.show_avatars;
@@ -1107,6 +1124,7 @@ pub(super) fn refresh_users(state: &Shared) {
     st.w.members_title
         .set_label(&format!("Members · {}", users.len()));
     let a = &st.config.appearance;
+    let colors = theme::colors();
 
     let groups: [(&str, std::ops::RangeInclusive<u8>); 3] =
         [("Operators", 0..=2), ("Voiced", 3..=4), ("Users", 5..=5)];
@@ -1138,8 +1156,8 @@ pub(super) fn refresh_users(state: &Shared) {
                 .hexpand(true)
                 .ellipsize(gtk::pango::EllipsizeMode::End)
                 .build();
-            if a.colored_nicks && !a.colors.nicks.is_empty() {
-                let col = &a.colors.nicks[nick_color_index(bare, a.colors.nicks.len())];
+            if a.colored_nicks && !colors.nicks.is_empty() {
+                let col = &colors.nicks[nick_color_index(bare, colors.nicks.len())];
                 if valid_color(col) {
                     name.set_markup(&format!(
                         "<span foreground=\"{}\">{}</span>",
@@ -1169,13 +1187,25 @@ pub(super) fn apply_view_settings(state: &Shared) {
         let a = &st.config.appearance;
         st.w.view.set_pixels_below_lines(a.line_spacing.max(0) + 2);
         st.w.view.set_pixels_inside_wrap(a.line_spacing.max(0) / 2);
+        let colors = theme::colors();
         for b in st.buffers.values() {
-            apply_tag_colors(&b.text, &a.colors);
+            apply_tag_colors(&b.text, &colors);
         }
     }
     apply_columns(state);
     let key = state.borrow().current.clone();
     switch_to_key(state, &key);
+}
+
+/// Re-render everything that bakes theme colors in (text tags, nick
+/// colors in the member list, buffer list, status bar).
+pub(super) fn refresh_theme(state: &Shared) {
+    if state.try_borrow_mut().is_err() {
+        return;
+    }
+    apply_view_settings(state);
+    super::layout::relayout_buflist(state);
+    super::layout::update_status(state);
 }
 
 pub(super) fn rank(nick: &str) -> u8 {
@@ -1233,6 +1263,7 @@ pub(super) fn print(state: &Shared, net: NetId, buffer: &str, parts: &[Part], hi
         let is_current = st.current == k;
         let cfg = st.config.clone();
         let a = &cfg.appearance;
+        let colors = theme::colors();
         let adj = st.w.scroller.vadjustment();
         let view = st.w.view.clone();
         let Some(b) = st.buffers.get_mut(&k) else {
@@ -1334,9 +1365,9 @@ pub(super) fn print(state: &Shared, net: NetId, buffer: &str, parts: &[Part], hi
                     }
                     plain.push_str(&shown);
                     let nick_ref = lazy_tag(&text, &format!("who:{}", n.to_lowercase()), |_| {});
-                    if a.colored_nicks && !a.colors.nicks.is_empty() {
-                        let idx = nick_color_index(n, a.colors.nicks.len());
-                        let col = a.colors.nicks[idx].clone();
+                    if a.colored_nicks && !colors.nicks.is_empty() {
+                        let idx = nick_color_index(n, colors.nicks.len());
+                        let col = colors.nicks[idx].clone();
                         let tag = lazy_tag(&text, &format!("nick{idx}"), |t| {
                             set_fg(t, &col);
                             t.set_weight(700);
@@ -1413,6 +1444,7 @@ fn insert_formatted(
     cfg: &Config,
 ) {
     let a = &cfg.appearance;
+    let colors = theme::colors();
     for span in format::parse(s) {
         let mut tags: Vec<gtk::TextTag> = Vec::new();
         if !extra.is_empty() {
@@ -1436,19 +1468,19 @@ fn insert_formatted(
                     }
                 }
             }
-            if let Some(css) = st.fg.and_then(|c| color_css(c, &a.colors.mirc)) {
+            if let Some(css) = st.fg.and_then(|c| color_css(c, &colors.mirc)) {
                 tags.push(lazy_tag(text, &format!("fg:{css}"), |t| {
                     t.set_foreground(Some(&css))
                 }));
             }
-            if let Some(css) = st.bg.and_then(|c| color_css(c, &a.colors.mirc)) {
+            if let Some(css) = st.bg.and_then(|c| color_css(c, &colors.mirc)) {
                 tags.push(lazy_tag(text, &format!("bg:{css}"), |t| {
                     t.set_background(Some(&css))
                 }));
             }
         }
         if let Some(url) = &span.url {
-            let link = a.colors.link.clone();
+            let link = colors.link.clone();
             tags.push(lazy_tag(text, &format!("url:{url}"), |t| {
                 set_fg(t, &link);
                 t.set_underline(gtk::pango::Underline::Single);

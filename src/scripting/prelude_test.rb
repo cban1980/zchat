@@ -17,7 +17,10 @@ HOST = {
   "networks" => [{ id: 1, name: "libera", nick: "me", connected: true, away: false, usermodes: "+i" }],
   "users" => [{ nick: "alice", prefix: "@", host: "a@host" }, { nick: "bob", prefix: "", host: "" }],
   "settings_path" => File.join(TMP, "script_settings.json"),
-  "backend" => "embedded"
+  "backend" => "embedded",
+  "theme_info" => { id: "nord", name: "Nord", variant: "dark", author: "", description: "",
+                    source: "builtin", colors: { background: "#2e3440" }, nicks: [], mirc: [] },
+  "theme_list" => [{ id: "nord", name: "Nord", variant: "dark", source: "builtin" }]
 }
 
 module Zchat
@@ -28,6 +31,9 @@ module Zchat
 
   def self.__host(name, *args)
     return args[2].to_s.include?("me") if name == "highlight"
+    return { error: "theme name is empty" } if name == "define_theme" && args[0].empty?
+    return { id: args[0].downcase } if name == "define_theme"
+    return args[0] == "nord" if name == "theme_exists"
     v = HOST[name]
     v.is_a?(Array) ? v.map(&:dup) : v
   end
@@ -190,6 +196,14 @@ EMITS.clear
 Zchat.__unload("bufs")
 check("unload closes buffer", emitted("act").any? { |e| e[1] == "close_buffer" && e[3] == "notes" })
 check("unload removes status items", Zchat.__status_items.none? { |k, _| k == "script:clock" })
+
+# ---- theming shims ------------------------------------------------------------------------
+t = Zchat.theme
+check("theme info", t[:variant] == :dark && t[:colors]["background"] == "#2e3440")
+check("themes", Zchat.themes.first[:source] == :builtin)
+check("define_theme", Zchat.define_theme("Midnight", background: "#000000") == "midnight")
+check("define_theme error", (begin; Zchat.define_theme(""); false; rescue ArgumentError; true; end))
+check("set_theme unknown", (begin; Zchat.set_theme("nope"); false; rescue ArgumentError; true; end))
 
 # ---- console eval -------------------------------------------------------------------------
 check("eval", Zchat.__eval("x = 40; x + 2") == [true, "42"])
