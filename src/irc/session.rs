@@ -43,6 +43,13 @@ const LAG_INTERVAL: Duration = Duration::from_secs(30);
 const ISON_INTERVAL: Duration = Duration::from_secs(60);
 /// Give up waiting for CAP/SASL replies and finish registration after this.
 const CAP_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a plaintext connection waits for CAP LS before registering anyway.
+const REG_WAIT: Duration = Duration::from_secs(4);
+/// CTCP replies allowed per window (more are dropped).
+const CTCP_REPLIES: usize = 3;
+const CTCP_WINDOW: Duration = Duration::from_secs(10);
+/// Background lines queued at most (automatic traffic is dropped past this).
+pub const BACKGROUND_CAP: usize = 2000;
 /// Fallback for autojoin when the server never ends its MOTD.
 const READY_FALLBACK: Duration = Duration::from_secs(10);
 /// Channels with more members than this get no WHO for away tracking.
@@ -74,6 +81,9 @@ pub struct Memory {
     pub notify: Option<Vec<String>>,
     /// The last connection got as far as registering.
     pub registered: bool,
+    /// We switched to TLS because of a plaintext STS advertisement; the
+    /// policy is persisted once a TLS connection confirms it.
+    pub sts_upgraded: bool,
 }
 
 impl Memory {
@@ -124,6 +134,17 @@ pub struct Session {
     lag_ping: Option<(String, Instant)>,
     last_lag_ping: Option<Instant>,
     lag_seq: u64,
+    /// Local clock minus the server's (seconds), from server-time on numerics.
+    clock_skew: i64,
+    /// NICK/USER (and PASS) were sent. On plaintext they wait for the CAP
+    /// LS reply, so a server password never goes out before an STS upgrade.
+    reg_sent: bool,
+    /// Recent CTCP replies (rate limit).
+    ctcp_replies: VecDeque<Instant>,
+    /// This connection is the result of an STS upgrade (from `Memory`).
+    sts_upgraded: bool,
+    /// We already answered the server's `AUTHENTICATE +`.
+    sasl_answered: bool,
     /// Our JOINs whose NAMES we're counting (casefolded → members).
     joining: HashMap<String, usize>,
     /// Channels with our own WHO in flight (casefolded).
@@ -172,6 +193,11 @@ impl Session {
             lag_ping: None,
             last_lag_ping: None,
             lag_seq: 0,
+            clock_skew: 0,
+            reg_sent: false,
+            ctcp_replies: VecDeque::new(),
+            sts_upgraded: mem.sts_upgraded,
+            sasl_answered: false,
             joining: HashMap::new(),
             who_pending: VecDeque::new(),
             ison_pending: 0,
@@ -186,9 +212,20 @@ impl Session {
     }
 
     /// The registration burst (CAP negotiation first; servers without CAP
-    /// ignore it).
+    /// ignore it). On plaintext, NICK/USER/PASS wait for the CAP LS reply
+    /// (or a timeout) so an STS upgrade happens before any secret is sent.
     pub fn start(&mut self) {
         self.out_now.push("CAP LS 302".into());
+        if self.params.server().tls {
+            self.send_registration();
+        }
+    }
+
+    fn send_registration(&mut self) {
+        if self.reg_sent {
+            return;
+        }
+        self.reg_sent = true;
         let srv = self.params.server();
         if let Some(pass) = srv.password.as_deref().filter(|p| !p.is_empty()) {
             self.out_now.push(format!("PASS {pass}"));
@@ -228,6 +265,9 @@ impl Session {
             return;
         }
         if !self.registered {
+            if !self.reg_sent && now.duration_since(self.started) > REG_WAIT {
+                self.send_registration();
+            }
             if self.cap_open && now.duration_since(self.started) > CAP_TIMEOUT {
                 self.sasl_busy = false;
                 self.pending_req = 0;
@@ -347,6 +387,18 @@ impl Session {
     /// so the server's echo (echo-message) isn't shown twice.
     fn send_message(&mut self, verb: &str, target: &str, text: &str, codec: &Codec) {
         let echo = self.has_cap("echo-message");
+        // CTCP replies (NOTICE \x01…): rate-limited, behind the user's lines.
+        let ctcp_reply = verb == "NOTICE" && text.starts_with('\x01');
+        if ctcp_reply {
+            let now = Instant::now();
+            self.ctcp_replies
+                .retain(|t| now.duration_since(*t) < CTCP_WINDOW);
+            if self.ctcp_replies.len() >= CTCP_REPLIES {
+                log::info!("dropping CTCP reply to {target} (rate limit)");
+                return;
+            }
+            self.ctcp_replies.push_back(now);
+        }
         for (line, body) in message_lines(verb, target, text, codec) {
             if echo {
                 if self.echoes.len() >= ECHO_CAP {
@@ -359,7 +411,11 @@ impl Session {
                     text: body,
                 });
             }
-            self.out_queue.push(line);
+            if ctcp_reply {
+                self.out_background.push(line);
+            } else {
+                self.out_queue.push(line);
+            }
         }
     }
 
@@ -388,6 +444,16 @@ impl Session {
 
     pub fn on_message(&mut self, msg: &IrcMessage, mem: &mut Memory) {
         self.last_rx = Instant::now();
+        // Numerics are always live: learn the server clock's offset.
+        if msg.command.bytes().all(|b| b.is_ascii_digit()) {
+            if let Some(t) = msg.server_time() {
+                self.clock_skew = chrono::Utc::now().timestamp() - t;
+            }
+        }
+        // A server that ignores CAP: register on its first reply.
+        if !self.reg_sent && msg.command != "CAP" {
+            self.send_registration();
+        }
         if self.protocol(msg, mem) {
             return;
         }
@@ -418,11 +484,13 @@ impl Session {
                 return true;
             }
             "CAP" => {
-                self.on_cap(msg);
+                self.on_cap(msg, mem);
                 return true;
             }
             "AUTHENTICATE" => {
-                if p(0) == "+" {
+                // Only answer once, and only after we started SASL.
+                if p(0) == "+" && self.sasl_busy && !self.sasl_answered {
+                    self.sasl_answered = true;
                     self.authenticate();
                 }
                 return true;
@@ -668,7 +736,7 @@ impl Session {
         want
     }
 
-    fn on_cap(&mut self, msg: &IrcMessage) {
+    fn on_cap(&mut self, msg: &IrcMessage, mem: &mut Memory) {
         let sub = msg.param(1).unwrap_or("").to_ascii_uppercase();
         let list = msg.last_param().unwrap_or("");
         let want_sasl = self.params.network.sasl != SaslMechanism::None;
@@ -681,9 +749,10 @@ impl Session {
                     return;
                 }
                 let offered = std::mem::take(&mut self.cap_ls);
-                if self.sts_upgrade(&offered) {
+                if self.sts_upgrade(&offered, mem) {
                     return;
                 }
+                self.send_registration();
                 let name = |c: &str| c.split('=').next().unwrap_or(c).to_ascii_lowercase();
                 let wanted = self.wanted_caps();
                 let mut req: Vec<String> = offered
@@ -693,7 +762,18 @@ impl Session {
                     .collect();
                 req.dedup();
                 let sasl_offered = offered.iter().any(|c| name(c) == "sasl");
-                if want_sasl && !self.registered && sasl_offered && !self.has_cap("sasl") {
+                let net = &self.params.network;
+                let cleartext = !self.params.server().tls
+                    && net.sasl == SaslMechanism::Plain
+                    && !net.allow_plaintext_sasl;
+                if want_sasl && sub == "LS" && cleartext {
+                    self.events.push(AppEvent::Sasl {
+                        ok: false,
+                        message: "not sending the SASL password over an unencrypted connection \
+                                  (use TLS, or set allow_plaintext_sasl for this network)"
+                            .into(),
+                    });
+                } else if want_sasl && !self.registered && sasl_offered && !self.has_cap("sasl") {
                     req.push("sasl".into());
                 } else if want_sasl && sub == "LS" && !sasl_offered {
                     self.events.push(AppEvent::Sasl {
@@ -756,20 +836,37 @@ impl Session {
     }
 
     /// STS: a plaintext server advertising a TLS port → reconnect with TLS.
-    fn sts_upgrade(&mut self, offered: &[String]) -> bool {
+    /// STS (IRCv3): on plaintext, an advertised port means "reconnect with
+    /// TLS" — for this session only, since a plaintext advertisement can be
+    /// forged. Once a TLS connection advertises a policy (`duration`), the
+    /// upgrade is persisted with [`AppEvent::StsUpgrade`].
+    fn sts_upgrade(&mut self, offered: &[String], mem: &mut Memory) -> bool {
         let srv = self.params.server();
-        if srv.tls || !self.params.network.sts {
+        if !self.params.network.sts {
+            return false;
+        }
+        if srv.tls {
+            let policy = offered.iter().find_map(|c| sts_duration(c));
+            if self.sts_upgraded && policy.is_some_and(|d| d > 0) {
+                self.sts_upgraded = false;
+                mem.sts_upgraded = false;
+                self.events.push(AppEvent::StsUpgrade {
+                    network: self.params.network.name.clone(),
+                    host: srv.host.clone(),
+                    port: srv.port,
+                });
+            }
             return false;
         }
         let Some(port) = offered.iter().find_map(|c| sts_port(c)) else {
             return false;
         };
-        self.events.push(AppEvent::StsUpgrade {
-            network: self.params.network.name.clone(),
-            host: srv.host.clone(),
-            port,
-        });
+        self.events.push(AppEvent::ServerText(format!(
+            "STS: {} asks for TLS — reconnecting on port {port}",
+            srv.host
+        )));
         self.out_now.push("QUIT :STS upgrade".into());
+        mem.sts_upgraded = true;
         let mut p = self.params.clone();
         let i = p.server_index % p.network.servers.len().max(1);
         if let Some(s) = p.network.servers.get_mut(i) {
@@ -921,7 +1018,7 @@ impl Session {
             // the member lists.
             return;
         }
-        let now_s = chrono::Utc::now().timestamp();
+        let now_s = chrono::Utc::now().timestamp() - self.clock_skew;
         let ts = time_ms.map(|ms| ms.div_euclid(1000));
         let old = ts.is_some_and(|t| now_s - t > PLAYBACK_AGE_SECS);
         if replay || (old && message_target.is_some()) {
@@ -1186,6 +1283,14 @@ fn dedupe_nicks(list: &[String]) -> Vec<String> {
         }
     }
     out
+}
+
+/// The `duration=` of an STS capability value, in seconds.
+fn sts_duration(cap: &str) -> Option<u64> {
+    cap.strip_prefix("sts=")?
+        .split(',')
+        .find_map(|kv| kv.strip_prefix("duration="))
+        .and_then(|d| d.parse().ok())
 }
 
 /// Parse an STS capability value (`sts=port=6697,duration=…`) into its port.
@@ -1454,6 +1559,74 @@ mod tests {
     }
 
     #[test]
+    fn plaintext_waits_refuses_sasl_and_upgrades_sts() {
+        let mut net = Network {
+            sasl: SaslMechanism::Plain,
+            sasl_password: Some("pw".into()),
+            ..Network::default()
+        };
+        net.servers[0].tls = false;
+        net.servers[0].password = Some("serverpw".into());
+        let (mut s, mut m) = session(net.clone());
+        s.start();
+        assert_eq!(
+            s.out_now,
+            vec!["CAP LS 302"],
+            "nothing secret before CAP LS"
+        );
+        feed(&mut s, &mut m, &[":srv CAP * LS :sasl sts=port=6697"]);
+        assert!(s.out_now.iter().all(|l| !l.starts_with("PASS")));
+        assert!(
+            matches!(s.end, Some(Ended::Switch(ref p)) if p.server().tls && p.server().port == 6697)
+        );
+        assert!(m.sts_upgraded);
+        assert!(!s
+            .events
+            .iter()
+            .any(|e| matches!(e, AppEvent::StsUpgrade { .. })));
+        // The TLS connection that confirms the policy persists it.
+        let Some(Ended::Switch(p)) = s.end.take() else {
+            unreachable!()
+        };
+        let mut t = Session::new(*p, &m);
+        t.start();
+        feed(&mut t, &mut m, &[":srv CAP * LS :sts=duration=86400"]);
+        assert!(t
+            .events
+            .iter()
+            .any(|e| matches!(e, AppEvent::StsUpgrade { port: 6697, .. })));
+        // Without STS: registration goes out, SASL PLAIN is refused.
+        net.sts = false;
+        let (mut s, mut m) = session(net);
+        s.start();
+        feed(&mut s, &mut m, &[":srv CAP * LS :sasl", "AUTHENTICATE +"]);
+        assert!(s.out_now.contains(&"PASS serverpw".to_string()));
+        assert!(!s
+            .out_now
+            .iter()
+            .any(|l| l.starts_with("AUTHENTICATE") || l.contains("sasl")));
+        assert!(matches!(&s.events[0], AppEvent::Sasl { ok: false, .. }));
+    }
+
+    #[test]
+    fn ctcp_replies_are_rate_limited() {
+        let (mut s, mut m) = registered(Network::default(), "");
+        let c = Codec::new("UTF-8", "");
+        for _ in 0..10 {
+            s.on_command(
+                ClientCommand::Notice {
+                    target: "x".into(),
+                    text: "\x01VERSION zchat\x01".into(),
+                },
+                &c,
+                &mut m,
+            );
+        }
+        assert_eq!(s.out_background.len(), CTCP_REPLIES);
+        assert!(s.out_queue.is_empty());
+    }
+
+    #[test]
     fn nick_fallback_terminates() {
         let (mut s, mut m) = session(Network::default());
         for _ in 0..20 {
@@ -1469,7 +1642,11 @@ mod tests {
         assert!(matches!(s.end, Some(Ended::Lost(_))));
         assert!(s.out_now.contains(&"NICK me2".to_string()));
         assert!(s.out_now.contains(&"NICK me_".to_string()));
-        assert!(s.out_now.iter().all(|l| l.len() <= 5 + 9));
+        assert!(s
+            .out_now
+            .iter()
+            .filter(|l| l.starts_with("NICK"))
+            .all(|l| l.len() <= 5 + 9));
     }
 
     #[test]

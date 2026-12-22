@@ -92,6 +92,20 @@ fn private_config(path: &Path) {
     }
 }
 
+/// Write a file readable by the owner only (created 0600, mode fixed if
+/// it already existed).
+fn write_private(path: &Path, body: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    f.write_all(body)
+}
+
 fn ensure_private_dir(p: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(p)?;
@@ -169,11 +183,15 @@ impl Backlog {
             if let Some(dir) = self.path.parent() {
                 let _ = std::fs::create_dir_all(dir);
             }
-            self.file = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&self.path)
-                .ok();
+            self.file = {
+                use std::os::unix::fs::OpenOptionsExt;
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .mode(0o600)
+                    .open(&self.path)
+                    .ok()
+            };
         }
         match self.file.as_mut().map(|f| writeln!(f, "{rec}")) {
             Some(Ok(())) => self.file_lines += 1,
@@ -199,7 +217,8 @@ impl Backlog {
             })
             .map(|l| l + "\n")
             .collect();
-        if std::fs::write(&tmp, body).is_ok() && std::fs::rename(&tmp, &self.path).is_ok() {
+        if write_private(&tmp, body.as_bytes()).is_ok() && std::fs::rename(&tmp, &self.path).is_ok()
+        {
             self.file_lines = self.items.len();
             self.file = None; // reopen the new file
         }
@@ -327,7 +346,7 @@ impl Core {
         if let Ok(body) = serde_json::to_string_pretty(&active) {
             let p = session_path();
             let tmp = p.with_extension("json.tmp");
-            if std::fs::write(&tmp, body).is_ok() {
+            if write_private(&tmp, body.as_bytes()).is_ok() {
                 let _ = std::fs::rename(tmp, p);
             }
         }
@@ -533,6 +552,9 @@ impl Core {
                 // Other clients (and the backlog) should see what we said.
                 let ctcp_reply = text.starts_with('\x01') && !text.starts_with("\x01ACTION ");
                 if !ctcp_reply {
+                    // Never store or relay "IDENTIFY <password>".
+                    let shown =
+                        automation::mask_secrets(target, text).unwrap_or_else(|| text.clone());
                     let me = self
                         .nets
                         .get(&net)
@@ -543,14 +565,14 @@ impl Core {
                             from: me,
                             mask: String::new(),
                             target: target.clone(),
-                            text: text.clone(),
+                            text: shown.clone(),
                         }
                     } else {
                         AppEvent::Privmsg {
                             from: me,
                             mask: String::new(),
                             target: target.clone(),
-                            text: text.clone(),
+                            text: shown,
                         }
                     };
                     let ts = now();
@@ -571,6 +593,11 @@ impl Core {
                 self.send_irc(net, cmd);
             }
             return;
+        }
+        match &ev {
+            AppEvent::CertTrusted { fingerprint, .. } => self.persist_pin(net, fingerprint),
+            AppEvent::StsUpgrade { host, port, .. } => self.persist_sts(net, host, *port),
+            _ => {}
         }
         // History from the server (CHATHISTORY, bouncer playback): store it
         // under its own time and pass it on, but don't react to it.
@@ -615,6 +642,62 @@ impl Core {
         if !matches!(ev, AppEvent::Script { .. } | AppEvent::ScriptCommand { .. }) {
             self.broadcast(None, &FromCore::Event { net, ts, ev });
         }
+    }
+
+    /// TOFU pinned a certificate: remember it in the core's config and the
+    /// live session (the core runs without a client to do this for it).
+    fn persist_pin(&mut self, net: NetId, fingerprint: &str) {
+        let Some(t) = self.nets.get_mut(&net) else {
+            return;
+        };
+        let fp = crate::irc::tls::pretty_fp(fingerprint);
+        let unpinned = |pins: &[String]| {
+            pins.iter()
+                .all(|f| crate::irc::tls::normalize_fp(f).is_empty())
+        };
+        if let Some(p) = t.params.as_mut() {
+            if unpinned(&p.network.tls_fingerprints) {
+                p.network.tls_fingerprints = vec![fp.clone()];
+            }
+        }
+        let name = t.name.clone();
+        if let Some(n) = self.config.network_mut(&name) {
+            if unpinned(&n.tls_fingerprints) {
+                n.tls_fingerprints = vec![fp];
+                if let Err(e) = save_config(&self.config) {
+                    log::error!("saving config: {e}");
+                }
+            }
+        }
+        self.save_session();
+    }
+
+    /// A TLS connection confirmed an STS policy: use TLS for this server
+    /// from now on.
+    fn persist_sts(&mut self, net: NetId, host: &str, port: u16) {
+        let Some(t) = self.nets.get_mut(&net) else {
+            return;
+        };
+        let upgrade = |servers: &mut Vec<crate::config::ServerAddr>| {
+            for s in servers
+                .iter_mut()
+                .filter(|s| s.host.eq_ignore_ascii_case(host))
+            {
+                s.tls = true;
+                s.port = port;
+            }
+        };
+        if let Some(p) = t.params.as_mut() {
+            upgrade(&mut p.network.servers);
+        }
+        let name = t.name.clone();
+        if let Some(n) = self.config.network_mut(&name) {
+            upgrade(&mut n.servers);
+            if let Err(e) = save_config(&self.config) {
+                log::error!("saving config: {e}");
+            }
+        }
+        self.save_session();
     }
 
     /// Server-side automation: auto-op list, away after (re)connect while detached.
@@ -700,9 +783,16 @@ impl Core {
 
     /// Answer basic CTCP queries while no client is attached.
     fn auto_ctcp(&self, net: NetId, ev: &AppEvent) {
-        let AppEvent::Privmsg { from, text, .. } = ev else {
+        let AppEvent::Privmsg {
+            from, text, target, ..
+        } = ev
+        else {
             return;
         };
+        // Channel-wide CTCPs are not answered (amplification).
+        if crate::irc::is_channel(target) {
+            return;
+        }
         let Some(body) = text
             .strip_prefix('\x01')
             .map(|t| t.trim_end_matches('\x01'))
@@ -927,7 +1017,8 @@ pub async fn serve() -> Result<()> {
 
 async fn client_task(id: u64, stream: UnixStream, actor: mpsc::UnboundedSender<Msg>) {
     let (read, mut write) = stream.into_split();
-    let mut lines = BufReader::new(read).lines();
+    let mut reader = BufReader::new(read);
+    let mut buf = Vec::new();
     let (raw_tx, mut rx) = mpsc::unbounded_channel::<String>();
     let tx = ClientTx {
         tx: raw_tx,
@@ -955,7 +1046,9 @@ async fn client_task(id: u64, stream: UnixStream, actor: mpsc::UnboundedSender<M
         }
     });
     let mut attached = false;
-    while let Ok(Some(l)) = lines.next_line().await {
+    while let Ok(Some(l)) =
+        super::proto::read_line(&mut reader, &mut buf, super::proto::MAX_TO_CORE).await
+    {
         let msg: ToCore = match serde_json::from_str(&l) {
             Ok(m) => m,
             Err(e) => {
@@ -1125,7 +1218,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart={exe} serve
+ExecStart=\"{exe}\" serve
 Restart=on-failure
 RestartSec=5
 
@@ -1142,7 +1235,13 @@ pub fn install() -> Result<()> {
         .join("systemd/user");
     std::fs::create_dir_all(&unit_dir)?;
     let unit = unit_dir.join("zchat-core.service");
-    std::fs::write(&unit, UNIT.replace("{exe}", &exe.to_string_lossy()))?;
+    // systemd: quote the path, escape '%' specifiers and quotes/backslashes.
+    let exe_q = exe
+        .to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('%', "%%");
+    std::fs::write(&unit, UNIT.replace("{exe}", &exe_q))?;
     println!("wrote {}", unit.display());
 
     let run = |args: &[&str]| -> bool {
@@ -1225,6 +1324,27 @@ mod tests {
             matches!(parse_command("/mode me +x"), Some(ClientCommand::Raw(l)) if l == "MODE me +x")
         );
         assert!(parse_command("/msg nobody").is_none());
+    }
+
+    #[test]
+    fn config_and_state_files_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("zchat-permtest-{}", std::process::id()));
+        let cfg_path = dir.join("cfg").join("config.toml");
+        Config::default().save_to(&cfg_path).unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&cfg_path), 0o600);
+        assert_eq!(mode(cfg_path.parent().unwrap()), 0o700);
+        let f = dir.join("x.json");
+        std::fs::write(&f, "old").unwrap();
+        write_private(&f, b"new").unwrap();
+        assert_eq!(mode(&f), 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unit_quotes_the_binary_path() {
+        assert!(UNIT.contains("ExecStart=\"{exe}\" serve"));
     }
 
     #[test]

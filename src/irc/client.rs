@@ -114,7 +114,7 @@ async fn session(
     let mut attempt: u32 = 0;
     loop {
         mem.registered = false;
-        let ended = match connect_and_serve(&params, cmd_rx, ui_tx, mem).await {
+        let ended = match connect_and_serve(&mut params, cmd_rx, ui_tx, mem).await {
             Ok(e) => e,
             Err(e) => Ended::Lost(format!("{e:#}")),
         };
@@ -192,7 +192,7 @@ fn reconnect_delay(base: u64, attempt: u32) -> u64 {
 }
 
 async fn connect_and_serve(
-    params: &ConnectParams,
+    params: &mut ConnectParams,
     cmd_rx: &async_channel::Receiver<ClientCommand>,
     ui_tx: &EventTx,
     mem: &mut Memory,
@@ -274,20 +274,35 @@ async fn connect_and_serve(
             })
             .await;
     }
-    if net.tls_verify == TlsVerify::Tofu
-        && net
-            .tls_fingerprints
-            .iter()
-            .all(|f| tls::normalize_fp(f).is_empty())
-    {
+    if remember_tofu_pin(params, &snapshot.fingerprint) {
         let _ = ui_tx
             .send(AppEvent::CertTrusted {
-                network: net.name.clone(),
+                network: params.network.name.clone(),
                 fingerprint: snapshot.fingerprint.clone(),
             })
             .await;
     }
     serve(stream, params, cmd_rx, ui_tx, mem).await
+}
+
+/// TOFU: after the first successful handshake of a network without pins,
+/// pin the certificate in the session's own params, so reconnects of this
+/// session must present the same certificate (otherwise every reconnect
+/// would be a "first use" again). True if it was newly pinned.
+fn remember_tofu_pin(params: &mut ConnectParams, fingerprint: &str) -> bool {
+    let net = &mut params.network;
+    let fp = tls::normalize_fp(fingerprint);
+    if net.tls_verify != TlsVerify::Tofu
+        || fp.is_empty()
+        || net
+            .tls_fingerprints
+            .iter()
+            .any(|f| !tls::normalize_fp(f).is_empty())
+    {
+        return false;
+    }
+    net.tls_fingerprints.push(fp);
+    true
 }
 
 /// Open the TCP stream to the server, directly or through the configured proxy.
@@ -539,6 +554,12 @@ where
     }
     flood.queue.extend(s.out_queue.drain(..));
     flood.background.extend(s.out_background.drain(..));
+    // Automatic traffic (WHO, CTCP replies …) can't pile up without bound.
+    let excess = flood
+        .background
+        .len()
+        .saturating_sub(super::session::BACKGROUND_CAP);
+    flood.background.drain(..excess);
     for ev in std::mem::take(&mut s.events) {
         let _ = ui_tx.send(ev).await;
     }
@@ -550,7 +571,10 @@ where
     W: tokio::io::AsyncWrite + Unpin,
 {
     // Never send raw newlines (they'd start a new protocol line).
-    let clean: String = line.chars().filter(|c| *c != '\r' && *c != '\n').collect();
+    let clean: String = line
+        .chars()
+        .filter(|c| !matches!(c, '\r' | '\n' | '\0'))
+        .collect();
     w.write_all(&enc.encode(&clean)).await?;
     w.write_all(b"\r\n").await?;
     w.flush().await?;
@@ -560,6 +584,21 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tofu_pin_is_kept_for_reconnects() {
+        use crate::config::{Config, Network};
+        let net = Network {
+            tls_verify: TlsVerify::Tofu,
+            ..Network::default()
+        };
+        let mut p = ConnectParams::new(&Config::default(), &net);
+        assert!(remember_tofu_pin(&mut p, "AA:BB"));
+        assert_eq!(p.network.tls_fingerprints, vec!["aabb"]);
+        // The next handshake is checked against the pin, never re-pinned.
+        assert!(!remember_tofu_pin(&mut p, "cc:dd"));
+        assert_eq!(p.network.tls_fingerprints.len(), 1);
+    }
 
     #[test]
     fn backoff_grows_and_caps() {
@@ -612,11 +651,16 @@ mod tests {
                 };
             }
             assert_eq!(next!(), "CAP LS 302");
+            // Plaintext: registration waits for the CAP reply (STS first).
+            w.write_all(b":srv CAP * LS :server-time foo\r\n")
+                .await
+                .unwrap();
             assert_eq!(next!(), "NICK me");
             assert!(next!().starts_with("USER "));
-            w.write_all(b":srv CAP * LS :server-time foo\r\n").await.unwrap();
             assert_eq!(next!(), "CAP REQ :server-time");
-            w.write_all(b":srv CAP me ACK :server-time\r\n").await.unwrap();
+            w.write_all(b":srv CAP me ACK :server-time\r\n")
+                .await
+                .unwrap();
             assert_eq!(next!(), "CAP END");
             w.write_all(b":srv 001 me :hi\r\n:srv 376 me :end\r\n")
                 .await
@@ -640,8 +684,12 @@ mod tests {
         while let Ok((1, ev)) = ev_rx.try_recv() {
             seen.push(ev);
         }
-        assert!(seen.iter().any(|e| matches!(e, AppEvent::Registered { .. })));
-        assert!(seen.iter().any(|e| matches!(e, AppEvent::Reconnecting { attempt: 1, .. })));
+        assert!(seen
+            .iter()
+            .any(|e| matches!(e, AppEvent::Registered { .. })));
+        assert!(seen
+            .iter()
+            .any(|e| matches!(e, AppEvent::Reconnecting { attempt: 1, .. })));
         cmd_tx.send((1, ClientCommand::Disconnect)).await.unwrap();
     }
 

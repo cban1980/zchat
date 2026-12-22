@@ -105,6 +105,45 @@ pub struct ChanSnap {
     pub joined: bool,
 }
 
+/// Longest line the client accepts from the core (a Welcome with many
+/// large channels can be big).
+pub const MAX_FROM_CORE: usize = 64 << 20;
+/// Longest line the core accepts from a client.
+pub const MAX_TO_CORE: usize = 1 << 20;
+
+/// Read one protocol line of at most `max` bytes. `buf` keeps partial data
+/// between calls, so this is cancel-safe in `select!`. `Ok(None)` at EOF;
+/// an over-long line is an error (the peer is broken or hostile).
+pub async fn read_line<R>(
+    r: &mut R,
+    buf: &mut Vec<u8>,
+    max: usize,
+) -> std::io::Result<Option<String>>
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+{
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt};
+    loop {
+        let room = (max + 1).saturating_sub(buf.len()).max(1) as u64;
+        let n = (&mut *r).take(room).read_until(b'\n', buf).await?;
+        if buf.ends_with(b"\n") {
+            let line = String::from_utf8_lossy(buf).trim_end().to_string();
+            buf.clear();
+            return Ok(Some(line));
+        }
+        if buf.len() > max {
+            buf.clear();
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "protocol line too long",
+            ));
+        }
+        if n == 0 {
+            return Ok(None);
+        }
+    }
+}
+
 /// Serialize a message as one protocol line (with trailing newline).
 pub fn line<T: Serialize>(msg: &T) -> String {
     let mut s = serde_json::to_string(msg)
@@ -116,6 +155,19 @@ pub fn line<T: Serialize>(msg: &T) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn line_length_is_capped() {
+        let data = format!("{{}}\n{}\n", "x".repeat(100));
+        let mut r = tokio::io::BufReader::new(data.as_bytes());
+        let mut buf = Vec::new();
+        assert_eq!(
+            read_line(&mut r, &mut buf, 50).await.unwrap().as_deref(),
+            Some("{}")
+        );
+        assert!(read_line(&mut r, &mut buf, 50).await.is_err());
+        assert!(buf.len() <= 51);
+    }
 
     #[test]
     fn roundtrip() {

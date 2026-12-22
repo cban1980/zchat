@@ -79,7 +79,7 @@ Each network has an ordered list of servers, written as `[[networks.servers]]` t
 Each `[[networks]]` entry supports:
 
 - **General:** `name`, `autoconnect`, `servers`
-- **Auth:** `sasl` (`none` / `plain` / `external`), `sasl_account`, `sasl_password`
+- **Auth:** `sasl` (`none` / `plain` / `external`), `sasl_account`, `sasl_password`, `allow_plaintext_sasl` (SASL PLAIN is refused on connections without TLS unless this is set). On plaintext connections zchat waits for the server's CAP reply before sending the server password, so an STS upgrade happens first; an STS port seen over plaintext is used for that session only and saved once a TLS connection confirms the policy
 - **TLS / proxy / binding / encoding:** see the sections below
 - **IRCv3:** `ircv3_caps` (capabilities requested when offered; `sasl` is added automatically, and so are `batch`, `server-time`, `message-tags`, `echo-message` and `cap-notify`; a `"-name"` entry turns one off), `chathistory` (fetch recent channel history on join where the server supports CHATHISTORY, default on), `chathistory_lines` (default 100)
 - **Notify list:** `notify` (nicks to watch; zchat uses MONITOR, or polls with ISON on servers without it, and prints/notifies when they come online or leave)
