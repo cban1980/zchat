@@ -37,9 +37,9 @@ fn feed(s: &mut Session, m: &mut Memory, lines: &[&str]) {
 }
 
 fn all_out(s: &mut Session) -> Vec<String> {
-    let mut v: Vec<String> = s.out_now.drain(..).collect();
-    v.extend(s.out_queue.drain(..));
-    v.extend(s.out_background.drain(..));
+    let mut v: Vec<String> = std::mem::take(&mut s.out_now);
+    v.append(&mut s.out_queue);
+    v.append(&mut s.out_background);
     v
 }
 
