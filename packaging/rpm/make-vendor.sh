@@ -10,6 +10,6 @@ cd "$top"
 git archive --prefix="zchat-$ver/" -o "$out/zchat-$ver.tar.gz" HEAD
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-cargo vendor --locked --versioned-dirs "$tmp/vendor" >/dev/null
+cargo vendor --quiet --locked --versioned-dirs "$tmp/vendor" >/dev/null
 tar -C "$tmp" -cJf "$out/zchat-$ver-vendor.tar.xz" vendor
 echo "wrote $out/zchat-$ver.tar.gz and $out/zchat-$ver-vendor.tar.xz"
