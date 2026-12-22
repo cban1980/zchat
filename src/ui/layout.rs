@@ -486,6 +486,11 @@ pub(super) fn update_status(state: &Shared) {
         })
         .collect();
     vars.insert("hotlist", if act.is_empty() { String::new() } else { format!("{}{}{}", dim("[Act: "), act.join(&dim(",")), dim("]")) });
+    // ${script:name} items from Zchat.status_item.
+    let script_items = crate::scripting::status_items();
+    for (k, v) in &script_items {
+        vars.insert(k.as_str(), esc(v));
+    }
     let fmt = esc(&st.config.appearance.layout.status_format);
     st.w.status_bar.set_markup(&expand(&fmt, &vars));
 }
