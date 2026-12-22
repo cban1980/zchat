@@ -901,20 +901,30 @@ mod tests {
         assert!(!buffer_input(0, "notes", "x"));
     }
 
+    fn run_ruby_suite(file: &str) {
+        let spec = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/scripting").join(file);
+        let out = match std::process::Command::new("ruby").arg(&spec).output() {
+            Ok(o) => o,
+            Err(_) => return, // no ruby installed: nothing to run
+        };
+        assert!(
+            out.status.success(),
+            "{file} failed:\n{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
     /// The Ruby side of the API, run in a plain `ruby` with stubbed
     /// primitives (skipped when no `ruby` is installed).
     #[test]
     fn prelude_ruby_suite() {
-        let spec = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/scripting/prelude_test.rb");
-        let out = match std::process::Command::new("ruby").arg(&spec).output() {
-            Ok(o) => o,
-            Err(_) => return, // no ruby: nothing to run
-        };
-        assert!(
-            out.status.success(),
-            "prelude_test.rb failed:\n{}\n{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
+        run_ruby_suite("prelude_test.rb");
+    }
+
+    /// The external backend's host script, driven over its JSON protocol.
+    #[test]
+    fn script_host_protocol_suite() {
+        run_ruby_suite("host_test.rb");
     }
 }
