@@ -21,7 +21,7 @@ begin
 rescue LoadError
   # Some distros package Ruby's json library on its own.
   raise LoadError, "Ruby's json library is missing; install it " \
-                   "(Fedora: rubygem-json, Alpine: ruby-json, Debian: ruby-json)"
+                   "(Fedora: rubygem-json, openSUSE: ruby4.0)"
 end
 
 module Zchat

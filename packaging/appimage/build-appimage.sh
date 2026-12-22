@@ -37,13 +37,17 @@ cp -a "$rubyarch/." "$appdir/usr/lib/ruby/$rubyver/$(basename "$rubyarch")/"
 mkdir -p "$appdir/apprun-hooks"
 cat > "$appdir/apprun-hooks/zchat-ruby.sh" <<HOOK
 export RUBYLIB="\$APPDIR/usr/lib/ruby/$rubyver:\$APPDIR/usr/lib/ruby/$rubyver/$(basename "$rubyarch")\${RUBYLIB:+:\$RUBYLIB}"
-# Bundled static core for "Set up core on server…".
-export ZCHAT_CORE_BINARY="\${ZCHAT_CORE_BINARY:-\$APPDIR/usr/lib/zchat/zchat-core}"
 HOOK
 
 install -Dm755 target/release/zchat-core "$appdir/usr/bin/zchat-core"
-musl="target/$arch-unknown-linux-musl/release/zchat-core"
-[ -f "$musl" ] && install -Dm755 "$musl" "$appdir/usr/lib/zchat/zchat-core"
+# Static cores for "Set up core on server…" (zchat looks in usr/lib/zchat
+# next to its binary): packaging/build-cores.sh output, or the release's
+# zchat-core-<arch> files copied to target/cores/.
+for c in target/cores/zchat-core-*; do
+  [ -f "$c" ] && install -Dm755 "$c" "$appdir/usr/lib/zchat/${c##*/}"
+done
+[ -n "$(ls "$appdir/usr/lib/zchat" 2>/dev/null)" ] ||
+  echo "warning: no static cores in target/cores; the AppImage can only upload its glibc core" >&2
 install -Dm644 data/scripts/*.rb -t "$appdir/usr/share/zchat/scripts/"
 
 export DEPLOY_GTK_VERSION=4
@@ -54,5 +58,14 @@ cd "$work"
 	-e "$top/target/release/zchat" \
 	-d "$top/data/io.github.cban1980.zchat.desktop" \
 	-i "$top/data/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg" \
-	--plugin gtk --output appimage
+	--plugin gtk
+# The gtk plugin's hook forces GDK_BACKEND=x11 (no native Wayland, and no
+# start at all without XWayland) and empties GTK_THEME; GTK 4 picks the
+# backend itself.
+hook="$appdir/apprun-hooks/linuxdeploy-plugin-gtk.sh"
+# shellcheck disable=SC2016 # the hook's own variables, expanded at run time
+sed -i -e '/^export GDK_BACKEND=x11/d' \
+	-e 's/^export GTK_THEME="\$APPIMAGE_GTK_THEME".*/[ -z "${APPIMAGE_GTK_THEME:-}" ] || export GTK_THEME="$APPIMAGE_GTK_THEME"/' "$hook"
+if grep -q '^export GDK_BACKEND' "$hook"; then echo "build-appimage: could not patch $hook" >&2; exit 1; fi
+"$tools/linuxdeploy" --appdir "$appdir" --output appimage
 echo "built $work/$OUTPUT"

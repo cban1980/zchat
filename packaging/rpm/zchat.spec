@@ -29,10 +29,9 @@ BuildRequires:  desktop-file-utils
 Requires:       hicolor-icon-theme
 Recommends:     openssh-clients
 Requires:       zchat-core = %{version}-%{release}
-%if 0%{?fedora} || 0%{?rhel}
-# The scripting prelude needs json, which Fedora ships apart from ruby-libs.
+# The scripting prelude needs json, which is not in the Ruby library package
+# (Fedora: rubygem-json; openSUSE: the ruby4.0 package provides it).
 Requires:       rubygem(json)
-%endif
 %endif
 
 %global _description %{expand:
@@ -116,7 +115,7 @@ cargo test --release --offline --locked --no-default-features --lib
 
 %changelog
 * Tue Dec 22 2026 cban1980 - 0.2.1-1
-- Fix embedded Ruby crash on Ruby 4.0; require rubygem(json) on Fedora
+- Fix embedded Ruby crash on Ruby 4.0; require rubygem(json)
 - Build on openSUSE (metainfodir fallback)
 
 * Tue Dec 22 2026 cban1980 - 0.2.0-1
