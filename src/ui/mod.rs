@@ -1,10 +1,16 @@
+pub mod activity;
 pub mod chan_settings;
+pub mod chanlist;
 pub mod commands;
 pub mod core_setup;
 pub mod emoji;
+pub mod input;
 pub mod layout;
 pub use zchat::format;
 pub mod menus;
 pub mod prefs;
+pub mod search;
 pub mod theme;
+pub mod urls;
+pub mod view_css;
 pub mod window;

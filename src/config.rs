@@ -1073,6 +1073,8 @@ pub struct Config {
     pub menus: Menus,
     pub networks: Vec<Network>,
     pub core: CoreLink,
+    /// Client-only interface settings (see [`crate::interface`]).
+    pub interface: crate::interface::Interface,
 }
 
 impl Default for Config {
@@ -1085,6 +1087,7 @@ impl Default for Config {
             scripting: Scripting::default(),
             menus: Menus::default(),
             core: CoreLink::default(),
+            interface: Default::default(),
             networks: vec![
                 Network::default(),
                 Network {
