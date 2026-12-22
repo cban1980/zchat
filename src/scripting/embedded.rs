@@ -104,7 +104,7 @@ impl ScriptBackend for Embedded {
 
 /// Ruby → JSON: nil, booleans, numbers, strings, symbols (as strings),
 /// arrays and hashes; anything else becomes its `to_s`.
-pub(super) fn to_json(v: Value) -> Json {
+fn to_json(v: Value) -> Json {
     if v.is_nil() {
         return Json::Null;
     }
@@ -150,7 +150,7 @@ pub(super) fn to_json(v: Value) -> Json {
 }
 
 /// JSON → Ruby; object keys become Symbols (as the prelude expects).
-pub(super) fn from_json(ruby: &Ruby, j: &Json) -> Value {
+fn from_json(ruby: &Ruby, j: &Json) -> Value {
     match j {
         Json::Null => ruby.qnil().as_value(),
         Json::Bool(true) => ruby.qtrue().as_value(),

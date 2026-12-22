@@ -265,6 +265,7 @@ pub fn connector(net: &Network, seen: SeenSlot) -> Result<TlsConnector> {
 }
 
 /// Fingerprint of a client certificate file (what services see as CertFP).
+#[cfg(feature = "gui")]
 pub fn client_cert_fingerprint(path: &str) -> Result<String> {
     let certs = load_certs(path)?;
     Ok(sha256_hex(certs[0].as_ref()))

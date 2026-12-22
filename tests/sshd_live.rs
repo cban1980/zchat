@@ -1,6 +1,8 @@
 //! Live test against a throwaway sshd. Skipped unless ZCHAT_TEST_SSHD is
 //! set to "host:port:keyfile:ssh_config:scratch_home" (see CONTRIBUTING.md).
 
+#![cfg(feature = "gui")]
+
 use zchat::config::{CoreAuth, CoreLink};
 use zchat::sshauth::{self, Session};
 

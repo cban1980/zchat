@@ -107,6 +107,7 @@ pub struct ChanSnap {
 
 /// Longest line the client accepts from the core (a Welcome with many
 /// large channels can be big).
+#[cfg(feature = "gui")]
 pub const MAX_FROM_CORE: usize = 64 << 20;
 /// Longest line the core accepts from a client.
 pub const MAX_TO_CORE: usize = 1 << 20;

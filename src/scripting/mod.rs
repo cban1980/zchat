@@ -473,7 +473,7 @@ pub fn script_name(path: &Path) -> String {
 /// Refuse to run code others could have written: the script and its
 /// directory must be owned by us (or root) and not group/world-writable.
 #[cfg(unix)]
-pub fn check_trusted(path: &Path) -> Result<(), String> {
+fn check_trusted(path: &Path) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt;
     extern "C" {
         fn geteuid() -> u32;
@@ -501,7 +501,7 @@ pub fn check_trusted(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(unix))]
-pub fn check_trusted(_path: &Path) -> Result<(), String> {
+fn check_trusted(_path: &Path) -> Result<(), String> {
     Ok(())
 }
 

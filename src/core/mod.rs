@@ -14,6 +14,7 @@
 //! * [`state`]  — per-network state the core tracks for (re)attaching clients.
 
 pub mod ipc;
+#[cfg(feature = "gui")]
 pub mod link;
 pub mod proto;
 pub mod server;
