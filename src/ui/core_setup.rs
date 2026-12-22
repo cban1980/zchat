@@ -192,7 +192,7 @@ fn core_target(uname_m: &str) -> Option<(&'static str, &'static str)> {
 /// is `arch`: an explicit override, the packaged static builds
 /// (`<prefix>/lib/zchat/zchat-core-<x86_64|aarch64|armv7>`), or a dev build.
 /// See packaging/README.md for the search order.
-pub(super) fn find_core_binary(arch: &str) -> Option<PathBuf> {
+fn find_core_binary(arch: &str) -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("ZCHAT_CORE_BINARY")
         .map(PathBuf::from)
         .filter(|p| p.is_file())
@@ -228,7 +228,7 @@ pub(super) fn find_core_binary(arch: &str) -> Option<PathBuf> {
 }
 
 /// Why there is nothing to upload for `arch`.
-pub(super) fn no_build_message(arch: &str) -> String {
+fn no_build_message(arch: &str) -> String {
     match core_target(arch) {
         Some((_, triple)) => format!(
             "No zchat-core build for {arch} found. Install zchat's package or release tarball (they ship static cores for x86_64, aarch64 and armv7 in lib/zchat), or build one with packaging/build-cores.sh (or cargo build --release --target {triple} --no-default-features --bin zchat-core) and set ZCHAT_CORE_BINARY to it."
@@ -285,7 +285,7 @@ pub(super) struct RemoteInfo {
 
 impl RemoteInfo {
     /// Networks configured on the core (from its status line).
-    pub fn configured_networks(&self) -> usize {
+    fn configured_networks(&self) -> usize {
         self.status
             .first()
             .and_then(|l| l.split(", ").nth(1))
@@ -351,7 +351,7 @@ pub(super) fn remote_info(sess: &Session) -> Result<RemoteInfo, String> {
 }
 
 /// Upload the core binary for `arch` and check that it runs there.
-pub(super) fn upload(sess: &Session, arch: &str, log: &Logger) -> bool {
+fn upload(sess: &Session, arch: &str, log: &Logger) -> bool {
     let Some(bin) = find_core_binary(arch) else {
         log.err(no_build_message(arch));
         return false;
@@ -380,7 +380,7 @@ pub(super) fn upload(sess: &Session, arch: &str, log: &Logger) -> bool {
 
 /// Install + (re)start the systemd user service. Returns success and, when
 /// lingering could not be enabled, the command an admin must run.
-pub(super) fn install_service(sess: &Session, log: &Logger) -> (bool, Option<String>) {
+fn install_service(sess: &Session, log: &Logger) -> (bool, Option<String>) {
     log.step("Installing and starting the service…");
     let o = sess.run(&format!("{} install", sess.link.remote_bin()), None);
     log.output(&o);
@@ -404,7 +404,7 @@ pub(super) fn install_core(sess: &Session, log: &Logger) -> Result<Option<String
 }
 
 /// Replace the core's identity, networks and behaviour with `profile`'s.
-pub(super) fn import_profile(sess: &Session, profile: &Config, log: &Logger) -> bool {
+fn import_profile(sess: &Session, profile: &Config, log: &Logger) -> bool {
     log.step("Copying your identity and networks to the core…");
     let c = Config {
         identity: profile.identity.clone(),
@@ -429,7 +429,7 @@ pub(super) fn import_profile(sess: &Session, profile: &Config, log: &Logger) -> 
 }
 
 /// Add `key`'s public half to the server's authorized_keys.
-pub(super) fn install_key(sess: &Session, key: &std::path::Path, log: &Logger) -> bool {
+fn install_key(sess: &Session, key: &std::path::Path, log: &Logger) -> bool {
     let pubkey = match sshauth::public_key(key) {
         Ok(k) => k,
         Err(e) => {

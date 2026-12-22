@@ -11,13 +11,7 @@ use super::*;
 ///   /autoop [list] [#chan]                 (in a non-channel buffer: every channel)
 ///   /autoop add <nick|mask> [o|h|v] [#chan]
 ///   /autoop del <number|mask> [#chan]
-pub(in crate::ui) fn autoop_command(
-    state: &Shared,
-    engine: &Engine,
-    net: NetId,
-    cur: &str,
-    args: &str,
-) {
+fn autoop_command(state: &Shared, engine: &Engine, net: NetId, cur: &str, args: &str) {
     let ctx = Ctx {
         net,
         buffer: cur.to_string(),

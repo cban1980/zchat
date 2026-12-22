@@ -63,7 +63,7 @@ pub(super) fn merge_modes(cur: &str, change: &str) -> String {
     }
 }
 
-pub(super) fn track_chan_modes(state: &Shared, net: NetId, chan: &str, modes: &str) {
+fn track_chan_modes(state: &Shared, net: NetId, chan: &str, modes: &str) {
     let isup = isupport(state, net);
     if let Some(b) = state.borrow_mut().buffer_mut(net, chan) {
         b.modes = isup.merge_modes(&b.modes, modes);
@@ -71,7 +71,7 @@ pub(super) fn track_chan_modes(state: &Shared, net: NetId, chan: &str, modes: &s
     crate::ui::layout::update_status(state);
 }
 
-pub(super) fn apply_channel_modes(state: &Shared, net: NetId, channel: &str, modes: &str) {
+fn apply_channel_modes(state: &Shared, net: NetId, channel: &str, modes: &str) {
     let isup = isupport(state, net);
     if let Some(b) = state.borrow_mut().buffer_mut(net, channel) {
         members::apply_modes(&isup, &mut b.users, modes);

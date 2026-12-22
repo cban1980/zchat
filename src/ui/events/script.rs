@@ -198,11 +198,7 @@ pub(in crate::ui) fn script_buffer_for(ev: &AppEvent) -> Option<String> {
     }
 }
 
-pub(in crate::ui) fn resolve_script_target(
-    state: &Shared,
-    net: NetId,
-    buffer: Option<String>,
-) -> (NetId, String) {
+fn resolve_script_target(state: &Shared, net: NetId, buffer: Option<String>) -> (NetId, String) {
     let st = state.borrow();
     if let Some(b) = buffer {
         return (net, b);

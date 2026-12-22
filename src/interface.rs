@@ -157,7 +157,7 @@ impl Default for Interface {
 
 impl Interface {
     /// Key for [`Interface::buffers`].
-    pub fn buffer_key(network: &str, buffer: &str) -> String {
+    fn buffer_key(network: &str, buffer: &str) -> String {
         format!("{}/{}", network.to_lowercase(), buffer.to_lowercase())
     }
 

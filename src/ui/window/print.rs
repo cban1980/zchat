@@ -63,7 +63,7 @@ pub(in crate::ui) fn newline(text: &gtk::TextBuffer, iter: &mut gtk::TextIter) {
 /// `Some(nick)` for a join/part/quit/nick line of someone who hasn't spoken
 /// recently (`Some("")`: hidden for good, e.g. a part). Hidden lines count
 /// as no activity; a hidden join is revealed if the nick speaks.
-pub(in crate::ui) fn print_ex(
+fn print_ex(
     state: &Shared,
     net: NetId,
     buffer: &str,

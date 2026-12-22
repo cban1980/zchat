@@ -770,7 +770,7 @@ const TABLE: &[(&str, &str)] = &[
 ];
 
 /// Sorted by shortcode: (shortcode without colons, emoji)
-pub static SHORTCODES: &[(&str, &str)] = TABLE;
+static SHORTCODES: &[(&str, &str)] = TABLE;
 
 /// Maximum number of entries returned by [`complete`].
 const MAX_COMPLETIONS: usize = 50;

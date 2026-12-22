@@ -7,7 +7,7 @@ use crate::ui::window::{send_to, sys, sys_err, Shared};
 use super::*;
 
 /// Apply a member-status mode (+o, -v, …) to several nicks, max 4 per line.
-pub(in crate::ui) fn member_mode(state: &Shared, ctx: &Ctx, sign: char, letter: char, nicks: &str) {
+fn member_mode(state: &Shared, ctx: &Ctx, sign: char, letter: char, nicks: &str) {
     let cur = ctx.buffer.as_str();
     if !is_channel(cur) {
         sys_err(state, ctx.net, cur, "Not in a channel.");
