@@ -42,8 +42,8 @@ fn theme_info(ruby: &Ruby) -> Result<RHash, Error> {
     h.aset(ruby.to_symbol("description"), t.description.as_str())?;
     h.aset(ruby.to_symbol("source"), ruby.to_symbol(t.source.label()))?;
     h.aset(ruby.to_symbol("colors"), colors_hash(ruby, &c)?)?;
-    h.aset(ruby.to_symbol("nicks"), RArray::from_vec(c.nicks.clone()))?;
-    h.aset(ruby.to_symbol("mirc"), RArray::from_vec(c.mirc.clone()))?;
+    h.aset(ruby.to_symbol("nicks"), ruby.ary_from_vec(c.nicks.clone()))?;
+    h.aset(ruby.to_symbol("mirc"), ruby.ary_from_vec(c.mirc.clone()))?;
     Ok(h)
 }
 
