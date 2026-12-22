@@ -98,6 +98,20 @@ pub(super) fn expand(template: &str, ctx: &MenuCtx, me: &str, network: &str) -> 
     out
 }
 
+/// `%n` must be a nick and `%c` a channel name (no spaces, commas or
+/// control characters) — they come from the server and end up in commands.
+fn check_placeholders(template: &str, ctx: &MenuCtx) -> Result<(), String> {
+    let word_ok = |s: &str| !s.is_empty() && !s.chars().any(|c| c.is_whitespace() || c.is_control() || c == ',');
+    if template.contains("%n") && !word_ok(&ctx.nick) {
+        return Err(format!("Not a valid nick: {:?}", ctx.nick));
+    }
+    let chan = if ctx.channel.is_empty() { &ctx.buffer } else { &ctx.channel };
+    if template.contains("%c") && !word_ok(chan) {
+        return Err(format!("Not a valid channel name: {chan:?}"));
+    }
+    Ok(())
+}
+
 /// Build a GMenu from (label, action-target) pairs; `None` target = separator.
 fn build_model(entries: &[(String, Option<String>)]) -> gio::Menu {
     let root = gio::Menu::new();
@@ -169,6 +183,33 @@ pub(super) fn show(
             })
             .collect()
     };
+    // Built-in buffer settings: notification level, smart filter.
+    let own_buffer = match ctx.kind {
+        "channel" => ctx.channel.eq_ignore_ascii_case(&ctx.buffer),
+        "query" => true,
+        _ => false,
+    };
+    if own_buffer && ctx.net != super::window::GLOBAL {
+        use zchat::interface::NotifyLevel;
+        let (cur, filter) = {
+            let st = state.borrow();
+            let network = st.net_name(ctx.net);
+            (
+                super::activity::level(&st, ctx.net, &ctx.buffer),
+                st.config.interface.smart_filter_for(&network, &ctx.buffer),
+            )
+        };
+        entries.push((String::new(), None));
+        for l in NotifyLevel::ALL {
+            let mark = if l == cur { "✓ " } else { "    " };
+            entries.push((format!("Notifications/{mark}{}", l.label()), Some(format!("b:/buffer notify {}", l.name()))));
+        }
+        if ctx.kind == "channel" {
+            let label = if filter { "Show All Joins and Parts" } else { "Hide Joins of Quiet Users" };
+            let cmd = if filter { "/filter off" } else { "/filter on" };
+            entries.push((label.into(), Some(format!("b:{cmd}"))));
+        }
+    }
     if let Some(eng) = engine.borrow().as_ref() {
         let script = eng.menu_items(ctx.kind);
         if !script.is_empty() {
@@ -226,13 +267,25 @@ fn activate(state: &Shared, engine: &Engine, target: &str) {
                 .map(|it| it.command.clone())
         };
         let Some(template) = template else { return };
-        for line in expand(&template, &ctx, &me, &network)
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-        {
-            handle_input(state, engine, &run_ctx, line);
+        if let Err(e) = check_placeholders(&template, &ctx) {
+            super::window::sys_err(state, ctx.net, &ctx.buffer, &e);
+            return;
         }
+        // Split the template, not the expanded text: a multi-line selection
+        // must not turn into several commands or messages.
+        let flat = MenuCtx { text: ctx.text.split_whitespace().collect::<Vec<_>>().join(" "), ..ctx.clone() };
+        for line in template.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            if let Some(rest) = line.strip_prefix("/copy ") {
+                // /copy gets the selection as it is, line breaks included.
+                if let Some(d) = gdk::Display::default() {
+                    d.clipboard().set_text(&expand(rest, &ctx, &me, &network));
+                }
+                continue;
+            }
+            handle_input(state, engine, &run_ctx, &expand(line, &flat, &me, &network));
+        }
+    } else if let Some(line) = target.strip_prefix("b:") {
+        handle_input(state, engine, &run_ctx, line);
     } else if let Some(id) = target
         .strip_prefix("s:")
         .and_then(|i| i.parse::<i64>().ok())
@@ -521,5 +574,16 @@ mod tests {
             "/kick bob bye from me on Libera (#rust) 100%"
         );
         assert_eq!(expand("%x %", &ctx, "", ""), "%x %");
+    }
+
+    #[test]
+    fn placeholder_validation() {
+        let mut ctx = MenuCtx { kind: "nick", buffer: "#rust".into(), nick: "bob".into(), ..Default::default() };
+        assert!(check_placeholders("/kick %n", &ctx).is_ok());
+        ctx.nick = "* o".into();
+        assert!(check_placeholders("/autoop add %n o %c", &ctx).is_err());
+        assert!(check_placeholders("/topic %c", &ctx).is_ok());
+        ctx.channel = "#a b".into();
+        assert!(check_placeholders("/topic %c", &ctx).is_err());
     }
 }

@@ -25,7 +25,8 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
 use super::commands::Ctx;
-use super::format::{self, Color};
+use super::format;
+use zchat::interface::NotifyLevel;
 use super::theme::{self, nick_color_index, valid_color};
 use crate::config::{Behavior, Colors, Config, Identity, Network, TlsVerify};
 use crate::event::{AppEvent, ClientCommand, ConnectParams, NetCommand, NetEvent, NetId};
@@ -77,6 +78,17 @@ pub(super) struct Buffer {
     pub last_day: String,
     /// False after we were kicked / disconnected but kept the buffer open.
     pub joined: bool,
+    /// The "new messages" line (start/end marks), if shown.
+    pub marker: Option<(gtk::TextMark, gtk::TextMark)>,
+    /// Left unseen: the next line printed gets a read marker before it.
+    pub marker_pending: bool,
+    /// lowercase nick -> unix time they last spoke (smart filter).
+    pub spoke: HashMap<String, i64>,
+    /// Lines sent from this buffer (Up/Down), and unsent input.
+    pub history: Vec<String>,
+    pub draft: String,
+    /// Prune unused text tags (links, nicks, colors) above this many.
+    pub tag_limit: i32,
 }
 
 /// Per-network connection state.
@@ -93,6 +105,8 @@ pub(super) struct NetState {
     /// lowercase nick -> "user@host", from JOIN and WHO replies.
     pub hosts: HashMap<String, String>,
     pub away: bool,
+    /// ISUPPORT, caps, lag (`info.lag_ms`), away members, notify state.
+    pub info: zchat::irc::NetInfo,
 }
 
 pub(super) struct Widgets {
@@ -141,6 +155,11 @@ pub(super) struct State {
     pub last_input: Instant,
     /// Context of the open right-click menu.
     pub menu_ctx: Option<super::menus::MenuCtx>,
+    /// Read markers, smart filter, netsplits, away nicks, highlight regexes.
+    pub act: super::activity::Activity,
+    /// The open channel list (/list) and the chat search bar.
+    pub chanlist: Option<super::chanlist::Handle>,
+    pub search: Option<super::search::Search>,
     /// The open Channel Settings window, if any.
     pub chan_dialog: Option<super::chan_settings::Handle>,
     pub tray: Option<TrayHandle>,
@@ -218,8 +237,9 @@ impl State {
 }
 
 /// Show a short in-window notification.
+/// The text is plain (it often contains channel names, masks, nicks).
 pub(super) fn toast(state: &Shared, text: &str) {
-    let t = adw::Toast::new(text);
+    let t = adw::Toast::new(&glib::markup_escape_text(text));
     t.set_timeout(3);
     state.borrow().w.toasts.add_toast(t);
 }
@@ -249,6 +269,9 @@ pub fn build(
         completion: None,
         last_input: Instant::now(),
         menu_ctx: None,
+        act: Default::default(),
+        chanlist: None,
+        search: None,
         chan_dialog: None,
         tray: None,
         remote: config.core.enabled,
@@ -267,13 +290,16 @@ pub fn build(
 
     super::layout::build_panes(&state);
     super::layout::wire_controls(&state);
+    super::view_css::apply(&config);
+    super::activity::compile_highlights(&state);
+    wire_window_state(&state);
     {
-        // Keep the tray menu's Show/Hide label in step with the window.
+        // Theme changes outside Preferences (live reload, /theme, scripts)
+        // re-render text tags, lists and the status bar.
         let weak = Rc::downgrade(&state);
-        let window = state.borrow().w.window.clone();
-        window.connect_visible_notify(move |_| {
+        theme::set_refresh_hook(move || {
             if let Some(s) = weak.upgrade() {
-                update_tray(&s);
+                refresh_theme(&s);
             }
         });
     }
@@ -329,9 +355,13 @@ pub fn build(
         STATUS,
         "Welcome to zchat. Pick a network from Connect ▾ (several can be open at once), or /server <host> [port] [-tls]. /help lists commands, Ctrl+, opens Preferences, right-click nicks/buffers/links for menus.",
     );
+    super::core_setup::first_run_hint(&state);
 
     super::commands::wire(&state, &engine);
     super::menus::wire(&state, &engine);
+    super::search::wire(&state);
+    super::input::wire_window_keys(&state);
+    super::input::wire_paste_guard(&state, &engine);
     wire_window_actions(&state, &engine);
     wire_link_clicks(&state);
     start_auto_away_timer(&state);
@@ -362,7 +392,7 @@ pub fn build(
             GLOBAL,
             STATUS,
             &format!(
-                "Bouncer mode: attaching to zchat-core on {} (Main menu → Bouncer Core to change).",
+                "Bouncer mode: attaching to zchat-core on {} (Main menu → Bouncer… to change).",
                 config.core.host
             ),
         );
@@ -388,9 +418,74 @@ pub fn build(
         connect_network(&state, &name, false);
     }
 
-    let win = state.borrow().w.window.clone();
-    win.present();
+    let (win, hidden) = {
+        let st = state.borrow();
+        (st.w.window.clone(), st.config.interface.start_hidden && st.tray.is_some())
+    };
+    // Hidden: the tray (or a notification) brings it up later.
+    if !hidden {
+        win.present();
+    }
     state.borrow().w.entry.grab_focus();
+}
+
+/// Track the window: size (restored at startup), focus (read markers) and
+/// visibility (tray menu).
+fn wire_window_state(state: &Shared) {
+    let (window, i) = {
+        let st = state.borrow();
+        (st.w.window.clone(), st.config.interface.clone())
+    };
+    if i.remember_window_size {
+        window.set_default_size(i.window_width.max(360), i.window_height.max(300));
+        if i.window_maximized {
+            window.maximize();
+        }
+    }
+    let weak = Rc::downgrade(state);
+    window.connect_visible_notify(move |_| {
+        if let Some(s) = weak.upgrade() {
+            update_tray(&s);
+        }
+    });
+    let weak = Rc::downgrade(state);
+    window.connect_is_active_notify(move |w| {
+        if let Some(s) = weak.upgrade() {
+            super::activity::window_focus_changed(&s, w.is_active());
+        }
+    });
+    let save_size = {
+        let weak = Rc::downgrade(state);
+        move |w: &adw::ApplicationWindow| {
+            let Some(s) = weak.upgrade() else { return };
+            let Ok(mut st) = s.try_borrow_mut() else { return };
+            if !st.config.interface.remember_window_size {
+                return;
+            }
+            let i = &mut st.config.interface;
+            let (dw, dh) = w.default_size();
+            let max = w.is_maximized();
+            let changed = i.window_maximized != max
+                || (!max && dw > 0 && dh > 0 && (i.window_width, i.window_height) != (dw, dh));
+            if changed {
+                i.window_maximized = max;
+                if !max && dw > 0 && dh > 0 {
+                    i.window_width = dw;
+                    i.window_height = dh;
+                }
+                st.layout_dirty = true;
+            }
+        }
+    };
+    {
+        let f = save_size.clone();
+        window.connect_default_width_notify(move |w| f(w));
+    }
+    {
+        let f = save_size.clone();
+        window.connect_default_height_notify(move |w| f(w));
+    }
+    window.connect_maximized_notify(move |w| save_size(w));
 }
 
 // =========================================================================
@@ -447,9 +542,16 @@ fn build_widgets(app: &adw::Application) -> Widgets {
     let s1 = gio::Menu::new();
     s1.append(Some("Preferences"), Some("win.preferences"));
     s1.append(Some("Network List…"), Some("win.network-list"));
-    s1.append(Some("Bouncer Core…"), Some("win.core-setup"));
+    s1.append(Some("Bouncer…"), Some("win.core-setup"));
     s1.append(Some("Disconnect Current Network"), Some("win.disconnect"));
     menu.append_section(None, &s1);
+    let sv = gio::Menu::new();
+    sv.append(Some("Find in Buffer…"), Some("win.find"));
+    sv.append(Some("Links in Buffer…"), Some("win.urls"));
+    sv.append(Some("Channel List…"), Some("win.channel-list"));
+    sv.append(Some("Next Activity"), Some("win.jump-activity"));
+    sv.append(Some("Mark All as Read"), Some("win.mark-all-read"));
+    menu.append_section(None, &sv);
     let s2 = gio::Menu::new();
     s2.append(Some("Reload Scripts"), Some("win.reload-scripts"));
     s2.append(Some("Open Scripts Folder"), Some("win.open-scripts"));
@@ -707,6 +809,15 @@ fn make_tags(buf: &gtk::TextBuffer, colors: &Colors) {
             .pixels_below_lines(10)
             .build(),
     );
+    table.add(
+        &gtk::TextTag::builder()
+            .name("readmarker")
+            .justification(gtk::Justification::Center)
+            .indent(0)
+            .scale(0.8)
+            .weight(700)
+            .build(),
+    );
     apply_tag_colors(buf, colors);
 }
 
@@ -759,9 +870,19 @@ pub(super) fn apply_tag_colors(buf: &gtk::TextBuffer, c: &Colors) {
     if let Some(t) = get("daysep") {
         set_fg(&t, &c.timestamp);
     }
+    if let Some(t) = get("readmarker") {
+        set_fg(&t, &c.error);
+    }
     if let Some(t) = get("highlight") {
         set_bg(&t, &c.highlight_background);
         set_fg(&t, &c.highlight_foreground);
+    }
+    if let Some(t) = get("rev") {
+        // Reverse video: swap the chat colors (fixed grey if the theme
+        // leaves them to libadwaita).
+        let (fg, bg) = (&c.foreground, &c.background);
+        set_bg(&t, if valid_color(fg) { fg } else { "#d0d0d0" });
+        set_fg(&t, if valid_color(bg) { bg } else { "#101010" });
     }
     let palette = c.nicks.clone();
     let link = c.link.clone();
@@ -815,10 +936,15 @@ pub(super) fn apply_columns(state: &Shared) {
     } else {
         0
     };
-    let nick_end = ts_w + char_w * a.nick_column_width.clamp(4, 40) as i32;
+    let nick_w = char_w * a.nick_column_width.clamp(4, 40) as i32;
+    let nick_end = ts_w + nick_w;
     let msg_start = nick_end + char_w * 2;
     let mut tabs = gtk::pango::TabArray::new(2, true);
-    tabs.set_tab(0, gtk::pango::TabAlign::Right, nick_end);
+    if st.config.interface.nick_align_right {
+        tabs.set_tab(0, gtk::pango::TabAlign::Right, nick_end);
+    } else {
+        tabs.set_tab(0, gtk::pango::TabAlign::Left, ts_w);
+    }
     tabs.set_tab(1, gtk::pango::TabAlign::Left, msg_start);
     view.set_tabs(&tabs);
     view.set_indent(-msg_start);
@@ -837,7 +963,7 @@ pub(super) fn ensure_buffer(state: &Shared, net: NetId, name: &str, kind: BufKin
         return;
     }
     let text = gtk::TextBuffer::new(None);
-    make_tags(&text, &state.borrow().config.appearance.colors);
+    make_tags(&text, &theme::colors());
     let end_mark = text.create_mark(None, &text.end_iter(), false);
 
     let show_avatars = state.borrow().config.appearance.show_avatars;
@@ -942,6 +1068,12 @@ pub(super) fn ensure_buffer(state: &Shared, net: NetId, name: &str, kind: BufKin
             highlights: 0,
             last_day: String::new(),
             joined: kind == BufKind::Channel,
+            marker: None,
+            marker_pending: false,
+            spoke: HashMap::new(),
+            history: Vec::new(),
+            draft: String::new(),
+            tag_limit: 1000,
         },
     );
     super::layout::relayout_buflist(state);
@@ -1031,18 +1163,36 @@ pub(super) fn switch_to(state: &Shared, net: NetId, name: &str) {
 }
 
 pub(super) fn switch_to_key(state: &Shared, k: &str) {
-    let (row, list) = {
+    let (row, list, draft, entry) = {
         let Ok(mut st) = state.try_borrow_mut() else {
             return;
         };
+        if !st.buffers.contains_key(k) {
+            return;
+        }
         let show_topic = st.config.appearance.show_topic_bar;
+        let keep_drafts = st.config.interface.keep_drafts;
+        // Leaving a buffer: what arrives there from now on is unseen; keep
+        // what was typed in it.
+        let old = st.current.clone();
+        let input = st.w.entry.text().to_string();
+        if old != k {
+            if let Some(ob) = st.buffers.get_mut(&old) {
+                ob.marker_pending = true;
+                if keep_drafts {
+                    ob.draft = input;
+                }
+            }
+        }
         let Some(b) = st.buffers.get_mut(k) else {
             return;
         };
         b.unread = 0;
         b.highlights = 0;
         b.low = 0;
+        b.marker_pending = false;
         update_badge(b);
+        let draft = (old != k && keep_drafts).then(|| std::mem::take(&mut b.draft));
         let text = b.text.clone();
         let mark = b.end_mark.clone();
         let topic = b.topic.clone();
@@ -1058,6 +1208,7 @@ pub(super) fn switch_to_key(state: &Shared, k: &str) {
 
         st.current = k.to_string();
         st.completion = None;
+        st.history_pos = None;
         st.w.view.set_buffer(Some(&text));
         st.w.view.scroll_to_mark(&mark, 0.0, true, 0.0, 1.0);
         let subtitle = match kind {
@@ -1072,15 +1223,14 @@ pub(super) fn switch_to_key(state: &Shared, k: &str) {
         st.w.title.set_subtitle(&subtitle);
         st.w.title
             .set_tooltip_text(if topic.is_empty() { None } else { Some(&topic) });
-        let title = if kind == BufKind::Status {
-            format!("zchat — {display}")
-        } else {
-            format!("{display} — {} — zchat", st.net_name(net))
-        };
-        st.w.window.set_title(Some(&title));
         st.w.nick_button.set_label(&st.nick(net));
-        (row, st.w.buffer_list.clone())
+        (row, st.w.buffer_list.clone(), draft, st.w.entry.clone())
     };
+    if let Some(d) = draft {
+        entry.set_text(&d);
+        entry.set_position(-1);
+    }
+    super::search::buffer_switched(state);
     refresh_users(state);
     if list.selected_row().as_ref() != Some(&row) {
         list.select_row(Some(&row));
@@ -1103,6 +1253,7 @@ pub(super) fn refresh_users(state: &Shared) {
     st.w.members_title
         .set_label(&format!("Members · {}", users.len()));
     let a = &st.config.appearance;
+    let colors = theme::colors();
 
     let groups: [(&str, std::ops::RangeInclusive<u8>); 3] =
         [("Operators", 0..=2), ("Voiced", 3..=4), ("Users", 5..=5)];
@@ -1134,8 +1285,8 @@ pub(super) fn refresh_users(state: &Shared) {
                 .hexpand(true)
                 .ellipsize(gtk::pango::EllipsizeMode::End)
                 .build();
-            if a.colored_nicks && !a.colors.nicks.is_empty() {
-                let col = &a.colors.nicks[nick_color_index(bare, a.colors.nicks.len())];
+            if a.colored_nicks && !colors.nicks.is_empty() {
+                let col = &colors.nicks[nick_color_index(bare, colors.nicks.len())];
                 if valid_color(col) {
                     name.set_markup(&format!(
                         "<span foreground=\"{}\">{}</span>",
@@ -1145,6 +1296,7 @@ pub(super) fn refresh_users(state: &Shared) {
                 }
             }
             row_box.append(&name);
+
             let prefix: String = u.chars().take_while(|c| "~&@%+".contains(*c)).collect();
             if !prefix.is_empty() {
                 let p = gtk::Label::new(Some(&prefix));
@@ -1153,7 +1305,13 @@ pub(super) fn refresh_users(state: &Shared) {
             }
             let row = gtk::ListBoxRow::builder().child(&row_box).build();
             row.set_widget_name(bare);
-            row.set_tooltip_text(Some(u));
+            let away = st.act.is_away(b.net, bare) || st.nets.get(&b.net).is_some_and(|n| n.info.is_away(bare));
+            if away {
+                row.add_css_class("away");
+                row.set_tooltip_text(Some(&format!("{u} (away)")));
+            } else {
+                row.set_tooltip_text(Some(u));
+            }
             list.append(&row);
         }
     }
@@ -1163,15 +1321,44 @@ pub(super) fn apply_view_settings(state: &Shared) {
     {
         let st = state.borrow();
         let a = &st.config.appearance;
-        st.w.view.set_pixels_below_lines(a.line_spacing.max(0) + 2);
+        let i = &st.config.interface;
+        let compact = i.compact;
+        let below = if compact { a.line_spacing.max(0) } else { a.line_spacing.max(0) + 2 };
+        st.w.view.set_pixels_below_lines(below);
         st.w.view.set_pixels_inside_wrap(a.line_spacing.max(0) / 2);
-        for b in st.buffers.values() {
-            apply_tag_colors(&b.text, &a.colors);
+        let colors = theme::colors();
+        let (side, top) = if compact { (8, 4) } else { (18, 12) };
+        st.w.view.set_left_margin(side);
+        st.w.view.set_right_margin(side);
+        st.w.view.set_top_margin(top);
+        st.w.view.set_bottom_margin(top);
+        if compact {
+            st.w.window.add_css_class("compact");
+        } else {
+            st.w.window.remove_css_class("compact");
         }
+        for b in st.buffers.values() {
+            apply_tag_colors(&b.text, &colors);
+            if let Some(t) = b.text.tag_table().lookup("emoji") {
+                t.set_scale(f64::from(i.emoji_size_percent.clamp(50, 400)) / 100.0);
+            }
+        }
+        super::activity::apply_filter_visibility(&st);
     }
     apply_columns(state);
     let key = state.borrow().current.clone();
     switch_to_key(state, &key);
+}
+
+/// Re-render everything that bakes theme colors in (text tags, nick
+/// colors in the member list, buffer list, status bar).
+pub(super) fn refresh_theme(state: &Shared) {
+    if state.try_borrow_mut().is_err() {
+        return;
+    }
+    apply_view_settings(state);
+    super::layout::relayout_buflist(state);
+    super::layout::update_status(state);
 }
 
 pub(super) fn rank(nick: &str) -> u8 {
@@ -1208,6 +1395,43 @@ pub(super) enum Part<'a> {
 /// Lines are laid out as `time ⇥ nick-column ⇥ message`; parts before
 /// [`Part::Tab`] go in the right-aligned nick column.
 pub(super) fn print(state: &Shared, net: NetId, buffer: &str, parts: &[Part], highlight: bool) {
+    print_ex(state, net, buffer, parts, highlight, None);
+}
+
+/// Insert a line break at `iter`. If the line it ends is hidden by the smart
+/// filter, the break is hidden with it, so the line takes no space at all.
+pub(super) fn newline(text: &gtk::TextBuffer, iter: &mut gtk::TextIter) {
+    let offset = iter.offset();
+    text.insert(iter, "\n");
+    if offset == 0 {
+        return;
+    }
+    let prev = text.iter_at_offset(offset - 1);
+    let tags: Vec<gtk::TextTag> = prev
+        .tags()
+        .into_iter()
+        .filter(|t| t.name().is_some_and(|n| n == "filtered" || n.starts_with("sf:")))
+        .collect();
+    if !tags.is_empty() {
+        let start = text.iter_at_offset(offset);
+        for t in &tags {
+            text.apply_tag(t, &start, iter);
+        }
+    }
+}
+
+/// [`print`], optionally hiding the line with the smart filter: `hide` is
+/// `Some(nick)` for a join/part/quit/nick line of someone who hasn't spoken
+/// recently (`Some("")`: hidden for good, e.g. a part). Hidden lines count
+/// as no activity; a hidden join is revealed if the nick speaks.
+pub(super) fn print_ex(
+    state: &Shared,
+    net: NetId,
+    buffer: &str,
+    parts: &[Part],
+    highlight: bool,
+    hide: Option<&str>,
+) {
     let k = bkey(net, buffer);
     if !state.borrow().buffers.contains_key(&k) {
         let kind = if buffer == STATUS {
@@ -1224,18 +1448,24 @@ pub(super) fn print(state: &Shared, net: NetId, buffer: &str, parts: &[Part], hi
     let mut plain = String::new();
     {
         let mut st = state.borrow_mut();
+        let level = super::activity::level(&st, net, buffer);
         let window_active = st.w.window.is_active() && st.w.window.is_visible();
         let replay_ts = st.replay_ts;
         let is_current = st.current == k;
-        let cfg = st.config.clone();
-        let a = &cfg.appearance;
+        let colors = theme::colors();
         let adj = st.w.scroller.vadjustment();
         let view = st.w.view.clone();
-        let Some(b) = st.buffers.get_mut(&k) else {
+        let State {
+            buffers, config, ..
+        } = &mut *st;
+        let a = &config.appearance;
+        let iface = &config.interface;
+        let Some(b) = buffers.get_mut(&k) else {
             return;
         };
         let at_bottom = adj.value() + adj.page_size() >= adj.upper() - 4.0;
         let aligned = a.align_nicks;
+        let unseen = !(is_current && window_active) && replay_ts.is_none();
 
         let text = b.text.clone();
         let now = match replay_ts {
@@ -1257,18 +1487,30 @@ pub(super) fn print(state: &Shared, net: NetId, buffer: &str, parts: &[Part], hi
                     .map(|s| s.to_string())
                     .unwrap_or_default();
                 let mut iter = text.end_iter();
+                newline(&text, &mut iter);
                 text.insert_with_tags_by_name(
                     &mut iter,
-                    &format!("\n──────  {}  ──────", label.trim()),
+                    &format!("──────  {}  ──────", label.trim()),
                     &["daysep"],
                 );
             }
             b.last_day = day;
         }
 
+        // Read marker: before the first line you haven't seen.
+        if iface.show_read_marker
+            && b.marker_pending
+            && unseen
+            && hide.is_none()
+            && b.kind != BufKind::Status
+        {
+            super::activity::place_marker(b);
+            b.marker_pending = false;
+        }
+
         let mut iter = text.end_iter();
         if text.char_count() > 0 {
-            text.insert(&mut iter, "\n");
+            newline(&text, &mut iter);
         }
         let line_start = text.create_mark(None, &iter, true);
 
@@ -1330,9 +1572,9 @@ pub(super) fn print(state: &Shared, net: NetId, buffer: &str, parts: &[Part], hi
                     }
                     plain.push_str(&shown);
                     let nick_ref = lazy_tag(&text, &format!("who:{}", n.to_lowercase()), |_| {});
-                    if a.colored_nicks && !a.colors.nicks.is_empty() {
-                        let idx = nick_color_index(n, a.colors.nicks.len());
-                        let col = a.colors.nicks[idx].clone();
+                    if a.colored_nicks && !colors.nicks.is_empty() {
+                        let idx = nick_color_index(n, colors.nicks.len());
+                        let col = colors.nicks[idx].clone();
                         let tag = lazy_tag(&text, &format!("nick{idx}"), |t| {
                             set_fg(t, &col);
                             t.set_weight(700);
@@ -1344,16 +1586,24 @@ pub(super) fn print(state: &Shared, net: NetId, buffer: &str, parts: &[Part], hi
                     }
                 }
                 Part::Body(s, extra) => {
-                    insert_formatted(&text, &mut iter, s, extra, &cfg);
+                    insert_formatted(&text, &mut iter, s, extra, a, iface.emoji_size_percent);
                     plain.push_str(&format::strip(s));
                 }
             }
         }
 
+        let start = text.iter_at_mark(&line_start);
+        let end = text.end_iter();
         if highlight {
-            let start = text.iter_at_mark(&line_start);
-            let end = text.end_iter();
             text.apply_tag_by_name("highlight", &start, &end);
+        }
+        if let Some(nick) = hide {
+            let filtered = lazy_tag(&text, "filtered", |t| t.set_invisible(true));
+            text.apply_tag(&filtered, &start, &end);
+            if !nick.is_empty() {
+                let unmask = lazy_tag(&text, &format!("sf:{}", nick.to_lowercase()), |_| {});
+                text.apply_tag(&unmask, &start, &end);
+            }
         }
         text.delete_mark(&line_start);
 
@@ -1363,18 +1613,25 @@ pub(super) fn print(state: &Shared, net: NetId, buffer: &str, parts: &[Part], hi
             if let Some(mut cut) = text.iter_at_line(text.line_count() - max) {
                 text.delete(&mut start, &mut cut);
             }
+            // Links, nicks and colors each have a tag; drop those whose
+            // lines have scrolled away so the table doesn't grow forever.
+            if text.tag_table().size() > b.tag_limit {
+                let left = prune_tags(&text);
+                b.tag_limit = (left * 2).max(1000);
+            }
         }
 
         text.move_mark(&b.end_mark, &text.end_iter());
         if is_current && at_bottom {
             view.scroll_to_mark(&b.end_mark, 0.0, true, 0.0, 1.0);
         }
-        if !(is_current && window_active) && replay_ts.is_none() {
+        if unseen && hide.is_none() && level != NotifyLevel::Mute {
+            let counts_as_low = low_only || level == NotifyLevel::Highlights;
             if highlight {
                 b.highlights += 1;
             }
             if b.kind != BufKind::Status && !is_current {
-                if low_only && !highlight {
+                if counts_as_low && !highlight {
                     b.low += 1;
                 } else {
                     b.unread += 1;
@@ -1401,18 +1658,75 @@ pub(super) fn print(state: &Shared, net: NetId, buffer: &str, parts: &[Part], hi
     update_tray(state);
 }
 
+/// Remove per-link/nick/color tags that no longer cover any text.
+/// Returns the number of tags left.
+fn prune_tags(text: &gtk::TextBuffer) -> i32 {
+    let table = text.tag_table();
+    let mut dead = Vec::new();
+    table.foreach(|t| {
+        let dynamic = t.name().is_some_and(|n| {
+            ["url:", "who:", "fg:", "bg:", "sf:"].iter().any(|p| n.starts_with(p))
+        });
+        if dynamic {
+            let mut it = text.start_iter();
+            if !it.starts_tag(Some(t)) && !it.forward_to_tag_toggle(Some(t)) {
+                dead.push(t.clone());
+            }
+        }
+    });
+    for t in &dead {
+        table.remove(t);
+    }
+    table.size()
+}
+
+/// Pictographic characters that get the "emoji" (larger) tag.
+fn is_emoji(c: char) -> bool {
+    matches!(c as u32,
+        0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x2B00..=0x2BFF | 0x2300..=0x23FF | 0x1FC00..=0x1FFFF)
+}
+
+/// Joiners, variation selectors, keycaps and tag characters continue an emoji.
+fn is_emoji_glue(c: char) -> bool {
+    matches!(c as u32, 0x200D | 0xFE0E | 0xFE0F | 0x20E3 | 0xE0020..=0xE007F)
+}
+
+/// Split `s` into (text, is_emoji) runs.
+fn emoji_runs(s: &str) -> Vec<(&str, bool)> {
+    let mut out: Vec<(&str, bool)> = Vec::new();
+    let mut start = 0;
+    let mut cur: Option<bool> = None;
+    for (i, c) in s.char_indices() {
+        let e = if is_emoji_glue(c) { cur.unwrap_or(false) } else { is_emoji(c) };
+        match cur {
+            Some(prev) if prev != e => {
+                out.push((&s[start..i], prev));
+                start = i;
+            }
+            _ => {}
+        }
+        cur = Some(e);
+    }
+    if let Some(e) = cur {
+        out.push((&s[start..], e));
+    }
+    out
+}
+
 fn insert_formatted(
     text: &gtk::TextBuffer,
     iter: &mut gtk::TextIter,
     s: &str,
     extra: &str,
-    cfg: &Config,
+    a: &crate::config::Appearance,
+    emoji_percent: u32,
 ) {
-    let a = &cfg.appearance;
+    let table = text.tag_table();
+    let colors = theme::colors();
     for span in format::parse(s) {
         let mut tags: Vec<gtk::TextTag> = Vec::new();
         if !extra.is_empty() {
-            if let Some(t) = text.tag_table().lookup(extra) {
+            if let Some(t) = table.lookup(extra) {
                 tags.push(t);
             }
         }
@@ -1427,38 +1741,46 @@ fn insert_formatted(
                 (st.reverse, "rev"),
             ] {
                 if on {
-                    if let Some(t) = text.tag_table().lookup(name) {
+                    if let Some(t) = table.lookup(name) {
                         tags.push(t);
                     }
                 }
             }
-            if let Some(css) = st.fg.and_then(|c| color_css(c, &a.colors.mirc)) {
+            if let Some(css) = st.fg.and_then(|c| format::color_css(c, &colors.mirc)) {
                 tags.push(lazy_tag(text, &format!("fg:{css}"), |t| {
                     t.set_foreground(Some(&css))
                 }));
             }
-            if let Some(css) = st.bg.and_then(|c| color_css(c, &a.colors.mirc)) {
+            if let Some(css) = st.bg.and_then(|c| format::color_css(c, &colors.mirc)) {
                 tags.push(lazy_tag(text, &format!("bg:{css}"), |t| {
                     t.set_background(Some(&css))
                 }));
             }
         }
         if let Some(url) = &span.url {
-            let link = a.colors.link.clone();
+            let link = colors.link.clone();
             tags.push(lazy_tag(text, &format!("url:{url}"), |t| {
                 set_fg(t, &link);
                 t.set_underline(gtk::pango::Underline::Single);
             }));
         }
         let refs: Vec<&gtk::TextTag> = tags.iter().collect();
-        text.insert_with_tags(iter, &span.text, &refs);
+        if emoji_percent == 100 || span.url.is_some() {
+            text.insert_with_tags(iter, &span.text, &refs);
+            continue;
+        }
+        for (run, emoji) in emoji_runs(&span.text) {
+            if emoji {
+                let e = lazy_tag(text, "emoji", |t| t.set_scale(f64::from(emoji_percent) / 100.0));
+                let mut with = refs.clone();
+                with.push(&e);
+                text.insert_with_tags(iter, run, &with);
+            } else {
+                text.insert_with_tags(iter, run, &refs);
+            }
+        }
     }
 }
-
-fn color_css(c: Color, palette: &[String]) -> Option<String> {
-    format::color_css(c, palette)
-}
-
 pub(super) fn sys(state: &Shared, net: NetId, buffer: &str, text: &str) {
     print(
         state,
@@ -1479,11 +1801,19 @@ pub(super) fn sys_err(state: &Shared, net: NetId, buffer: &str, text: &str) {
     );
 }
 
-use zchat::automation::{is_highlight, is_ignored};
+use zchat::automation::is_ignored;
 
-fn notify(state: &Shared, bh: &Behavior, title: &str, body: &str, private: bool) {
+/// Beep / sound / desktop notification for a highlight or private message
+/// in `buffer`. Muted buffers stay silent; nothing fires for the buffer you
+/// are looking at.
+fn notify(state: &Shared, bh: &Behavior, buffer: (NetId, &str), title: &str, body: &str, private: bool) {
     let st = state.borrow();
-    if st.replay_ts.is_some() {
+    if st.replay_ts.is_some() || super::activity::level(&st, buffer.0, buffer.1) == NotifyLevel::Mute {
+        return;
+    }
+    let focused = st.w.window.is_active() && st.w.window.is_visible();
+    let looking = focused && st.current == bkey(buffer.0, buffer.1);
+    if looking {
         return;
     }
     if bh.beep_on_highlight {
@@ -1491,17 +1821,27 @@ fn notify(state: &Shared, bh: &Behavior, title: &str, body: &str, private: bool)
             d.beep();
         }
     }
+    super::activity::play_sound(&st.config.interface);
     let wanted = if private {
         bh.notify_on_private
     } else {
         bh.notify_on_highlight
     };
-    if !wanted || (st.w.window.is_active() && st.w.window.is_visible()) {
+    if !wanted || (focused && !st.config.interface.notify_when_focused) {
         return;
     }
-    let n = gio::Notification::new(title);
-    n.set_body(Some(&format::strip(body)));
+    // Plain text: some notification daemons render body markup, and the
+    // text comes from other IRC users.
+    let n = gio::Notification::new(&glib::markup_escape_text(&format::strip(title)));
+    if st.config.interface.notify_show_text {
+        n.set_body(Some(&glib::markup_escape_text(&format::strip(body))));
+    }
     n.set_icon(&gio::ThemedIcon::new("io.github.cban1980.zchat"));
+    // Clicking the notification opens that buffer.
+    n.set_default_action_and_target_value(
+        "app.open-buffer",
+        Some(&bkey(buffer.0, buffer.1).to_variant()),
+    );
     st.app.send_notification(Some("zchat-message"), &n);
 }
 
@@ -1564,21 +1904,55 @@ fn start_tray(state: &Shared, engine: &Engine) {
                     window.present();
                     connect_network(&state, &name, false);
                 }
-                TrayAction::MarkAllRead => {
-                    for b in state.borrow_mut().buffers.values_mut() {
-                        b.unread = 0;
-                        b.highlights = 0;
-                        update_badge(b);
-                    }
-                }
+                TrayAction::MarkAllRead => mark_all_read(&state),
             }
             update_tray(&state);
         }
     });
 }
 
+/// Clear every buffer's activity (unread, highlights, low) and read marker.
+pub(super) fn mark_all_read(state: &Shared) {
+    {
+        let mut st = state.borrow_mut();
+        for b in st.buffers.values_mut() {
+            b.unread = 0;
+            b.highlights = 0;
+            b.low = 0;
+            super::activity::remove_marker(b);
+            update_badge(b);
+        }
+    }
+    super::layout::schedule(state);
+    update_tray(state);
+}
+
+/// "(2) #rust — Libera — zchat": the window title counts highlights.
+fn update_title(st: &State) {
+    let base = match st.cur() {
+        Some(b) if b.kind == BufKind::Status => format!("zchat — {}", st.net_name(b.net)),
+        Some(b) => format!("{} — {} — zchat", b.name, st.net_name(b.net)),
+        None => "zchat".into(),
+    };
+    let hl: u32 = st
+        .buffers
+        .values()
+        .filter(|b| b.kind == BufKind::Query || b.highlights > 0)
+        .map(|b| if b.kind == BufKind::Query { b.unread.max(b.highlights) } else { b.highlights })
+        .sum();
+    let title = if hl > 0 && st.config.interface.title_unread_count {
+        format!("({hl}) {base}")
+    } else {
+        base
+    };
+    if st.w.window.title().as_deref() != Some(title.as_str()) {
+        st.w.window.set_title(Some(&title));
+    }
+}
+
 pub(super) fn update_tray(state: &Shared) {
     let Ok(mut st) = state.try_borrow_mut() else { return };
+    update_title(&st);
     let Some(tray) = &st.tray else { return };
     let unread = st
         .buffers
@@ -1717,6 +2091,10 @@ fn script_view(ev: &AppEvent) -> Option<(&'static str, Vec<(&'static str, String
             "numeric",
             vec![("code", format!("{code:03}")), ("text", s(text))],
         ),
+        AppEvent::Monitor { nick, online } => (
+            "notify",
+            vec![("nick", s(nick)), ("online", online.to_string())],
+        ),
         _ => return None,
     })
 }
@@ -1746,8 +2124,18 @@ pub(super) fn set_script_context(state: &Shared, eng: &ScriptEngine, net: NetId,
     eng.set_context(net, &network, buffer, &nick);
 }
 
-/// Apply a "+nt-s"-style change to a mode string (letters only; modes that
-/// take a parameter for a user — o/h/v etc. — are skipped).
+/// The server's ISUPPORT settings for `net` (defaults if unknown).
+fn isupport(state: &Shared, net: NetId) -> zchat::irc::Isupport {
+    state
+        .borrow()
+        .nets
+        .get(&net)
+        .map(|n| n.info.isupport.clone())
+        .unwrap_or_default()
+}
+
+/// Apply a "+iw-x"-style user mode change to a mode string (user modes
+/// take no parameters; channel modes use `Isupport::merge_modes`).
 fn merge_modes(cur: &str, change: &str) -> String {
     let change = change.split_whitespace().next().unwrap_or("");
     let mut set: Vec<char> = cur.chars().filter(|c| c.is_ascii_alphabetic()).collect();
@@ -1756,7 +2144,6 @@ fn merge_modes(cur: &str, change: &str) -> String {
         match c {
             '+' => adding = true,
             '-' => adding = false,
-            'o' | 'h' | 'v' | 'a' | 'q' | 'b' | 'e' | 'I' => {}
             c if c.is_ascii_alphabetic() => {
                 set.retain(|x| *x != c);
                 if adding {
@@ -1785,19 +2172,25 @@ fn take_quiet(state: &Shared, net: NetId, target: &str) -> bool {
 }
 
 fn track_chan_modes(state: &Shared, net: NetId, chan: &str, modes: &str) {
+    let isup = isupport(state, net);
     if let Some(b) = state.borrow_mut().buffer_mut(net, chan) {
-        b.modes = merge_modes(&b.modes, modes);
+        b.modes = isup.merge_modes(&b.modes, modes);
     }
     super::layout::update_status(state);
 }
 
 fn ev_line(state: &Shared, net: NetId, buffer: &str, glyph: &str, text: &str) {
-    print(
+    ev_line_ex(state, net, buffer, glyph, text, None);
+}
+
+fn ev_line_ex(state: &Shared, net: NetId, buffer: &str, glyph: &str, text: &str, hide: Option<&str>) {
+    print_ex(
         state,
         net,
         buffer,
         &[Part::T(glyph, "event"), Part::Tab, Part::T(text, "event")],
         false,
+        hide,
     );
 }
 
@@ -1811,6 +2204,7 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
             return;
         }
         AppEvent::CoreStatus { connected, message } => {
+            super::core_setup::on_status(state, connected, &message);
             if connected {
                 sys(state, GLOBAL, STATUS, &message);
             } else {
@@ -1826,11 +2220,21 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
             }
             return;
         }
-        AppEvent::CoreWelcome(w) => return core_welcome(state, *w),
+        AppEvent::CoreWelcome(w) => {
+            super::core_setup::on_welcome(state, &w);
+            return core_welcome(state, *w);
+        }
         AppEvent::ReplayDone => return core_replay_done(state),
         other => other,
     };
     let replaying = state.borrow().replay_ts.is_some();
+    // Lag, ISUPPORT, away and notify state; true if a member's away state changed.
+    let away_changed = net != GLOBAL
+        && state
+            .borrow_mut()
+            .nets
+            .get_mut(&net)
+            .is_some_and(|n| n.info.apply(&ev));
     // Own messages echoed by the core (sent from another client, or replayed).
     if let AppEvent::Privmsg {
         from, target, text, ..
@@ -1978,13 +2382,23 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
         } => {
             let mut c = state.borrow().config.clone();
             if let Some(n) = c.network_mut(&network) {
-                if !n
-                    .tls_fingerprints
-                    .iter()
-                    .any(|f| normalize_fp(f) == fingerprint)
-                {
-                    n.tls_fingerprints.push(pretty_fp(&fingerprint));
+                // Trust on *first* use only: a network that already has pins
+                // never gets another one added behind the user's back.
+                if n.tls_fingerprints.iter().any(|f| !normalize_fp(f).is_empty()) {
+                    if !n.tls_fingerprints.iter().any(|f| normalize_fp(f) == fingerprint) {
+                        sys_err(
+                            state,
+                            net,
+                            STATUS,
+                            &format!(
+                                "{network} presented an unpinned certificate {} — not trusted. /trustcert only if you know it changed.",
+                                pretty_fp(&fingerprint)
+                            ),
+                        );
+                    }
+                    return;
                 }
+                n.tls_fingerprints.push(pretty_fp(&fingerprint));
                 apply_config(state, engine, c);
                 sys(
                     state,
@@ -2047,6 +2461,7 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                     n.usermodes.clear();
                     n.away = false;
                 }
+                st.act.forget_net(net);
                 for b in st.buffers.values_mut().filter(|b| b.net == net) {
                     b.users.clear();
                     if b.kind == BufKind::Channel {
@@ -2089,6 +2504,11 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                 sys_err(state, net, STATUS, &format!("SASL: {message}"))
             }
         }
+        // Connect commands run here only when IRC runs here: the core runs
+        // its own, and must never run commands (e.g. /rb) in the client.
+        AppEvent::RunCommand(line) if state.borrow().remote => {
+            log::warn!("ignored a command from the core: {line}");
+        }
         AppEvent::RunCommand(line) => super::commands::handle_input(
             state,
             engine,
@@ -2116,7 +2536,7 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
             let private = !is_channel(&target);
             let buf = if !private {
                 target.clone()
-            } else if bh.open_query_on_privmsg {
+            } else if bh.open_query_on_privmsg && super::activity::may_open_query(state, net, &from) {
                 from.clone()
             } else {
                 STATUS.to_string()
@@ -2131,7 +2551,10 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                         if eaten {
                             return;
                         }
-                        let hl = is_highlight(&bh, &me, &from, rest);
+                        if !private {
+                            super::activity::spoke(state, net, &buf, &from);
+                        }
+                        let hl = super::activity::is_highlight(state, &bh, &me, &from, rest);
                         print(
                             state,
                             net,
@@ -2149,6 +2572,7 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                             notify(
                                 state,
                                 &bh,
+                                (net, &buf),
                                 &format!("{from} in {buf}"),
                                 &format!("* {from} {rest}"),
                                 private,
@@ -2156,67 +2580,52 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                         }
                     }
                     _ if replaying => {}
-                    _ if !bh.reply_to_ctcp => sys(
-                        state,
-                        net,
-                        STATUS,
-                        &format!("CTCP {cmd} from {from} (ignored)"),
-                    ),
-                    "VERSION" => {
-                        let reply = if bh.ctcp_version_reply.trim().is_empty() {
-                            format!("zchat {} (Rust + GTK4 + Ruby)", env!("CARGO_PKG_VERSION"))
-                        } else {
-                            bh.ctcp_version_reply.clone()
+                    upper => {
+                        let shown = current_name(state);
+                        let note = |what: &str| {
+                            let msg = format!("CTCP {upper} from {from}{what}");
+                            sys(state, net, STATUS, &msg);
+                            if shown != STATUS {
+                                sys(state, net, &shown, &msg);
+                            }
                         };
-                        send_to(
-                            state,
-                            net,
-                            ClientCommand::Notice {
-                                target: from.clone(),
-                                text: format!("\x01VERSION {reply}\x01"),
-                            },
-                        );
-                        sys(state, net, STATUS, &format!("CTCP VERSION from {from}"));
+                        // Channel CTCPs are never answered: one line in a big
+                        // channel would make every client reply at once.
+                        if !private {
+                            return note(&format!(" to {target} (not answered)"));
+                        }
+                        if eaten {
+                            return note(" (handled by a script)");
+                        }
+                        if !bh.reply_to_ctcp {
+                            return note(" (replies are turned off)");
+                        }
+                        let reply = ctcp_reply(upper, rest, &bh.ctcp_version_reply);
+                        match reply {
+                            Some(body) => {
+                                send_to(
+                                    state,
+                                    net,
+                                    ClientCommand::Notice {
+                                        target: from.clone(),
+                                        text: format!("\x01{body}\x01"),
+                                    },
+                                );
+                                note("");
+                            }
+                            None => note(" (unknown, not answered)"),
+                        }
                     }
-                    "PING" => send_to(
-                        state,
-                        net,
-                        ClientCommand::Notice {
-                            target: from.clone(),
-                            text: format!("\x01PING {rest}\x01"),
-                        },
-                    ),
-                    "TIME" => {
-                        let now = glib::DateTime::now_local()
-                            .ok()
-                            .and_then(|d| d.format("%a %b %d %H:%M:%S %Y").ok())
-                            .map(|s| s.to_string())
-                            .unwrap_or_default();
-                        send_to(
-                            state,
-                            net,
-                            ClientCommand::Notice {
-                                target: from.clone(),
-                                text: format!("\x01TIME {now}\x01"),
-                            },
-                        );
-                    }
-                    "CLIENTINFO" => send_to(
-                        state,
-                        net,
-                        ClientCommand::Notice {
-                            target: from.clone(),
-                            text: "\x01CLIENTINFO ACTION CLIENTINFO PING TIME VERSION\x01".into(),
-                        },
-                    ),
-                    other => sys(state, net, STATUS, &format!("CTCP {other} from {from}")),
                 }
                 return;
             }
             if eaten {
                 return;
             }
-            let hl = is_highlight(&bh, &me, &from, &text);
+            if !private {
+                super::activity::spoke(state, net, &buf, &from);
+            }
+            let hl = super::activity::is_highlight(state, &bh, &me, &from, &text);
             print(
                 state,
                 net,
@@ -2231,7 +2640,7 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                 } else {
                     format!("{from} in {buf} ({network})")
                 };
-                notify(state, &bh, &title, &text, private);
+                notify(state, &bh, (net, &buf), &title, &text, private);
             }
         }
         AppEvent::Notice {
@@ -2247,12 +2656,12 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                 .strip_prefix('\x01')
                 .map(|t| t.trim_end_matches('\x01'))
             {
-                sys(
-                    state,
-                    net,
-                    STATUS,
-                    &format!("CTCP reply from {from}: {ctcp}"),
-                );
+                let msg = ctcp_reply_text(&from, ctcp, glib::real_time());
+                let shown = current_name(state);
+                sys(state, net, &shown, &msg);
+                if shown != STATUS {
+                    sys(state, net, STATUS, &msg);
+                }
                 return;
             }
             let server_notice = from.is_empty() || from.contains('.');
@@ -2326,13 +2735,16 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
             if mine && !replaying {
                 switch_to(state, net, &channel);
             }
-            if !eaten && (mine || bh.show_joins_parts) {
-                ev_line(
+            let netjoin = !mine && !replaying && super::activity::netjoin(state, net, &who, &channel);
+            if !eaten && !netjoin && (mine || bh.show_joins_parts) {
+                let hide = super::activity::smart_filtered(&state.borrow(), net, &channel, &who);
+                ev_line_ex(
                     state,
                     net,
                     &channel,
                     "→",
                     &format!("{who} joined {channel}"),
+                    hide.then_some(who.as_str()),
                 );
             }
             refresh_if_current(state, net, &channel);
@@ -2349,12 +2761,14 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
             if let Some(b) = state.borrow_mut().buffer_mut(net, &channel) {
                 b.users.remove(&who.to_lowercase());
             }
+            forget_host_if_gone(state, net, &who);
             if !eaten && bh.show_joins_parts {
                 let r = reason
                     .filter(|r| !r.is_empty())
                     .map(|r| format!(" ({r})"))
                     .unwrap_or_default();
-                ev_line(state, net, &channel, "←", &format!("{who} left{r}"));
+                let hide = super::activity::smart_filtered(&state.borrow(), net, &channel, &who);
+                ev_line_ex(state, net, &channel, "←", &format!("{who} left{r}"), hide.then_some(""));
             }
             refresh_if_current(state, net, &channel);
         }
@@ -2387,6 +2801,7 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                 notify(
                     state,
                     &bh,
+                    (net, &channel),
                     &format!("Kicked from {channel}"),
                     &format!("by {by}{r}"),
                     false,
@@ -2429,20 +2844,30 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                 .filter(|b| b.net == net && b.users.contains_key(&k))
                 .map(|b| b.name.clone())
                 .collect();
+            let split = reason
+                .as_deref()
+                .filter(|_| state.borrow().config.interface.collapse_netsplits)
+                .and_then(super::activity::netsplit_servers);
             for ch in &chans {
+                let hide = super::activity::smart_filtered(&state.borrow(), net, ch, &who);
                 if let Some(b) = state.borrow_mut().buffer_mut(net, ch) {
                     b.users.remove(&k);
                 }
-                if !eaten && bh.show_quits {
+                if !eaten && bh.show_quits && split.is_none() {
                     let r = reason
                         .clone()
                         .filter(|r| !r.is_empty())
                         .map(|r| format!(" ({r})"))
                         .unwrap_or_default();
-                    ev_line(state, net, ch, "←", &format!("{who} quit{r}"));
+                    ev_line_ex(state, net, ch, "←", &format!("{who} quit{r}"), hide.then_some(""));
                 }
             }
-            refresh_users(state);
+            if let Some(servers) = split.filter(|_| !eaten && bh.show_quits) {
+                super::activity::split_quit(state, net, &who, &servers, &chans);
+            }
+            state.borrow_mut().act.set_away(net, &who, false);
+            forget_host_if_gone(state, net, &who);
+            refresh_users_soon(state);
         }
         AppEvent::NickChange { old, new } => {
             let ko = old.to_lowercase();
@@ -2473,7 +2898,27 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                     }
                 }
                 if !eaten && (bh.show_nick_changes || old.eq_ignore_ascii_case(&me)) {
-                    ev_line(state, net, ch, "•", &format!("{old} is now known as {new}"));
+                    let hide = super::activity::smart_filtered(&state.borrow(), net, ch, &old);
+                    if let Some(b) = state.borrow_mut().buffer_mut(net, ch) {
+                        if let Some(t) = b.spoke.remove(&ko) {
+                            b.spoke.insert(new.to_lowercase(), t);
+                        }
+                    }
+                    ev_line_ex(
+                        state,
+                        net,
+                        ch,
+                        "•",
+                        &format!("{old} is now known as {new}"),
+                        hide.then_some(new.as_str()),
+                    );
+                }
+            }
+            {
+                let mut st = state.borrow_mut();
+                if st.act.is_away(net, &old) {
+                    st.act.set_away(net, &old, false);
+                    st.act.set_away(net, &new, true);
                 }
             }
             let old_key = bkey(net, &old);
@@ -2495,7 +2940,7 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                     st.buffers.insert(nk, b);
                 }
             }
-            refresh_users(state);
+            refresh_users_soon(state);
         }
         AppEvent::Topic { channel, topic } => {
             ensure_buffer(state, net, &channel, BufKind::Channel);
@@ -2552,6 +2997,7 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                 notify(
                     state,
                     &bh,
+                    (net, STATUS),
                     &format!("Invite to {channel}"),
                     &format!("from {from}"),
                     true,
@@ -2559,6 +3005,9 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
             }
         }
         AppEvent::Away { who, message } => {
+            let away = message.as_deref().is_some_and(|m| !m.is_empty());
+            state.borrow_mut().act.set_away(net, &who, away);
+            refresh_users_soon(state);
             if !eaten
                 && state
                     .borrow()
@@ -2581,6 +3030,11 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                         ns.hosts.insert(f[4].to_lowercase(), format!("{}@{}", f[1], f[2]));
                     }
                 }
+                // Flags: H(ere) / G(one).
+                if let Some(flags) = f.get(5) {
+                    state.borrow_mut().act.set_away(net, f[4], flags.starts_with('G'));
+                    refresh_users_soon(state);
+                }
             }
             if code == 324 {
                 let mut it = text.splitn(2, ' ');
@@ -2590,7 +3044,9 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                     }
                 }
             }
-            if super::chan_settings::on_numeric(state, net, code, &text) {
+            if super::chan_settings::on_numeric(state, net, code, &text)
+                || super::chanlist::on_numeric(state, net, code, &text)
+            {
                 return;
             }
             if eaten || matches!(code, 333 | 366) {
@@ -2630,8 +3086,9 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                     // "<channel> <modes> [params…]"
                     let mut it = text.split_whitespace();
                     if let (Some(chan), Some(modes)) = (it.next(), it.next()) {
+                        let isup = isupport(state, net);
                         if let Some(b) = state.borrow_mut().buffer_mut(net, chan) {
-                            b.modes = merge_modes("", modes);
+                            b.modes = isup.merge_modes("", modes);
                         }
                         super::layout::schedule(state);
                         if !take_quiet(state, net, chan) {
@@ -2659,6 +3116,53 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
             }
         }
         AppEvent::ServerText(line) => print(state, net, STATUS, &[Part::T(&line, "sys")], false),
+        AppEvent::Lag { .. } => super::layout::schedule(state),
+        AppEvent::Isupport(_) | AppEvent::Caps(_) => {}
+        AppEvent::UserState { nick, userhost, .. } => {
+            if let Some(uh) = userhost {
+                if let Some(ns) = state.borrow_mut().nets.get_mut(&net) {
+                    ns.hosts.insert(nick.to_lowercase(), uh);
+                }
+            }
+            if away_changed {
+                refresh_users_soon(state);
+            }
+        }
+        AppEvent::Monitor { nick, online } => {
+            if !eaten && !replaying {
+                let text = format!("Notify: {nick} is {}", if online { "online" } else { "offline" });
+                sys(state, net, STATUS, &text);
+                let cur = current_name(state);
+                if cur != STATUS {
+                    sys(state, net, &cur, &text);
+                }
+                if online {
+                    let network = state.borrow().net_name(net);
+                    notify(state, &bh, (net, STATUS), &format!("{nick} is online"), &network, true);
+                }
+            }
+        }
+        AppEvent::Netsplit { servers, nicks } => {
+            let keys: Vec<String> = nicks.iter().map(|n| n.to_lowercase()).collect();
+            let chans: Vec<(String, Vec<String>)> = {
+                let mut st = state.borrow_mut();
+                st.buffers
+                    .values_mut()
+                    .filter(|b| b.net == net)
+                    .filter_map(|b| {
+                        let gone: Vec<String> =
+                            keys.iter().filter_map(|k| b.users.remove(k)).map(|u| strip_prefix(&u).to_string()).collect();
+                        (!gone.is_empty()).then(|| (b.name.clone(), gone))
+                    })
+                    .collect()
+            };
+            if !eaten && bh.show_quits {
+                for (ch, gone) in &chans {
+                    ev_line(state, net, ch, "⇹", &format!("Netsplit {servers}: {} quit ({})", gone.len(), gone.join(", ")));
+                }
+            }
+            refresh_users(state);
+        }
         AppEvent::Script { buffer, text } => {
             let (n, target) = resolve_script_target(state, net, buffer);
             print(
@@ -2672,6 +3176,13 @@ pub(super) fn handle_event(state: &Shared, engine: &Engine, net: NetId, ev: AppE
                 ],
                 false,
             );
+        }
+        AppEvent::ScriptCommand { line, .. }
+            if state.borrow().remote && !super::commands::safe_from_core(&line) =>
+        {
+            // Local scripts and the core share this channel; code-running
+            // commands are refused in bouncer mode.
+            sys_err(state, GLOBAL, STATUS, &format!("Refused to run {line:?} in bouncer mode (scripts can't run code-loading commands there)."));
         }
         AppEvent::ScriptCommand { buffer, line } => {
             let (n, target) = resolve_script_target(state, net, buffer);
@@ -2729,6 +3240,7 @@ fn core_welcome(state: &Shared, w: zchat::core::proto::Welcome) {
                     usermodes: String::new(),
                     hosts: HashMap::new(),
                     away: false,
+                    info: Default::default(),
                 },
             );
         }
@@ -2757,6 +3269,7 @@ fn core_replay_done(state: &Shared) {
             if let Some(ns) = st.nets.get_mut(&n.id) {
                 ns.connected = n.connected;
                 ns.nick = n.nick.clone();
+                ns.info = n.info.clone();
             }
             for c in &n.channels {
                 if let Some(b) = st.buffer_mut(n.id, &c.name) {
@@ -2912,59 +3425,79 @@ fn resolve_script_target(state: &Shared, net: NetId, buffer: Option<String>) -> 
 }
 
 fn apply_channel_modes(state: &Shared, net: NetId, channel: &str, modes: &str) {
-    let mut words = modes.split_whitespace();
-    let Some(flags) = words.next() else { return };
-    let mut args = words;
+    let isup = isupport(state, net);
     let mut st = state.borrow_mut();
     let Some(b) = st.buffer_mut(net, channel) else {
         return;
     };
-    let mut adding = true;
-    for c in flags.chars() {
-        match c {
-            '+' => adding = true,
-            '-' => adding = false,
-            'q' | 'a' | 'o' | 'h' | 'v' => {
-                let Some(nick) = args.next() else { continue };
-                let sym = match c {
-                    'q' => '~',
-                    'a' => '&',
-                    'o' => '@',
-                    'h' => '%',
-                    _ => '+',
-                };
-                let k = nick.to_lowercase();
-                if let Some(cur) = b.users.get(&k).cloned() {
-                    let bare = strip_prefix(&cur).to_string();
-                    let updated = if adding {
-                        if rank(&sym.to_string()) < rank(&cur) {
-                            format!("{sym}{bare}")
-                        } else {
-                            cur
-                        }
-                    } else if cur.starts_with(sym) {
-                        bare
-                    } else {
-                        cur
-                    };
-                    b.users.insert(k, updated);
-                }
+    for m in isup.parse_modes(modes) {
+        let (Some(sym), Some(nick)) = (isup.prefix_symbol(m.mode), m.arg) else {
+            continue;
+        };
+        let k = nick.to_lowercase();
+        let Some(cur) = b.users.get(&k).cloned() else {
+            continue;
+        };
+        // Members keep their highest prefix only.
+        let (prefixes, bare) = isup.split_prefixes(&cur);
+        let have = prefixes.chars().next();
+        let updated = if m.adding {
+            if isup.rank(Some(sym)) < isup.rank(have) {
+                format!("{sym}{bare}")
+            } else {
+                cur.clone()
             }
-            'b' | 'e' | 'I' | 'k' | 'f' | 'j' => {
-                args.next();
-            }
-            'l' if adding => {
-                args.next();
-            }
-            _ => {}
-        }
+        } else if have == Some(sym) {
+            bare.to_string()
+        } else {
+            cur.clone()
+        };
+        b.users.insert(k, updated);
     }
 }
 
 fn refresh_if_current(state: &Shared, net: NetId, channel: &str) {
     if state.borrow().current == bkey(net, channel) {
-        refresh_users(state);
+        refresh_users_soon(state);
     }
+}
+
+/// Forget `nick`'s user@host once they share no channel (or query) with us.
+fn forget_host_if_gone(state: &Shared, net: NetId, nick: &str) {
+    let k = nick.to_lowercase();
+    let mut st = state.borrow_mut();
+    let seen = st
+        .buffers
+        .values()
+        .any(|b| b.net == net && (b.users.contains_key(&k) || (b.kind == BufKind::Query && b.name.eq_ignore_ascii_case(nick))));
+    if let Some(ns) = st.nets.get_mut(&net) {
+        if !seen {
+            ns.hosts.remove(&k);
+        }
+        // Hard cap (WHO on huge channels, nick churn).
+        if ns.hosts.len() > 50_000 {
+            ns.hosts.clear();
+        }
+    }
+}
+
+/// Coalesce member-list rebuilds: a netsplit or a big NAMES reply causes
+/// one rebuild instead of one per line.
+pub(super) fn refresh_users_soon(state: &Shared) {
+    {
+        let Ok(mut st) = state.try_borrow_mut() else { return };
+        if std::mem::replace(&mut st.act.users_pending, true) {
+            return;
+        }
+    }
+    let weak = Rc::downgrade(state);
+    glib::idle_add_local_once(move || {
+        let Some(s) = weak.upgrade() else { return };
+        if let Ok(mut st) = s.try_borrow_mut() {
+            st.act.users_pending = false;
+        }
+        refresh_users(&s);
+    });
 }
 
 pub(super) fn send_to(state: &Shared, net: NetId, cmd: ClientCommand) {
@@ -3013,6 +3546,7 @@ pub(super) fn start_connect(state: &Shared, net: Option<NetId>, params: ConnectP
             usermodes: String::new(),
             hosts: HashMap::new(),
             away: false,
+            info: Default::default(),
         });
         ns.name = params.network.name.clone();
         ns.nick = params.nick.clone();
@@ -3073,9 +3607,37 @@ pub(super) fn open_preferences_page(state: &Shared, engine: &Engine, page: &str)
     };
     let state = state.clone();
     let engine = engine.clone();
+    let opened = cfg.clone();
     super::prefs::present_page(&window, &cfg, page, move |new| {
+        let new = keep_runtime_changes(new, &opened, &state.borrow().config);
         apply_config(&state, &engine, new)
     });
+}
+
+/// Settings the main window changes while Preferences is open (pane widths
+/// and toggles, zoom, window size, buffer order and per-buffer settings,
+/// aliases): keep the window's value unless the dialog itself changed it.
+pub(super) fn keep_runtime_changes(mut new: Config, opened: &Config, live: &Config) -> Config {
+    macro_rules! keep {
+        ($($f:tt)+) => {
+            if new.$($f)+ == opened.$($f)+ {
+                new.$($f)+ = live.$($f)+.clone();
+            }
+        };
+    }
+    keep!(appearance.layout.buflist_width);
+    keep!(appearance.layout.nicklist_width);
+    keep!(appearance.layout.show_buflist);
+    keep!(appearance.layout.buffer_order);
+    keep!(appearance.show_user_list);
+    keep!(interface.zoom_percent);
+    keep!(interface.window_width);
+    keep!(interface.window_height);
+    keep!(interface.window_maximized);
+    keep!(interface.aliases);
+    keep!(interface.buffers);
+    keep!(behavior.ignore);
+    new
 }
 
 /// Persist + live-apply a new configuration.
@@ -3135,6 +3697,10 @@ pub(super) fn apply_config(state: &Shared, engine: &Engine, new: Config) {
         st.config = new.clone();
     }
     theme::apply(&new.appearance);
+    super::view_css::apply(&new);
+    if old.interface.highlight_regex != new.interface.highlight_regex {
+        super::activity::compile_highlights(state);
+    }
     let (ol, nl) = (&old.appearance.layout, &new.appearance.layout);
     if ol.buflist_position != nl.buflist_position
         || ol.nicklist_position != nl.nicklist_position
@@ -3188,19 +3754,36 @@ pub(super) fn trust_cert(state: &Shared, engine: &Engine, net: NetId, fp: Option
     let Some(n) = cfg.network_mut(&name) else {
         return sys_err(state, net, STATUS, &format!("{name} is not a configured network — add it in the Network List to pin certificates."));
     };
-    if !n.tls_fingerprints.iter().any(|f| normalize_fp(f) == fp) {
-        n.tls_fingerprints.push(pretty_fp(&fp));
+    let old: Vec<String> = n.tls_fingerprints.iter().map(|f| pretty_fp(&normalize_fp(f))).collect();
+    if n.tls_fingerprints.iter().any(|f| normalize_fp(f) == fp) {
+        return sys(state, net, STATUS, &format!("{} is already pinned for {name}.", pretty_fp(&fp)));
     }
+    n.tls_fingerprints.push(pretty_fp(&fp));
     if n.tls_verify == TlsVerify::Insecure {
         n.tls_verify = TlsVerify::System;
     }
     apply_config(state, engine, cfg);
+    sys_err(
+        state,
+        net,
+        STATUS,
+        "Warning: a pinned certificate is accepted even if it fails normal verification (wrong host name, unknown CA). \
+         Only keep this pin if you checked the fingerprint with the network operators — otherwise someone may be intercepting \
+         the connection. Remove it under Network List → TLS.",
+    );
+    if old.is_empty() {
+        sys(state, net, STATUS, "Previously pinned: none");
+    } else {
+        for o in &old {
+            sys(state, net, STATUS, &format!("Previously pinned: {o}"));
+        }
+    }
     sys(
         state,
         net,
         STATUS,
         &format!(
-            "Pinned {} for {name}. /reconnect to use it.",
+            "Newly pinned:      {} for {name}. /reconnect to use it.",
             pretty_fp(&fp)
         ),
     );
@@ -3284,8 +3867,48 @@ fn wire_window_actions(state: &Shared, engine: &Engine) {
             Box::new(move || super::core_setup::present(&state, &engine)),
         );
     }
+    {
+        let state = state.clone();
+        add("mark-all-read", Box::new(move || mark_all_read(&state)));
+    }
+    {
+        let state = state.clone();
+        add("jump-activity", Box::new(move || super::input::jump_to_activity(&state)));
+    }
+    {
+        let state = state.clone();
+        add("find", Box::new(move || super::search::find(&state, "")));
+    }
+    {
+        let state = state.clone();
+        add("urls", Box::new(move || super::urls::open(&state)));
+    }
+    {
+        let state = state.clone();
+        add(
+            "channel-list",
+            Box::new(move || {
+                let net = state.borrow().current_ctx().net;
+                super::chanlist::open(&state, net, "");
+            }),
+        );
+    }
+    {
+        // Clicking a desktop notification opens its buffer.
+        let state = state.clone();
+        let action = gio::SimpleAction::new("open-buffer", Some(glib::VariantTy::STRING));
+        action.connect_activate(move |_, param| {
+            let window = state.borrow().w.window.clone();
+            window.present();
+            if let Some(k) = param.and_then(|p| p.get::<String>()) {
+                switch_to_key(&state, &k);
+            }
+        });
+        app.add_action(&action);
+    }
     app.set_accels_for_action("win.preferences", &["<Control>comma"]);
     app.set_accels_for_action("win.network-list", &["<Control><Shift>s"]);
+    app.set_accels_for_action("win.mark-all-read", &["<Control><Shift>a"]);
     {
         let state = state.clone();
         let engine = engine.clone();
@@ -3447,8 +4070,75 @@ fn start_auto_away_timer(state: &Shared) {
     });
 }
 
+/// The answer to a CTCP request (without the \x01 framing), or None for
+/// requests zchat doesn't answer.
+fn ctcp_reply(cmd: &str, args: &str, version: &str) -> Option<String> {
+    Some(match cmd {
+        "VERSION" => {
+            let v = if version.trim().is_empty() {
+                format!("zchat {} (Rust + GTK4 + Ruby)", env!("CARGO_PKG_VERSION"))
+            } else {
+                version.trim().to_string()
+            };
+            format!("VERSION {v}")
+        }
+        // Echo the token back unchanged; keep it short so it can't be abused.
+        "PING" => {
+            let token: String = args.chars().filter(|c| !c.is_control()).take(64).collect();
+            if token.is_empty() {
+                "PING".into()
+            } else {
+                format!("PING {token}")
+            }
+        }
+        "TIME" => format!("TIME {}", chrono::Local::now().format("%a %b %d %H:%M:%S %Y")),
+        "CLIENTINFO" => "CLIENTINFO ACTION CLIENTINFO PING TIME VERSION".into(),
+        _ => return None,
+    })
+}
+
+/// How a CTCP reply (NOTICE \x01…\x01) is shown. A PING reply carrying the
+/// microsecond timestamp `/ctcp PING` sent shows the round-trip time.
+fn ctcp_reply_text(from: &str, body: &str, now_us: i64) -> String {
+    let (cmd, rest) = body.split_once(' ').unwrap_or((body, ""));
+    let cmd = cmd.to_ascii_uppercase();
+    if cmd == "PING" {
+        if let Ok(sent) = rest.trim().parse::<i64>() {
+            let ms = (now_us - sent) / 1000;
+            if (0..3_600_000).contains(&ms) {
+                return format!("CTCP PING reply from {from}: {}.{:03} s", ms / 1000, ms % 1000);
+            }
+        }
+    }
+    if rest.is_empty() {
+        format!("CTCP {cmd} reply from {from}")
+    } else {
+        format!("CTCP {cmd} reply from {from}: {rest}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ctcp_replies() {
+        use super::{ctcp_reply, ctcp_reply_text};
+        assert_eq!(ctcp_reply("PING", "123", "").as_deref(), Some("PING 123"));
+        assert_eq!(ctcp_reply("VERSION", "", " custom ").as_deref(), Some("VERSION custom"));
+        assert!(ctcp_reply("VERSION", "", "").unwrap().starts_with("VERSION zchat "));
+        assert!(ctcp_reply("TIME", "", "").unwrap().starts_with("TIME "));
+        assert_eq!(ctcp_reply("DCC", "SEND x", ""), None);
+        assert_eq!(ctcp_reply("PING", &"9".repeat(500), "").unwrap().len(), 5 + 64);
+        assert_eq!(
+            ctcp_reply_text("bob", "PING 1000000", 1_250_000),
+            "CTCP PING reply from bob: 0.250 s"
+        );
+        assert_eq!(ctcp_reply_text("bob", "PING abc", 0), "CTCP PING reply from bob: abc");
+        assert_eq!(
+            ctcp_reply_text("bob", "VERSION irssi 1.4", 0),
+            "CTCP VERSION reply from bob: irssi 1.4"
+        );
+    }
+
     use super::*;
     use zchat::automation::{glob_match, mentions};
 

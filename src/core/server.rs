@@ -6,13 +6,15 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Context, Result};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc;
 
-use super::proto::{line, FromCore, Missed, ToCore, Welcome, PROTOCOL};
+use super::proto::{line, FromCore, Missed, ToCore, Welcome, PROTOCOL, REVISION};
 use super::state::NetTrack;
 use crate::automation;
 use crate::config::Config;
@@ -22,6 +24,9 @@ use crate::util::now;
 
 /// Events kept per network (in memory and on disk).
 const BACKLOG_CAP: usize = 5000;
+/// Lines a client may fall behind by before the core drops it (it can
+/// re-attach and gets the backlog again).
+const CLIENT_QUEUE_CAP: usize = 50_000;
 
 /// Cargo version plus the git commit when known (see build.rs); the client
 /// reports the same string for `zchat --version`.
@@ -70,6 +75,39 @@ fn backlog_path(network: &str) -> PathBuf {
     data_dir().join("backlog").join(format!("{safe}.jsonl"))
 }
 
+/// Save the core's config readable by the owner only (it holds SASL and
+/// server passwords), without the scripts folder `save_to` creates.
+fn save_config(cfg: &Config) -> Result<()> {
+    let path = config_path();
+    cfg.save_to(&path)?;
+    private_config(&path);
+    Ok(())
+}
+
+fn private_config(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        // Only removed while empty.
+        let _ = std::fs::remove_dir(dir.join("scripts"));
+    }
+}
+
+/// Write a file readable by the owner only (created 0600, mode fixed if
+/// it already existed).
+fn write_private(path: &Path, body: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    f.write_all(body)
+}
+
 fn ensure_private_dir(p: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(p)?;
@@ -92,6 +130,8 @@ struct Backlog {
     path: PathBuf,
     /// Lines in the file; compacted when it grows past 2× the cap.
     file_lines: usize,
+    /// The file, opened for appending on first use.
+    file: Option<std::fs::File>,
 }
 
 impl Backlog {
@@ -114,7 +154,21 @@ impl Backlog {
             items,
             path,
             file_lines,
+            file: None,
         }
+    }
+
+    /// Already stored? (History fetched again after a core restart.)
+    fn contains(&self, ts: i64, ev: &AppEvent) -> bool {
+        let Ok(want) = serde_json::to_string(ev) else {
+            return false;
+        };
+        self.items
+            .iter()
+            .rev()
+            .take(1000)
+            .filter(|(t, _)| *t == ts)
+            .any(|(_, e)| serde_json::to_string(e).is_ok_and(|s| s == want))
     }
 
     fn push(&mut self, ts: i64, ev: AppEvent) {
@@ -127,17 +181,27 @@ impl Backlog {
             self.rewrite();
             return;
         }
-        if let Some(dir) = self.path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
-        {
-            if writeln!(f, "{rec}").is_ok() {
-                self.file_lines += 1;
+        if self.file.is_none() {
+            if let Some(dir) = self.path.parent() {
+                let _ = std::fs::create_dir_all(dir);
             }
+            self.file = {
+                use std::os::unix::fs::OpenOptionsExt;
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .mode(0o600)
+                    .open(&self.path)
+                    .ok()
+            };
+        }
+        match self.file.as_mut().map(|f| writeln!(f, "{rec}")) {
+            Some(Ok(())) => self.file_lines += 1,
+            Some(Err(e)) => {
+                log::warn!("backlog {}: {e}", self.path.display());
+                self.file = None;
+            }
+            None => {}
         }
     }
 
@@ -155,8 +219,10 @@ impl Backlog {
             })
             .map(|l| l + "\n")
             .collect();
-        if std::fs::write(&tmp, body).is_ok() && std::fs::rename(&tmp, &self.path).is_ok() {
+        if write_private(&tmp, body.as_bytes()).is_ok() && std::fs::rename(&tmp, &self.path).is_ok()
+        {
             self.file_lines = self.items.len();
+            self.file = None; // reopen the new file
         }
     }
 }
@@ -175,6 +241,7 @@ fn storable(ev: &AppEvent) -> bool {
             | AppEvent::Topic { .. }
             | AppEvent::Mode { .. }
             | AppEvent::Invite { .. }
+            | AppEvent::Netsplit { .. }
             | AppEvent::Registered { .. }
             | AppEvent::Disconnected { .. }
             | AppEvent::Error(_)
@@ -189,9 +256,10 @@ fn storable(ev: &AppEvent) -> bool {
 enum Msg {
     Attach {
         id: u64,
-        tx: mpsc::UnboundedSender<String>,
+        tx: ClientTx,
         backlog: u32,
         client: String,
+        revision: u32,
     },
     Detach {
         id: u64,
@@ -204,12 +272,35 @@ enum Msg {
     Shutdown,
 }
 
+/// The sending side of a client's connection, with how far it's behind.
+#[derive(Clone)]
+struct ClientTx {
+    tx: mpsc::UnboundedSender<String>,
+    queued: Arc<AtomicUsize>,
+}
+
+impl ClientTx {
+    /// Queue a line; false if the client is gone or hopelessly behind.
+    fn send(&self, l: String) -> bool {
+        if self.queued.fetch_add(1, Ordering::Relaxed) >= CLIENT_QUEUE_CAP {
+            return false;
+        }
+        self.tx.send(l).is_ok()
+    }
+}
+
+struct Client {
+    tx: ClientTx,
+    /// Protocol revision the client understands.
+    revision: u32,
+}
+
 struct Core {
     config: Config,
     irc: async_channel::Sender<NetCommand>,
     nets: HashMap<NetId, NetTrack>,
     backlogs: HashMap<NetId, Backlog>,
-    clients: HashMap<u64, mpsc::UnboundedSender<String>>,
+    clients: HashMap<u64, Client>,
     next_net: NetId,
     /// Networks we marked away because no client is attached.
     auto_away: HashSet<NetId>,
@@ -226,13 +317,26 @@ const MISSED_CAP: usize = 200;
 
 impl Core {
     fn send_irc(&self, net: NetId, cmd: ClientCommand) {
-        let _ = self.irc.send_blocking((net, cmd));
+        // Unbounded: never blocks the actor.
+        let _ = self.irc.try_send((net, cmd));
     }
 
     fn broadcast(&mut self, except: Option<u64>, msg: &FromCore) {
+        let need = match msg {
+            FromCore::Event { ev, .. } | FromCore::Backlog { ev, .. } => ev.min_revision(),
+            _ => 0,
+        };
         let l = line(msg);
-        self.clients
-            .retain(|id, tx| Some(*id) == except || tx.send(l.clone()).is_ok());
+        self.clients.retain(|id, c| {
+            if Some(*id) == except || c.revision < need {
+                return true;
+            }
+            let ok = c.tx.send(l.clone());
+            if !ok {
+                log::warn!("client {id} is not keeping up; dropping it");
+            }
+            ok
+        });
     }
 
     fn save_session(&self) {
@@ -244,7 +348,7 @@ impl Core {
         if let Ok(body) = serde_json::to_string_pretty(&active) {
             let p = session_path();
             let tmp = p.with_extension("json.tmp");
-            if std::fs::write(&tmp, body).is_ok() {
+            if write_private(&tmp, body.as_bytes()).is_ok() {
                 let _ = std::fs::rename(tmp, p);
             }
         }
@@ -279,6 +383,22 @@ impl Core {
                 b.push(ts, ev.clone());
             }
         }
+    }
+
+    /// Store history the server sent (CHATHISTORY / playback) under its own
+    /// time, unless we have it already. Returns false for duplicates.
+    fn record_history(&mut self, net: NetId, ts: i64, ev: &AppEvent) -> bool {
+        if !storable(ev) {
+            return true;
+        }
+        let Some(b) = self.backlogs.get_mut(&net) else {
+            return true;
+        };
+        if b.contains(ts, ev) {
+            return false;
+        }
+        b.push(ts, ev.clone());
+        true
     }
 
     fn welcome(&self) -> Welcome {
@@ -361,23 +481,21 @@ impl Core {
         }
     }
 
-    fn on_attach(
-        &mut self,
-        id: u64,
-        tx: mpsc::UnboundedSender<String>,
-        backlog: u32,
-        client: String,
-    ) {
+    fn on_attach(&mut self, id: u64, tx: ClientTx, backlog: u32, client: String, revision: u32) {
         let backlog = if client == "status" { 0 } else { backlog };
-        log::info!("client {id} attached ({client})");
-        let _ = tx.send(line(&FromCore::Welcome(self.welcome())));
+        log::info!("client {id} attached ({client}, revision {revision})");
+        tx.send(line(&FromCore::Welcome(self.welcome())));
         let mut ids: Vec<NetId> = self.nets.keys().copied().collect();
         ids.sort();
         for net in ids {
             if let Some(b) = self.backlogs.get(&net) {
-                let skip = b.items.len().saturating_sub(backlog as usize);
-                for (ts, ev) in b.items.iter().skip(skip) {
-                    let _ = tx.send(line(&FromCore::Backlog {
+                let items = b
+                    .items
+                    .iter()
+                    .filter(|(_, ev)| ev.min_revision() <= revision);
+                let total = items.clone().count();
+                for (ts, ev) in items.skip(total.saturating_sub(backlog as usize)) {
+                    tx.send(line(&FromCore::Backlog {
                         net,
                         ts: *ts,
                         ev: ev.clone(),
@@ -385,13 +503,15 @@ impl Core {
                 }
             }
         }
-        let _ = tx.send(line(&FromCore::BacklogDone));
+        tx.send(line(&FromCore::BacklogDone));
+        // The backlog burst doesn't count against the client's lag budget.
+        tx.queued.store(0, Ordering::Relaxed);
         if client == "status" {
             // A status probe, not a user: don't touch away state or missed.
             self.observers.insert(id);
             return;
         }
-        self.clients.insert(id, tx);
+        self.clients.insert(id, Client { tx, revision });
         self.missed.clear();
         self.clear_detached_away();
     }
@@ -411,7 +531,7 @@ impl Core {
                 if let Some(b) = behavior {
                     self.config.behavior = b;
                 }
-                if let Err(e) = self.config.save_to(&config_path()) {
+                if let Err(e) = save_config(&self.config) {
                     log::error!("saving config: {e}");
                 }
             }
@@ -434,6 +554,9 @@ impl Core {
                 // Other clients (and the backlog) should see what we said.
                 let ctcp_reply = text.starts_with('\x01') && !text.starts_with("\x01ACTION ");
                 if !ctcp_reply {
+                    // Never store or relay "IDENTIFY <password>".
+                    let shown =
+                        automation::mask_secrets(target, text).unwrap_or_else(|| text.clone());
                     let me = self
                         .nets
                         .get(&net)
@@ -444,14 +567,14 @@ impl Core {
                             from: me,
                             mask: String::new(),
                             target: target.clone(),
-                            text: text.clone(),
+                            text: shown.clone(),
                         }
                     } else {
                         AppEvent::Privmsg {
                             from: me,
                             mask: String::new(),
                             target: target.clone(),
-                            text: text.clone(),
+                            text: shown,
                         }
                     };
                     let ts = now();
@@ -473,6 +596,20 @@ impl Core {
             }
             return;
         }
+        match &ev {
+            AppEvent::CertTrusted { fingerprint, .. } => self.persist_pin(net, fingerprint),
+            AppEvent::StsUpgrade { host, port, .. } => self.persist_sts(net, host, *port),
+            _ => {}
+        }
+        // History from the server (CHATHISTORY, bouncer playback): store it
+        // under its own time and pass it on, but don't react to it.
+        if let AppEvent::Replay { ts, ev: inner } = &ev {
+            if self.record_history(net, *ts, inner) {
+                let ts = *ts;
+                self.broadcast(None, &FromCore::Event { net, ts, ev });
+            }
+            return;
+        }
         // Answer to our keep-nick ISON probe: take the nick if it's free.
         if let AppEvent::Numeric { code: 303, text } = &ev {
             if self.ison_pending.remove(&net) {
@@ -484,7 +621,6 @@ impl Core {
                     .unwrap_or_default();
                 let online = text
                     .split_whitespace()
-                    .skip(1)
                     .any(|n| n.trim_start_matches(':').eq_ignore_ascii_case(&want));
                 if !online && !want.is_empty() {
                     self.send_irc(net, ClientCommand::Nick(want));
@@ -508,6 +644,62 @@ impl Core {
         if !matches!(ev, AppEvent::Script { .. } | AppEvent::ScriptCommand { .. }) {
             self.broadcast(None, &FromCore::Event { net, ts, ev });
         }
+    }
+
+    /// TOFU pinned a certificate: remember it in the core's config and the
+    /// live session (the core runs without a client to do this for it).
+    fn persist_pin(&mut self, net: NetId, fingerprint: &str) {
+        let Some(t) = self.nets.get_mut(&net) else {
+            return;
+        };
+        let fp = crate::irc::tls::pretty_fp(fingerprint);
+        let unpinned = |pins: &[String]| {
+            pins.iter()
+                .all(|f| crate::irc::tls::normalize_fp(f).is_empty())
+        };
+        if let Some(p) = t.params.as_mut() {
+            if unpinned(&p.network.tls_fingerprints) {
+                p.network.tls_fingerprints = vec![fp.clone()];
+            }
+        }
+        let name = t.name.clone();
+        if let Some(n) = self.config.network_mut(&name) {
+            if unpinned(&n.tls_fingerprints) {
+                n.tls_fingerprints = vec![fp];
+                if let Err(e) = save_config(&self.config) {
+                    log::error!("saving config: {e}");
+                }
+            }
+        }
+        self.save_session();
+    }
+
+    /// A TLS connection confirmed an STS policy: use TLS for this server
+    /// from now on.
+    fn persist_sts(&mut self, net: NetId, host: &str, port: u16) {
+        let Some(t) = self.nets.get_mut(&net) else {
+            return;
+        };
+        let upgrade = |servers: &mut Vec<crate::config::ServerAddr>| {
+            for s in servers
+                .iter_mut()
+                .filter(|s| s.host.eq_ignore_ascii_case(host))
+            {
+                s.tls = true;
+                s.port = port;
+            }
+        };
+        if let Some(p) = t.params.as_mut() {
+            upgrade(&mut p.network.servers);
+        }
+        let name = t.name.clone();
+        if let Some(n) = self.config.network_mut(&name) {
+            upgrade(&mut n.servers);
+            if let Err(e) = save_config(&self.config) {
+                log::error!("saving config: {e}");
+            }
+        }
+        self.save_session();
     }
 
     /// Server-side automation: auto-op list, away after (re)connect while detached.
@@ -593,9 +785,16 @@ impl Core {
 
     /// Answer basic CTCP queries while no client is attached.
     fn auto_ctcp(&self, net: NetId, ev: &AppEvent) {
-        let AppEvent::Privmsg { from, text, .. } = ev else {
+        let AppEvent::Privmsg {
+            from, text, target, ..
+        } = ev
+        else {
             return;
         };
+        // Channel-wide CTCPs are not answered (amplification).
+        if crate::irc::is_channel(target) {
+            return;
+        }
         let Some(body) = text
             .strip_prefix('\x01')
             .map(|t| t.trim_end_matches('\x01'))
@@ -694,6 +893,7 @@ pub async fn serve() -> Result<()> {
     }
 
     let mut config = Config::load_from(&config_path());
+    private_config(&config_path());
     // The core never runs scripts or a GUI; keep only what it uses honest.
     config.core.enabled = false;
 
@@ -785,7 +985,7 @@ pub async fn serve() -> Result<()> {
                 tokio::spawn(client_task(id, stream, actor_tx.clone()));
             }
             msg = actor_rx.recv() => match msg {
-                Some(Msg::Attach { id, tx, backlog, client }) => core.on_attach(id, tx, backlog, client),
+                Some(Msg::Attach { id, tx, backlog, client, revision }) => core.on_attach(id, tx, backlog, client, revision),
                 Some(Msg::Detach { id }) => {
                     if core.observers.remove(&id) {
                         continue;
@@ -819,17 +1019,38 @@ pub async fn serve() -> Result<()> {
 
 async fn client_task(id: u64, stream: UnixStream, actor: mpsc::UnboundedSender<Msg>) {
     let (read, mut write) = stream.into_split();
-    let mut lines = BufReader::new(read).lines();
-    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    let mut reader = BufReader::new(read);
+    let mut buf = Vec::new();
+    let (raw_tx, mut rx) = mpsc::unbounded_channel::<String>();
+    let tx = ClientTx {
+        tx: raw_tx,
+        queued: Arc::new(AtomicUsize::new(0)),
+    };
+    let queued = tx.queued.clone();
     let writer = tokio::spawn(async move {
         while let Some(l) = rx.recv().await {
+            // Decrement, never below 0 (the count is reset after the backlog).
+            let mut cur = queued.load(Ordering::Relaxed);
+            while cur > 0 {
+                match queued.compare_exchange_weak(
+                    cur,
+                    cur - 1,
+                    Ordering::Relaxed,
+                    Ordering::Relaxed,
+                ) {
+                    Ok(_) => break,
+                    Err(now) => cur = now,
+                }
+            }
             if write.write_all(l.as_bytes()).await.is_err() {
                 break;
             }
         }
     });
     let mut attached = false;
-    while let Ok(Some(l)) = lines.next_line().await {
+    while let Ok(Some(l)) =
+        super::proto::read_line(&mut reader, &mut buf, super::proto::MAX_TO_CORE).await
+    {
         let msg: ToCore = match serde_json::from_str(&l) {
             Ok(m) => m,
             Err(e) => {
@@ -844,6 +1065,7 @@ async fn client_task(id: u64, stream: UnixStream, actor: mpsc::UnboundedSender<M
                 protocol,
                 client,
                 backlog,
+                revision,
             } if !attached => {
                 if protocol != PROTOCOL {
                     let _ = tx.send(line(&FromCore::Error {
@@ -857,6 +1079,7 @@ async fn client_task(id: u64, stream: UnixStream, actor: mpsc::UnboundedSender<M
                     tx: tx.clone(),
                     backlog,
                     client,
+                    revision,
                 });
             }
             _ if !attached => {
@@ -937,6 +1160,7 @@ pub async fn status() -> Result<()> {
             protocol: PROTOCOL,
             client: "status".into(),
             backlog: 0,
+            revision: REVISION,
         })
         .as_bytes(),
     )
@@ -981,13 +1205,7 @@ pub fn import_config() -> Result<()> {
     cfg.identity = incoming.identity;
     cfg.networks = incoming.networks;
     cfg.behavior = incoming.behavior;
-    cfg.save_to(&path)?;
-    // The core reads its config at startup; scripts dir is not used here.
-    let _ = std::fs::remove_dir(
-        path.parent()
-            .unwrap_or(Path::new("/nonexistent"))
-            .join("scripts"),
-    );
+    save_config(&cfg)?;
     println!(
         "imported {} network(s) into {}",
         cfg.networks.len(),
@@ -1002,7 +1220,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart={exe} serve
+ExecStart=\"{exe}\" serve
 Restart=on-failure
 RestartSec=5
 
@@ -1019,7 +1237,13 @@ pub fn install() -> Result<()> {
         .join("systemd/user");
     std::fs::create_dir_all(&unit_dir)?;
     let unit = unit_dir.join("zchat-core.service");
-    std::fs::write(&unit, UNIT.replace("{exe}", &exe.to_string_lossy()))?;
+    // systemd: quote the path, escape '%' specifiers and quotes/backslashes.
+    let exe_q = exe
+        .to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('%', "%%");
+    std::fs::write(&unit, UNIT.replace("{exe}", &exe_q))?;
     println!("wrote {}", unit.display());
 
     let run = |args: &[&str]| -> bool {
@@ -1102,6 +1326,27 @@ mod tests {
             matches!(parse_command("/mode me +x"), Some(ClientCommand::Raw(l)) if l == "MODE me +x")
         );
         assert!(parse_command("/msg nobody").is_none());
+    }
+
+    #[test]
+    fn config_and_state_files_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("zchat-permtest-{}", std::process::id()));
+        let cfg_path = dir.join("cfg").join("config.toml");
+        Config::default().save_to(&cfg_path).unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&cfg_path), 0o600);
+        assert_eq!(mode(cfg_path.parent().unwrap()), 0o700);
+        let f = dir.join("x.json");
+        std::fs::write(&f, "old").unwrap();
+        write_private(&f, b"new").unwrap();
+        assert_eq!(mode(&f), 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unit_quotes_the_binary_path() {
+        assert!(UNIT.contains("ExecStart=\"{exe}\" serve"));
     }
 
     #[test]

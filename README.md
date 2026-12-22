@@ -7,6 +7,7 @@ An XChat/HexChat-style IRC client written in Rust, with a GTK4 + libadwaita UI a
 ## Features
 
 - **Multi-network:** several networks connected at once, sidebar grouped per network, per-network server lists with failover and per-network overrides
+- **Modern IRC:** IRCv3 server-time, batch, echo-message, away-notify, account-notify, extended-join, chghost, invite-notify, cap-notify, message-tags, CHATHISTORY on join (soju, Ergo …), MONITOR notify list (ISON fallback), lag meter, away members dimmed, netsplits summarised, channels rejoined after reconnect
 - **Security:** TLS trust modes (system / TOFU / pinned / insecure), client certificates (CertFP, SASL EXTERNAL), SASL PLAIN, STS, SOCKS5 / HTTP proxies
 - **Encodings:** UTF-8 by default, any WHATWG encoding per network, with a fallback for invalid UTF-8
 - **Emoji:** picker button, `:shortcode:` replacement and Tab completion
@@ -16,6 +17,7 @@ An XChat/HexChat-style IRC client written in Rust, with a GTK4 + libadwaita UI a
 - **Channel settings window:** modes, topic, members with hostnames, per-channel auto-op lists and the ban list in one place
 - **Bouncer core:** a headless `zchat-core` on your server stays connected and keeps backlog, reached over SSH (Quassel-style)
 - **Desktop integration:** tray icon (StatusNotifierItem) with unread/highlight counts, close-to-tray, waybar status file
+- **Modern conveniences:** read marker and jump-to-unread, search in buffer (`Ctrl+F`, `/lastlog`), per-buffer notification levels (all / highlights / muted), smart join/part filter, collapsed netsplits, a `/list` channel browser, a links list, `/alias`, highlight regexes, paste protection, multi-line input, per-buffer input history and drafts, away nicks dimmed, unread count in the window title, zoom
 - Channel and query buffers, member list, nick coloring, mIRC color/format rendering, highlights, ignore list, desktop notifications, optional logging
 - Dark by default; `appearance.theme = "system"` follows the desktop / GTK color scheme
 - License: GPL-2.0-or-later
@@ -52,6 +54,7 @@ zchat reads `~/.config/zchat/config.toml`. A complete default file is written on
 | `[behavior]` | `autoconnect`, `default_network`, `show_joins_parts`, `show_quits`, `show_nick_changes`, `server_notices_to_status`, `open_query_on_privmsg`, `highlight_words`, `highlight_ignore_nicks`, `notify_on_highlight`, `notify_on_private`, `beep_on_highlight`, `ignore` (nicks or `nick!user@host` globs), `ctcp_version_reply`, `reply_to_ctcp`, `completion_suffix`, `tray_icon`, `close_to_tray`, `save_adhoc_servers`, `replace_emoji_shortcodes`, `show_emoji_button`, `input_history_size`, `auto_away_minutes` |
 | `[logging]` | `enabled`, `directory` (empty = `~/.local/share/zchat/logs`), `timestamp_format`, `log_status_buffer` |
 | `[scripting]` | `enabled`, `directory` (empty = `~/.config/zchat/scripts`), `autoload` |
+| `[core]` | Bouncer mode: `enabled`, `host`, `port`, `user`, `auth` (`key` / `password`), `identity_file`, `save_password` (keyring), `remote_path`, `backlog_lines`, `ssh_args`, `setup_hint` — see [docs/bouncer-setup.md](docs/bouncer-setup.md) |
 | `[menus]` | Right-click menu items — see [Right-click menus](#right-click-menus) |
 | `[[networks]]` | One table per network — see below |
 
@@ -80,11 +83,12 @@ Each network has an ordered list of servers, written as `[[networks.servers]]` t
 Each `[[networks]]` entry supports:
 
 - **General:** `name`, `autoconnect`, `servers`
-- **Auth:** `sasl` (`none` / `plain` / `external`), `sasl_account`, `sasl_password`
+- **Auth:** `sasl` (`none` / `plain` / `external`), `sasl_account`, `sasl_password`, `allow_plaintext_sasl` (SASL PLAIN is refused on connections without TLS unless this is set). On plaintext connections zchat waits for the server's CAP reply before sending the server password, so an STS upgrade happens first; an STS port seen over plaintext is used for that session only and saved once a TLS connection confirms the policy
 - **TLS / proxy / binding / encoding:** see the sections below
-- **IRCv3:** `ircv3_caps` (capabilities requested when offered; `sasl` is added automatically)
+- **IRCv3:** `ircv3_caps` (capabilities requested when offered; `sasl` is added automatically, and so are `batch`, `server-time`, `message-tags`, `echo-message` and `cap-notify`; a `"-name"` entry turns one off), `chathistory` (fetch recent channel history on join where the server supports CHATHISTORY, default on), `chathistory_lines` (default 100)
+- **Notify list:** `notify` (nicks to watch; zchat uses MONITOR, or polls with ISON on servers without it, and prints/notifies when they come online or leave)
 - **After connect:** `user_modes` (e.g. `+iw`), `connect_commands` (raw lines, or `/`-prefixed zchat commands), `autojoin_delay_secs`, `autojoin` (`"#chan key"` for keyed channels)
-- **Reliability:** `auto_reconnect`, `reconnect_delay_secs`, `reconnect_max_attempts` (0 = forever), `rejoin_on_kick`, `ping_timeout_secs`, `connect_timeout_secs`
+- **Reliability:** `auto_reconnect`, `reconnect_delay_secs` (doubles on each failed attempt, up to 5 minutes), `reconnect_max_attempts` (0 = forever), `rejoin_on_kick`, `ping_timeout_secs`, `connect_timeout_secs`
 - **Flood control:** `flood_burst`, `flood_interval_ms`
 - **Overrides** (unset = use the global value):
   - identity: `nick`, `alt_nicks`, `username`, `realname`, `quit_message`, `part_message`, `away_message`
@@ -185,16 +189,43 @@ Note that setting `menus.nick` replaces the whole default list for that context,
 
 ## Layout
 
-The window layout follows WeeChat; everything else (commands, keys, how messages look) stays zchat's own. All of it is in **Preferences → Layout** and `[appearance.layout]`.
+The window layout follows WeeChat; everything else (commands, keys, how messages look) stays zchat's own. All of it is in **Preferences → Interface** and `[appearance.layout]`.
 
 - **Buffer list:** numbered buffers, channels and queries indented under their network (`buflist_grouping = "tree"`) or one flat list. Sort by `number` (opening order, change it with `/buffer move <n>`; the order is saved), `name` or `activity`.
 - **Row format** (`buflist_format`, WeeChat style only): `${number}`, `${indent}`, `${nick_prefix}` (your mode in the channel), `${name}`, `${short_name}`, `${network}`, `${type}`, `${hotlist}`. Default: `${number}${indent}${nick_prefix}${name} ${hotlist}`.
 - **Activity colours:** buffer names and counts are coloured by level — low (joins, parts…), message, private and highlight (`hotlist_*` colours).
-- **Status bar** above the input (`show_status_bar`, `status_format`): `${time}`, `${network}`, `${nick}`, `${usermodes}`, `${number}`, `${buffer}`, `${modes}`, `${users}`, `${away}`, `${hotlist}` (an `[Act: 3,5]` list of buffers with activity). Default: `[${time}] [${network}/${nick}${usermodes}] ${number}:${buffer}${modes}${users}${away} ${hotlist}`.
+- **Status bar** above the input (`show_status_bar`, `status_format`): `${time}`, `${network}`, `${nick}`, `${usermodes}`, `${number}`, `${buffer}`, `${modes}`, `${users}`, `${away}`, `${lag}` (server lag, shown once it reaches 0.5 s), `${hotlist}` (an `[Act: 3,5]` list of buffers with activity). Default: `[${time}] [${network}/${nick}${usermodes}] ${number}:${buffer}${modes}${users}${away} ${hotlist}`.
 - **Panes:** drag the dividers to resize the buffer list and the nick list; widths are saved (`buflist_width`, `nicklist_width`). Each can go left or right (`buflist_position`, `nicklist_position`) and be hidden with the header buttons. The nick list only shows in channels.
 - **Style:** `style = "weechat"` (default) gives compact, text-only, numbered lists in the chat font; `"modern"` uses icons, avatars and badges.
 - The channel topic is the header subtitle (`show_topic_bar`); nicks are right-aligned in a column (`align_nicks`, `nick_column_width`, `nick_max_width`); day separators (`show_day_separators`).
 - WHOIS / WHOWAS replies are printed in the window you are currently looking at.
+
+## Interface and notifications
+
+**Preferences → Interface** holds everything about how the window looks and behaves (chat view, nicks, joins/parts, buffer list, nick list, header and status bar, input, window and tray); **Preferences → Notifications** holds highlights, desktop notifications, sound and per-buffer levels. Every setting applies right away, while the dialog is open. The settings live in `[interface]` (plus the older `[appearance]`/`[behavior]` keys):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `compact` | `false` | Tighter margins, rows and input bar |
+| `zoom_percent` | `100` | Chat text zoom (`Ctrl+Plus` / `Ctrl+Minus` / `Ctrl+0`) |
+| `emoji_size_percent` | `120` | Emoji size relative to the text |
+| `nick_align_right` | `true` | Right-align nicks in the nick column |
+| `show_read_marker` | `true` | A "new messages" line where you left each buffer |
+| `smart_filter`, `smart_filter_minutes` | `false`, `10` | Hide joins/parts/quits of people who haven't spoken in that many minutes |
+| `collapse_netsplits` | `true` | One line per netsplit / netjoin instead of one per user |
+| `highlight_regex` | `[]` | Extra highlight patterns (case-insensitive regexes) |
+| `sound`, `sound_file` | `false`, `""` | Play a sound on highlights and private messages (empty: the desktop's message sound) |
+| `notify_when_focused` | `false` | Notify for other buffers even while zchat is focused |
+| `notify_show_text` | `true` | Put the message text in notifications |
+| `title_unread_count` | `true` | `(3) #chan — zchat` in the window title |
+| `paste_confirm_lines` | `3` | Ask before sending a paste of this many lines (`0` = never; a paste starting with `/` always asks) |
+| `history_per_buffer`, `keep_drafts` | `true`, `true` | Input history and unsent text per buffer |
+| `start_hidden` | `false` | Start in the tray |
+| `remember_window_size` | `true` | Restore size and maximized state (`window_width`, `window_height`, `window_maximized`) |
+
+`[interface.buffers]` stores per-buffer settings (`"Network/#chan" = { notify = "highlights", smart_filter = false }`), set with `/buffer notify`, `/mute`, `/filter` or the buffer's right-click menu. `[interface.aliases]` stores `/alias` definitions.
+
+In multi-line input (`Shift+Enter`, pastes) only the first line can be a command; later lines that start with `/` are sent as text.
 
 ## Channel settings and auto-op
 
@@ -211,9 +242,9 @@ Auto-op lists are **per channel** and stored per network (`[[networks.auto_modes
 
 `zchat-core` is a small headless program that runs on a server, stays connected to your networks, and keeps backlog while zchat is closed — like a Quassel core. zchat talks to it over SSH, so there is nothing to expose to the internet.
 
-**Setup from the client:** main menu → **Bouncer Core…** (or `/core`). Enter host, port, user and identity file, then **Set Up Core on Server…**. zchat uploads a static `zchat-core`, optionally copies your networks and identity, installs a systemd user service and starts it. **Test Connection** checks an existing setup. From a terminal: `zchat --setup-core [--copy-networks]` and `zchat --test-core`.
+**Setup:** main menu → **Bouncer…**, Preferences → **Bouncer**, or `/core` opens a step-by-step assistant. Enter the server address (`user@host:port`). zchat tries your existing SSH keys, can create a key for you and install it with your password once, or logs in with a password each time (optionally saved in the desktop keyring). It shows the server's fingerprint on first contact, then uploads a static `zchat-core`, installs a systemd user service (and enables lingering, or tells you the `sudo` command), and copies your networks. **See [docs/bouncer-setup.md](docs/bouncer-setup.md) for the full how-to, troubleshooting and removal.** From a terminal: `zchat --setup-core [--copy-networks] [--password]` and `zchat --test-core`.
 
-So the core keeps running when you are logged out of the server, enable lingering there once: `sudo loginctl enable-linger $USER`.
+Preferences → Bouncer shows the live status (attached, core version, networks, uptime) and has buttons to update the core, start/stop/restart its service, view its log and detach. When the core's version differs from zchat's, zchat offers **Update Core**.
 
 When the bouncer is enabled, zchat attaches on start, replays the backlog (`backlog_lines`, default 1000), restores channels, members and topics, and lists mentions and private messages you missed. Network and identity changes made in Preferences are sent to the core. `/detach` closes the client and leaves the core connected.
 
@@ -270,18 +301,112 @@ For bars that don't speak SNI, zchat also writes `$XDG_RUNTIME_DIR/zchat/status.
 |---|---|
 | `Alt+1` … `Alt+9` | Switch to buffer 1–9 |
 | `Ctrl+PgUp` / `Ctrl+PgDn` | Previous / next buffer |
+| `Alt+←` / `Alt+→` | Previous / next buffer |
+| `Alt+A` | Next buffer with activity (highlights first) |
+| `Alt+M` | Scroll to the read marker |
+| `Ctrl+Shift+A` | Mark all buffers as read |
 | `Tab` | Complete nicks, `#channels`, `/commands` and `:emoji` (repeat to cycle) |
-| `Up` / `Down` | Input history (`behavior.input_history_size`) |
+| `Up` / `Down` | Input history of this buffer (`behavior.input_history_size`) |
+| `Ctrl+Up` / `Ctrl+Down` | Input history of all buffers |
+| `Shift+Enter` | New line in the input |
+| `PgUp` / `PgDn`, `Ctrl+Home` / `Ctrl+End` | Scroll the chat / to the top or bottom |
+| `Ctrl+F` | Find in buffer; `Enter` / `F3` older match, `Shift+Enter` / `Shift+F3` newer, `Esc` closes |
+| `Ctrl+B` `Ctrl+K` `Ctrl+I` `Ctrl+U` `Ctrl+R` `Ctrl+O` | Insert bold, color, italic, underline, reverse, reset codes |
+| `Ctrl+Plus` / `Ctrl+Minus` / `Ctrl+0` | Zoom the chat text |
 | `Ctrl+,` | Preferences |
 | `Ctrl+Shift+S` | Network List |
 | `Ctrl+.` | Emoji picker |
 
 ## Theming
 
-- `theme = "dark"` (default) and `"light"` force a scheme.
-- `theme = "system"` follows the desktop / GTK color-scheme preference.
-- Leave any `[appearance.colors]` entry empty to follow the theme; set it to a CSS color to override.
-- Fonts are Pango font descriptions. `input_font` and `list_font` default to the chat font and system UI font respectively.
+A theme sets every color in the window: chat text, the nick and mIRC palettes, hotlist and status bar, and the window chrome (header bar, sidebars, input bar, popovers and dialogs, via libadwaita's color variables). Pick one in **Preferences → Appearance**: the gallery previews each theme and applies it as soon as you click it. You can also use `/theme`.
+
+Built-in themes: **zchat Dark** (default) and **zchat Light** (libadwaita's own chrome and your desktop accent color), **Solarized Dark/Light**, **Gruvbox Dark/Light**, **Nord**, **Dracula**, **Catppuccin Mocha/Latte**, **Tokyo Night** and **Classic Terminal** (black background, VGA colors and blue bars, like WeeChat or irssi in a terminal; looks best with the WeeChat layout).
+
+```toml
+[appearance]
+theme = "system"                 # "dark" | "light" | "system"
+theme_name = "nord"              # used in dark mode (default "zchat-dark")
+theme_name_light = "catppuccin-latte"  # used in light mode (default "zchat-light")
+
+[appearance.colors]              # optional overrides on top of the theme
+link = "#ffcc66"
+```
+
+- `theme = "dark"` uses `theme_name`, `"light"` uses `theme_name_light`, and `"system"` switches between them as the desktop / GTK color scheme changes. Clicking a theme in the gallery fills the dark or light slot to match it.
+- Any `[appearance.colors]` value overrides the theme. Empty means follow the theme. **Reset colors to theme** in Preferences clears all overrides. Configs from before themes existed are migrated automatically: values that match the old defaults become "follow the theme".
+- Theme fonts (`[fonts]` in a theme) are used unless you picked your own.
+
+### Theme files
+
+User themes are `~/.config/zchat/themes/<id>.toml`. The file name is the id you use with `/theme <id>`, and a file with a built-in's id replaces that theme. Saving a theme file applies the change immediately. **Duplicate as custom theme…** in Preferences writes the current theme, including your overrides, to a new file you can edit. **Import…** and **Export…** copy theme files in and out.
+
+```toml
+name = "Midnight"
+author = "you"
+description = "Nord, but darker"
+variant = "dark"                 # or "light"; guessed from the background if missing
+inherits = "nord"                # optional: start from another theme
+css = """
+.status-bar { font-weight: bold; }
+"""
+
+[fonts]                          # optional
+chat = "JetBrains Mono 11"
+
+[colors]
+background = "#0b0e14"
+foreground = "#d8dee9"
+link = "#ffcc66"
+nicks = ["#88c0d0", "#a3be8c", "#ebcb8b", "#b48ead"]
+mirc = ["#ffffff", "#000000", "#00007f", "#009300", "#ff0000", "#7f0000", "#9c009c", "#fc7f00",
+        "#ffff00", "#00fc00", "#009393", "#00ffff", "#0000fc", "#ff00ff", "#7f7f7f", "#d2d2d2"]
+```
+
+Color keys (all optional; any CSS color):
+
+| Group | Keys |
+|---|---|
+| Chat | `background`, `foreground`, `timestamp`, `system`, `error`, `event`, `notice`, `action`, `script`, `own_message`, `highlight_background`, `highlight_foreground`, `link`, `selection` |
+| Buffer list / activity | `unread`, `unread_highlight`, `hotlist_low`, `hotlist_message`, `hotlist_private`, `hotlist_highlight` |
+| Status bar | `bar_background`, `bar_foreground`, `bar_dim` |
+| Window chrome | `window_background`, `window_foreground`, `sidebar_background`, `sidebar_foreground`, `headerbar_background`, `headerbar_foreground`, `input_background`, `popover_background`, `accent`, `accent_foreground`, `border`, `success`, `warning` |
+| Palettes | `nicks` (any length), `mirc` (exactly 16) |
+
+Chrome keys left out fall back to libadwaita's colors for the theme's variant.
+
+### Custom CSS
+
+`~/.config/zchat/style.css` loads after everything else and reloads when you save it. **Edit style.css** in Preferences creates the file with a short guide. Useful selectors: `.chat-view`, `.input-bar`, `.buffer-list`, `.user-list`, `.status-bar`, `.members-pane`, `.buflist-pane`, `.badge`, `.badge.hl`, `.nick-button`, and `.style-weechat` (set on the window in the WeeChat layout). Theme colors are available as named colors: `@zchat_chat_bg`, `@zchat_chat_fg`, `@zchat_accent`, `@zchat_sidebar_bg`, `@zchat_bar_bg`, `@zchat_input_bg`, …
+
+### `/theme`
+
+| Command | |
+|---|---|
+| `/theme` | Show the current theme and mode |
+| `/theme list` | List all themes (`*` marks the active one) |
+| `/theme <id or name>` | Switch theme (saved to the config) |
+| `/theme reload` | Re-read theme files and style.css and report errors |
+| `/theme css` | List CSS blocks added by scripts |
+
+### Ruby
+
+```ruby
+Zchat.theme            # => { id: "nord", name: "Nord", variant: :dark, author:, description:,
+                       #      source: :builtin, colors: { "link" => "#88c0d0", … }, nicks: [...], mirc: [...] }
+Zchat.themes           # => [{ id:, name:, variant:, source: }, …]
+Zchat.set_theme("dracula")   # like /theme dracula; applies on the next main-loop turn
+
+# Register a theme (unknown keys raise ArgumentError); returns its id
+Zchat.define_theme("Midnight", inherits: "nord", background: "#0b0e14", link: "#ffcc66",
+                   nicks: %w[#88c0d0 #a3be8c #ebcb8b])
+
+# Extra CSS on top of the theme; the same id replaces the block
+id = Zchat.add_css(".status-bar { font-weight: bold; }")
+Zchat.remove_css(id)
+```
+
+`Zchat.theme[:colors]` includes your `[appearance.colors]` overrides. Themes defined by scripts show up in the gallery and in `/theme list` as `script`.
 
 ## Built-in commands
 
@@ -306,7 +431,14 @@ Type `/help` in the app for the list. Anything not recognized as a built-in or s
 | `/kick <nick> [reason]`, `/ban <nick\|mask>`, `/unban <mask>`, `/kickban <nick> [reason]` (`/kb`) | Moderation |
 | `/invite <nick> [#chan]` | Invite someone |
 | `/whois <nick>`, `/whowas <nick>`, `/who <mask>` | Look someone up |
-| `/names [#chan]`, `/list [args]` | List members / channels |
+| `/names [#chan]` | List members |
+| `/list [args]` | Channel browser (filter, sort by users, double-click to join) |
+| `/find [text]` (`/search`), `/lastlog <text>` | Search the buffer / print matching lines |
+| `/urls` (`/links`) | Links in the current buffer |
+| `/allread` | Mark all buffers as read |
+| `/buffer notify [all\|highlights\|mute]`, `/mute`, `/unmute` | Per-buffer notification level |
+| `/filter [on\|off\|default]` | Smart join/part filter for this buffer |
+| `/alias [name [commands]]`, `/unalias <name>` | Your own commands: `$1`…`$9`, `$2-`, `$*`, `$nick`, `$chan`, `$network`; `;` separates commands |
 | `/ignore [mask]`, `/unignore <mask>` | Manage the ignore list |
 | `/quit [reason]` | Quit IRC |
 | `/raw <line>` (`/quote`) | Send a raw IRC line |
@@ -316,7 +448,7 @@ Type `/help` in the app for the list. Anything not recognized as a built-in or s
 | `/autoop [list\|add\|del] [#chan]` (`/aop`) | Per-channel auto-op list |
 | `/core` (`/bouncer`), `/detach` | Bouncer core settings / close and leave the core connected |
 | `/copy <text>`, `/openurl <url>` | Copy to clipboard / open a link |
-| `/prefs [page]` | Open Preferences (optionally on `layout`, `networks`, …) |
+| `/prefs [page]` | Open Preferences (optionally on `interface`, `notifications`, `networks`, …) |
 | `/rb <ruby code>` (`/ruby`) | Evaluate Ruby |
 | `/load <file.rb>`, `/scripts`, `/reload` | Load a script / list scripts / reload all |
 | `/help` | List commands, including script commands |
@@ -353,6 +485,7 @@ Zchat.off(:privmsg, handler)
 | `:invite` | `from`, `channel` |
 | `:away` | `who`, `message` |
 | `:numeric` | `code` (3 digits, e.g. `"433"`), `text` |
+| `:notify` | `nick`, `online` (`"true"` / `"false"`) — a nick on the notify list came online / went offline |
 | `:input` | `text`, `buffer` — text typed by the user (not `/commands`) |
 
 Return `:eat` from a handler to stop zchat's default display/handling of the event; any other return value lets it continue.
