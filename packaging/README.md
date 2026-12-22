@@ -15,8 +15,8 @@ Status legend: **verified** = built (and where noted installed/run) here; **unte
 |---|---|---|
 | `arch/` | Arch Linux (PKGBUILD) | see the Arch section (other maintainer) |
 | `debian/` → `Cargo.toml` `[package.metadata.deb]` | Debian, Ubuntu, Mint, Crostini | **verified** (Debian 13, rustc 1.85, Ruby 3.3: both .debs built and installed) |
-| `rpm/` | Fedora, openSUSE, RHEL/EPEL | **verified** (Fedora latest, Ruby 4.0: rpmbuild) |
-| `alpine/` | Alpine | **verified** core + GUI build with abuild (see log notes) |
+| `rpm/` | Fedora, openSUSE, RHEL/EPEL | **verified** (Fedora 45, Ruby 4.0: rpmbuild, both rpms installed); openSUSE/EPEL untested |
+| `alpine/` | Alpine | **verified** `abuild -r` builds, tests and packages all subpackages (alpine:latest); not installed |
 | `gentoo/` | Gentoo | untested |
 | `void/` | Void Linux | untested |
 | `nix/` + `/flake.nix` | Nix, NixOS | untested |
