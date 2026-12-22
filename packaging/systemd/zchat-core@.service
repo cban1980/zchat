@@ -1,0 +1,31 @@
+# System-wide instance for a packaged zchat-core: runs the bouncer as user %i.
+#   systemctl enable --now zchat-core@alice
+# Per-user installs (what "Set up core on server…" does) use a user unit
+# written by `zchat-core install` instead; don't enable both for one user.
+[Unit]
+Description=zchat IRC core (bouncer) for %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=%i
+ExecStart=/usr/bin/zchat-core serve
+Restart=on-failure
+RestartSec=5
+# Hardening (the core only needs the network and its own ~/.config, ~/.local).
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=-/home/%i/.config/zchat-core -/home/%i/.local/share/zchat-core
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

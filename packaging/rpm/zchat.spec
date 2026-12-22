@@ -1,0 +1,109 @@
+# Fedora / openSUSE / RHEL-family (EPEL 10) spec for zchat + zchat-core.
+# Crates are vendored (Source1, made by packaging/rpm/make-vendor.sh) so the
+# build works offline (COPR, OBS, mock).
+#   rpmbuild -ba packaging/rpm/zchat.spec  (sources in ~/rpmbuild/SOURCES)
+# Build only the headless core (no GTK/Ruby):  --without gui
+
+%bcond_without gui
+
+Name:           zchat
+Version:        0.1.0
+Release:        1%{?dist}
+Summary:        XChat/HexChat-style IRC client with Ruby scripting
+License:        GPL-2.0-or-later
+URL:            https://github.com/cban1980/zchat
+Source0:        %{name}-%{version}.tar.gz
+Source1:        %{name}-%{version}-vendor.tar.xz
+
+BuildRequires:  cargo >= 1.82
+BuildRequires:  rust >= 1.82
+BuildRequires:  gcc
+%if %{with gui}
+BuildRequires:  pkgconfig(gtk4) >= 4.12
+BuildRequires:  pkgconfig(libadwaita-1) >= 1.6
+BuildRequires:  ruby-devel
+BuildRequires:  clang-devel
+BuildRequires:  desktop-file-utils
+Requires:       hicolor-icon-theme
+Recommends:     openssh-clients
+Requires:       zchat-core = %{version}-%{release}
+%endif
+
+%global _description %{expand:
+zchat is an XChat/HexChat-style IRC client written in Rust with a GTK4 +
+libadwaita UI and embedded Ruby scripting. It can attach to a zchat-core
+bouncer over SSH.}
+
+%description %_description
+
+%package -n zchat-core
+Summary:        Headless IRC bouncer core for zchat
+%{?systemd_requires}
+BuildRequires:  systemd-rpm-macros
+
+%description -n zchat-core
+zchat-core stays connected to your IRC networks and keeps backlog while
+zchat is closed (Quassel-style). zchat attaches to it over SSH.
+
+%prep
+%autosetup -n %{name}-%{version} -a 1
+mkdir -p .cargo
+cat > .cargo/config.toml <<'CFG'
+[source.crates-io]
+replace-with = "vendored-sources"
+[source.vendored-sources]
+directory = "vendor"
+CFG
+
+%build
+export RUSTFLAGS="%{?build_rustflags}"
+%if %{with gui}
+cargo build --release --offline --locked
+%else
+cargo build --release --offline --locked --no-default-features --bin zchat-core
+%endif
+
+%install
+install -Dm755 target/release/zchat-core %{buildroot}%{_bindir}/zchat-core
+install -Dm644 packaging/systemd/zchat-core@.service %{buildroot}%{_unitdir}/zchat-core@.service
+%if %{with gui}
+install -Dm755 target/release/zchat %{buildroot}%{_bindir}/zchat
+install -Dm644 data/io.github.cban1980.zchat.desktop %{buildroot}%{_datadir}/applications/io.github.cban1980.zchat.desktop
+install -Dm644 data/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg
+install -d %{buildroot}%{_datadir}/zchat/scripts
+install -m644 scripts/*.rb %{buildroot}%{_datadir}/zchat/scripts/
+%endif
+
+%check
+%if %{with gui}
+desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.cban1980.zchat.desktop
+%endif
+cargo test --release --offline --locked --no-default-features --lib
+
+%post -n zchat-core
+%systemd_post 'zchat-core@.service'
+
+%preun -n zchat-core
+%systemd_preun 'zchat-core@*.service'
+
+%postun -n zchat-core
+%systemd_postun_with_restart 'zchat-core@*.service'
+
+%if %{with gui}
+%files
+%license LICENSE
+%doc README.md
+%{_bindir}/zchat
+%{_datadir}/applications/io.github.cban1980.zchat.desktop
+%{_datadir}/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg
+%{_datadir}/zchat/
+%endif
+
+%files -n zchat-core
+%license LICENSE
+%{_bindir}/zchat-core
+%{_unitdir}/zchat-core@.service
+
+%changelog
+* Tue Dec 22 2026 cban1980 - 0.1.0-1
+- Initial package

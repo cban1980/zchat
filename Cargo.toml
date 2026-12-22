@@ -68,3 +68,40 @@ ksni = { version = "0.3", features = ["blocking"], optional = true }
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# --- Debian/Ubuntu packages: `cargo deb` (GUI) and `cargo deb --variant core`
+# (headless bouncer, no GTK/Ruby). See packaging/README.md.
+[package.metadata.deb]
+maintainer = "cban1980 <cban1980@users.noreply.github.com>"
+copyright = "cban1980"
+license-file = ["LICENSE", "0"]
+extended-description = """\
+zchat is an XChat/HexChat-style IRC client with a GTK4/libadwaita UI and \
+embedded Ruby scripting. It can attach to a zchat-core bouncer over SSH."""
+section = "net"
+priority = "optional"
+depends = "$auto"
+recommends = "openssh-client"
+assets = [
+  ["target/release/zchat", "usr/bin/", "755"],
+  ["target/release/zchat-core", "usr/bin/", "755"],
+  ["data/io.github.cban1980.zchat.desktop", "usr/share/applications/", "644"],
+  ["data/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+  ["README.md", "usr/share/doc/zchat/", "644"],
+  ["scripts/*.rb", "usr/share/zchat/scripts/", "644"],
+]
+
+[package.metadata.deb.variants.core]
+name = "zchat-core"
+default-features = false
+features = []
+extended-description = """\
+zchat-core is the headless bouncer of the zchat IRC client: it stays \
+connected to your networks and keeps backlog; zchat attaches to it over SSH."""
+depends = "$auto"
+recommends = ""
+assets = [
+  ["target/release/zchat-core", "usr/bin/", "755"],
+  ["packaging/systemd/zchat-core@.service", "usr/lib/systemd/system/", "644"],
+  ["README.md", "usr/share/doc/zchat-core/", "644"],
+]
