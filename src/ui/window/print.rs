@@ -226,7 +226,11 @@ pub(in crate::ui) fn print_ex(
                 }
                 Part::Body(s, extra) => {
                     insert_formatted(&text, &mut iter, s, extra, a, iface.emoji_size_percent);
-                    plain.push_str(&format::strip(s));
+                    // Own messages to services: no passwords in the log.
+                    let masked = (*extra == "self")
+                        .then(|| zchat::automation::mask_secrets(buffer, s))
+                        .flatten();
+                    plain.push_str(&format::strip(masked.as_deref().unwrap_or(s)));
                 }
             }
         }
