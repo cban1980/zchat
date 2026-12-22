@@ -33,11 +33,7 @@ pub fn endpoint() -> PathBuf {
 
 #[cfg(unix)]
 fn short_socket_path() -> PathBuf {
-    use std::os::unix::fs::MetadataExt;
-    let uid = dirs::home_dir()
-        .and_then(|h| std::fs::metadata(h).ok())
-        .map(|m| m.uid())
-        .unwrap_or(0);
+    let uid = my_uid().unwrap_or(0);
     let base = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|p| p.is_dir() && p.as_os_str().len() < 60)
@@ -56,14 +52,11 @@ fn prepare_socket_dir(sock: &std::path::Path) -> io::Result<()> {
     check_private_dir(dir)
 }
 
-/// The user this process runs as (owner of the home directory, as used for
-/// the fallback directory name).
+/// The user this process runs as.
 #[cfg(unix)]
 fn my_uid() -> Option<u32> {
-    use std::os::unix::fs::MetadataExt;
-    dirs::home_dir()
-        .and_then(|h| std::fs::metadata(h).ok())
-        .map(|m| m.uid())
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    Some(unsafe { libc::geteuid() })
 }
 
 #[cfg(unix)]

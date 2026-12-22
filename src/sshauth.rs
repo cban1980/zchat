@@ -119,19 +119,35 @@ impl Request {
     }
 }
 
-/// Does an ssh prompt like `alice@example.org's password: ` name `target`
-/// (`user@host:port` or `host:port`)?
+/// Does an ssh password prompt name `target` (`user@host:port` or
+/// `host:port`)? Two forms are written by ssh itself:
+/// - password auth: `alice@example.org's password: `
+/// - keyboard-interactive: `(alice@example.org) <text from the server>`;
+///   only the part in parentheses is ssh's, the rest is the server's and
+///   can't be trusted (a jump host could send "alice@core's password:").
 fn prompt_names_target(prompt: &str, target: &str) -> bool {
-    let Some((who, _)) = prompt.trim().rsplit_once("'s password") else {
-        return false;
+    let p = prompt.trim();
+    let who = if let Some(rest) = p.strip_prefix('(') {
+        match rest.split_once(')') {
+            Some((who, _)) => who,
+            None => return false,
+        }
+    } else {
+        match p
+            .strip_suffix(':')
+            .map(str::trim_end)
+            .and_then(|p| p.strip_suffix("'s password"))
+        {
+            // Exactly one user@host and nothing else.
+            Some(who) if !who.is_empty() && !who.contains(char::is_whitespace) => who,
+            _ => return false,
+        }
     };
-    let who = who.rsplit(char::is_whitespace).next().unwrap_or(who);
     let dest = target.rsplit_once(':').map_or(target, |t| t.0);
     let dest = dest.replace(['[', ']'], "");
-    let dest = dest.as_str();
     let host_of = |s: &str| s.rsplit_once('@').map_or(s, |t| t.1).to_ascii_lowercase();
     if dest.contains('@') {
-        who.eq_ignore_ascii_case(dest)
+        who.eq_ignore_ascii_case(&dest)
     } else {
         host_of(who) == dest.to_ascii_lowercase()
     }
@@ -1022,6 +1038,14 @@ mod tests {
         assert!(!r("bob@jump.example's password: ", "alice@core.example:22").is_core_login());
         assert!(!r("Password:", "alice@core.example:22").is_core_login());
         assert!(r("alice@::1's password: ", "alice@[::1]:22").is_core_login());
+        // Keyboard-interactive: only ssh's own "(user@host)" part counts.
+        assert!(r("(alice@core.example) Password: ", "alice@core.example:22").is_core_login());
+        assert!(!r(
+            "(bob@jump.example) alice@core.example's password: ",
+            "alice@core.example:22"
+        )
+        .is_core_login());
+        assert!(!r("x alice@core.example's password: ", "alice@core.example:22").is_core_login());
         let mut m = Memory::default();
         m.remember(
             &r("alice@core.example's password: ", "alice@core.example:22"),
