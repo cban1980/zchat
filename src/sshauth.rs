@@ -16,9 +16,9 @@
 //!   `secret-tool` (the password is passed on its stdin).
 
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::io::{BufRead, BufReader, Write};
+#[cfg(unix)]
+use std::os::unix::net::{UnixListener as AskListener, UnixStream as AskStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -28,7 +28,14 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{Config, CoreAuth, CoreLink};
+use crate::platform;
 use crate::util::expand_tilde;
+
+// Windows: std has no Unix sockets, so the askpass channel is a loopback TCP
+// socket. It is just as private in practice: every request must carry the
+// random token, which only reaches ssh (and so the helper) in its environment.
+#[cfg(windows)]
+use std::net::{TcpListener as AskListener, TcpStream as AskStream};
 
 // ---------------------------------------------------------------------------
 // Askpass
@@ -170,11 +177,8 @@ pub fn forget_password(target: &str) {
 
 fn random_hex(n: usize) -> String {
     let mut b = vec![0u8; n];
-    if std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut b))
-        .is_err()
-    {
-        // Not expected on Linux; still unguessable enough for a 0700 dir.
+    if getrandom::getrandom(&mut b).is_err() {
+        // Not expected (OS RNG unavailable); still unguessable enough for a 0700 dir.
         let t = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
@@ -190,31 +194,26 @@ pub fn runtime_dir() -> std::io::Result<PathBuf> {
         .map(PathBuf::from)
         .filter(|p| p.is_dir())
         .unwrap_or_else(std::env::temp_dir);
+    // (Windows: %TEMP% is already inside the user's private profile.)
     let dir = if base == std::env::temp_dir() {
         // Shared /tmp: our own unpredictable directory.
         base.join(format!("zchat-{}-{}", std::process::id(), random_hex(6)))
     } else {
         base.join("zchat")
     };
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)?;
+    platform::create_private_dir(&dir)?;
     let meta = std::fs::symlink_metadata(&dir)?;
     if !meta.is_dir() {
         return Err(std::io::Error::other("runtime dir is not a directory"));
     }
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    platform::set_private_dir(&dir)?;
     Ok(dir)
 }
 
 /// Start the askpass server and register it, so ssh started through
 /// [`command`] sends its prompts to `handler`. Call once per process.
 pub fn start_server(program: PathBuf, handler: Handler) -> std::io::Result<()> {
-    let socket = runtime_dir()?.join(format!("askpass-{}.sock", std::process::id()));
-    let _ = std::fs::remove_file(&socket);
-    let listener = UnixListener::bind(&socket)?;
-    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
+    let (listener, socket) = bind_askpass()?;
     let token = random_hex(24);
     *MEMORY.lock().unwrap() = Some(Memory::default());
     let ap = Askpass {
@@ -239,6 +238,28 @@ pub fn start_server(program: PathBuf, handler: Handler) -> std::io::Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
+fn bind_askpass() -> std::io::Result<(AskListener, PathBuf)> {
+    let socket = runtime_dir()?.join(format!("askpass-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&socket);
+    let listener = AskListener::bind(&socket)?;
+    platform::set_private_path(&socket)?;
+    Ok((listener, socket))
+}
+
+/// Loopback only; the "socket" handed to the helper is `127.0.0.1:<port>`.
+#[cfg(windows)]
+fn bind_askpass() -> std::io::Result<(AskListener, PathBuf)> {
+    let listener = AskListener::bind(("127.0.0.1", 0))?;
+    let addr = listener.local_addr()?;
+    Ok((listener, PathBuf::from(addr.to_string())))
+}
+
+/// A socket path (Unix) or `127.0.0.1:<port>` (Windows).
+fn connect_askpass(socket: &str) -> std::io::Result<AskStream> {
+    AskStream::connect(socket)
+}
+
 /// Remove the socket file (at exit).
 pub fn stop_server() {
     if let Some(a) = ASKPASS.get() {
@@ -246,7 +267,7 @@ pub fn stop_server() {
     }
 }
 
-fn serve_one(conn: UnixStream, token: &str, handler: &Handler) {
+fn serve_one(conn: AskStream, token: &str, handler: &Handler) {
     let mut line = String::new();
     if BufReader::new(&conn).read_line(&mut line).is_err() {
         return;
@@ -307,7 +328,7 @@ pub fn askpass_main(prompt: &str) -> i32 {
         prompt: prompt.to_string(),
         kind: PromptKind::of(prompt, Some(ask.as_str()).filter(|s| !s.is_empty())),
     };
-    let Ok(mut conn) = UnixStream::connect(env(ENV_SOCK)) else {
+    let Ok(mut conn) = connect_askpass(&env(ENV_SOCK)) else {
         eprintln!("zchat askpass: zchat is not running");
         return 1;
     };
@@ -333,11 +354,18 @@ pub fn askpass_main(prompt: &str) -> i32 {
 // Running ssh
 // ---------------------------------------------------------------------------
 
+/// `ssh` (on Windows: the built-in OpenSSH `ssh.exe`, without a console window).
+fn ssh() -> Command {
+    let mut c = Command::new("ssh");
+    platform::no_console(&mut c);
+    c
+}
+
 /// An `ssh` command for `remote_cmd` on the core host. With an askpass
 /// server registered, prompts go to the app; otherwise `tty` decides whether
 /// ssh may prompt on the terminal or runs in BatchMode.
 pub fn command(link: &CoreLink, remote_cmd: &str, mux: Option<&Path>, tty: bool) -> Command {
-    let mut c = Command::new("ssh");
+    let mut c = ssh();
     let interactive = interactive() || tty;
     c.args(link.ssh_options(interactive));
     if let Some(p) = mux {
@@ -357,7 +385,7 @@ pub fn try_login(link: &CoreLink) -> Output {
             err: vec![e],
         };
     }
-    let mut c = Command::new("ssh");
+    let mut c = ssh();
     c.args(link.ssh_options(false))
         .args(link.destination_args())
         .arg("true");
@@ -386,7 +414,7 @@ impl Probe {
 /// which login methods it accepts. Fails with plain-words advice.
 pub fn probe(link: &CoreLink, tty: bool) -> Result<Probe, String> {
     link.validate()?;
-    let mut c = Command::new("ssh");
+    let mut c = ssh();
     c.args(link.ssh_args.split_whitespace());
     let batch = if interactive() || tty {
         "BatchMode=no"
@@ -594,6 +622,20 @@ impl Session {
     /// terminal. Fails with ssh's explained error.
     pub fn open(link: &CoreLink, tty: bool) -> Result<Session, String> {
         link.validate()?;
+        // Windows' OpenSSH has no ControlMaster: log in once to check, then
+        // every command logs in again (prompts are answered from memory).
+        if cfg!(windows) {
+            let o = run(command(link, "true", None, tty), None);
+            if !o.ok {
+                return Err(o.reason(link.port));
+            }
+            return Ok(Session {
+                link: link.clone(),
+                master: Mutex::new(None),
+                path: PathBuf::new(),
+                tty,
+            });
+        }
         let dir = runtime_dir().map_err(|e| format!("runtime dir: {e}"))?;
         let path = dir.join(format!(
             "ssh-{}-{}",
@@ -601,7 +643,7 @@ impl Session {
             SESSION_N.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = std::fs::remove_file(&path);
-        let mut c = Command::new("ssh");
+        let mut c = ssh();
         c.args(link.ssh_options(interactive() || tty))
             .arg("-M")
             .arg("-N")
@@ -662,7 +704,7 @@ impl Session {
     }
 
     fn check(link: &CoreLink, path: &Path) -> bool {
-        Command::new("ssh")
+        ssh()
             .args(link.ssh_args.split_whitespace())
             .arg("-S")
             .arg(path)
@@ -678,6 +720,9 @@ impl Session {
 
     /// Whether the master connection is still up.
     pub fn alive(&self) -> bool {
+        if self.path.as_os_str().is_empty() {
+            return true; // no master connection (Windows)
+        }
         let mut m = self.master.lock().unwrap();
         match m.as_mut().map(|c| c.try_wait()) {
             Some(Ok(None)) => true,
@@ -690,7 +735,8 @@ impl Session {
 
     /// Run a shell command on the host over the session.
     pub fn run(&self, cmd: &str, stdin: Option<&[u8]>) -> Output {
-        run(command(&self.link, cmd, Some(&self.path), self.tty), stdin)
+        let mux = Some(self.path.as_path()).filter(|p| !p.as_os_str().is_empty());
+        run(command(&self.link, cmd, mux, self.tty), stdin)
     }
 
     /// Close the connection.
@@ -699,7 +745,9 @@ impl Session {
             let _ = c.kill();
             let _ = c.wait();
         }
-        let _ = std::fs::remove_file(&self.path);
+        if !self.path.as_os_str().is_empty() {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -775,14 +823,12 @@ pub fn generate_key(path: &Path) -> Result<(), String> {
         return Ok(());
     }
     if let Some(dir) = path.parent() {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        platform::create_private_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     let host = std::fs::read_to_string("/etc/hostname")
         .map(|s| s.trim().to_string())
+        .or_else(|_| std::env::var("COMPUTERNAME"))
+        .or_else(|_| std::env::var("HOSTNAME"))
         .unwrap_or_default();
     let comment = if host.is_empty() {
         "zchat".to_string()
@@ -995,13 +1041,14 @@ mod tests {
         assert_eq!(m.recall(&r, kr).as_deref(), Some("saved"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn askpass_round_trip_over_socket() {
         // A server + the helper's client side, in-process.
         let dir = std::env::temp_dir().join(format!("zchat-ap-test-{}", random_hex(4)));
         std::fs::create_dir_all(&dir).unwrap();
         let sock = dir.join("s");
-        let listener = UnixListener::bind(&sock).unwrap();
+        let listener = AskListener::bind(&sock).unwrap();
         let handler: Handler = Box::new(|r: &Request| {
             (r.kind == PromptKind::HostKey).then(|| Reply {
                 text: "yes".into(),
@@ -1015,7 +1062,7 @@ mod tests {
             serve_one(c, "tok", &handler);
         });
         let ask = |token: &str| {
-            let mut c = UnixStream::connect(&sock).unwrap();
+            let mut c = AskStream::connect(&sock).unwrap();
             let r = Request {
                 token: token.into(),
                 id: "x".into(),
@@ -1054,8 +1101,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn generates_a_private_key() {
+        use std::os::unix::fs::PermissionsExt;
         if Command::new("ssh-keygen").arg("-?").output().is_err() {
             return;
         }

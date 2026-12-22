@@ -164,7 +164,7 @@ pub(in crate::ui) fn build(
     update.add_suffix(&update_btn);
     let service = adw::ActionRow::builder()
         .title("Service")
-        .subtitle("systemctl --user … zchat-core on the server")
+        .subtitle("zchat-core start/stop/restart on the server (systemd, launchd, or direct)")
         .build();
     let svc_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     svc_box.set_valign(gtk::Align::Center);
@@ -607,8 +607,13 @@ pub(in crate::ui) fn build(
             remote(
                 true,
                 Box::new(move |sess, log| {
-                    log.step(format!("systemctl --user {verb} zchat-core"));
-                    let o = sess.run(&format!("systemctl --user {verb} zchat-core.service"), None);
+                    log.step(format!("zchat-core {verb}"));
+                    // Cores before `start|stop|restart` existed exit 64 (usage): use systemd then.
+                    let p = sess.link.remote_bin();
+                    let o = sess.run(
+                        &format!("{p} {verb} 2>&1; rc=$?; [ $rc = 64 ] || exit $rc; systemctl --user {verb} zchat-core.service"),
+                        None,
+                    );
                     o.err.iter().for_each(|l| log.err(l.clone()));
                     if o.ok {
                         Ok(format!("Service {verb} done"))
@@ -636,8 +641,9 @@ pub(in crate::ui) fn build(
             remote(
                 false,
                 Box::new(move |sess, _| {
+                    let p = sess.link.remote_bin();
                     let o = sess.run(
-                        "journalctl --user -u zchat-core.service -n 200 --no-pager -o short-iso 2>&1",
+                        &format!("{p} log 200 2>&1; rc=$?; [ $rc = 64 ] || exit $rc; journalctl --user -u zchat-core.service -n 200 --no-pager -o short-iso 2>&1"),
                         None,
                     );
                     *lw.lock().unwrap() = o.out.clone();

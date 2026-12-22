@@ -1,0 +1,34 @@
+#!/sbin/openrc-run
+# zchat-core bouncer for one user (Alpine, Gentoo, Artix, Devuan w/ OpenRC).
+# Configure in /etc/conf.d/zchat-core: ZCHAT_CORE_USER=alice
+# Several users: ln -s zchat-core /etc/init.d/zchat-core.bob and set
+# ZCHAT_CORE_USER in /etc/conf.d/zchat-core.bob.
+
+name="zchat-core"
+description="zchat IRC core (bouncer)"
+: ${ZCHAT_CORE_USER:=${RC_SVCNAME#zchat-core.}}
+[ "$ZCHAT_CORE_USER" = "$RC_SVCNAME" ] && ZCHAT_CORE_USER=""
+
+command="/usr/bin/zchat-core"
+command_args="serve"
+command_user="${ZCHAT_CORE_USER}"
+command_background="yes"
+pidfile="/run/${RC_SVCNAME}.pid"
+supervisor="supervise-daemon"
+respawn_delay=5
+output_log="/var/log/${RC_SVCNAME}.log"
+error_log="/var/log/${RC_SVCNAME}.log"
+
+depend() {
+	need net
+	after firewall
+}
+
+start_pre() {
+	if [ -z "$ZCHAT_CORE_USER" ]; then
+		eerror "Set ZCHAT_CORE_USER in /etc/conf.d/${RC_SVCNAME}"
+		return 1
+	fi
+	export HOME="$(getent passwd "$ZCHAT_CORE_USER" | cut -d: -f6)"
+	checkpath -f -o "$ZCHAT_CORE_USER" -m 0600 "$output_log"
+}

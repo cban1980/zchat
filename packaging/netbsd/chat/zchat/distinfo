@@ -1,0 +1,3 @@
+$NetBSD$
+
+BLAKE2s (zchat-0.1.0.tar.gz) = REGENERATE_WITH_make_distinfo

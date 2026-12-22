@@ -1,0 +1,42 @@
+#!/bin/sh
+
+# PROVIDE: zchat_core
+# REQUIRE: LOGIN NETWORKING
+# KEYWORD: shutdown
+#
+# Add to /etc/rc.conf (or use sysrc):
+#   zchat_core_enable="YES"
+#   zchat_core_runas="alice"   # account whose ~/.config/zchat-core is used
+#
+# Logs go to syslog (tag zchat-core). Without root, `zchat-core install` (run
+# by the client's "Set up core on server…") uses an @reboot crontab entry
+# instead; use one or the other for a given account.
+# (Named _runas, not _user: rc.subr would su(1) daemon(8) itself to _user.)
+
+. /etc/rc.subr
+
+name=zchat_core
+rcvar=zchat_core_enable
+
+load_rc_config $name
+
+: ${zchat_core_enable:="NO"}
+: ${zchat_core_runas:=""}
+
+pidfile="/var/run/${name}.pid"
+procname="/usr/sbin/daemon"
+command="/usr/sbin/daemon"
+start_precmd="${name}_precmd"
+
+zchat_core_precmd()
+{
+	if [ -z "${zchat_core_runas}" ]; then
+		err 1 "set zchat_core_runas in /etc/rc.conf"
+	fi
+	_home=$(getent passwd "${zchat_core_runas}" | cut -d: -f6)
+	[ -n "${_home}" ] || err 1 "no such user: ${zchat_core_runas}"
+	command_args="-r -R 5 -P ${pidfile} -S -T zchat-core -u ${zchat_core_runas} \
+		/usr/bin/env HOME=${_home} USER=${zchat_core_runas} %%PREFIX%%/bin/zchat-core serve"
+}
+
+run_rc_command "$1"

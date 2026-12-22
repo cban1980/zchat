@@ -932,4 +932,16 @@ mod tests {
     fn script_host_protocol_suite() {
         run_ruby_suite("host_test.rb");
     }
+
+    /// Boots the embedded VM against whatever libruby this was built with
+    /// (CI runs it with several distro Rubies). The VM can only start once
+    /// per process, so this is the only test that boots it.
+    #[test]
+    fn embedded_ruby_vm_boots() {
+        let cfg = crate::config::Scripting::default();
+        let engine = ScriptEngine::new(&cfg).expect("prelude");
+        assert_eq!(engine.backend_kind(), "embedded");
+        assert!(engine.ruby_version().starts_with("ruby "));
+        assert_eq!(engine.eval("1 + 1"), "2");
+    }
 }

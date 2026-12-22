@@ -1,0 +1,15 @@
+@comment $NetBSD$
+bin/zchat-core
+${PLIST.gui}bin/zchat
+${PLIST.gui}share/applications/io.github.cban1980.zchat.desktop
+${PLIST.gui}share/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg
+${PLIST.gui}share/icons/hicolor/symbolic/apps/io.github.cban1980.zchat-symbolic.svg
+${PLIST.gui}share/metainfo/io.github.cban1980.zchat.metainfo.xml
+${PLIST.gui}share/zchat/scripts/autogreet.rb
+${PLIST.gui}share/zchat/scripts/autoreplace.rb
+${PLIST.gui}share/zchat/scripts/ctcp_extras.rb
+${PLIST.gui}share/zchat/scripts/highlights.rb
+${PLIST.gui}share/zchat/scripts/ignore_bots.rb
+${PLIST.gui}share/zchat/scripts/nowplaying.rb
+${PLIST.gui}share/zchat/scripts/slap.rb
+${PLIST.gui}share/zchat/scripts/url_titles.rb
