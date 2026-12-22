@@ -29,12 +29,16 @@ mod libc_sig {
 }
 
 fn main() -> gtk::glib::ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        println!("zchat {}", env!("ZCHAT_VERSION"));
+        return gtk::glib::ExitCode::SUCCESS;
+    }
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
     let config = config::Config::load();
 
     // Headless helpers (no window): set up / test the bouncer core.
-    let args: Vec<String> = std::env::args().skip(1).collect();
     if args
         .iter()
         .any(|a| a == "--setup-core" || a == "--test-core")
@@ -59,7 +63,7 @@ fn main() -> gtk::glib::ExitCode {
         };
     }
     if let Some(a) = args.iter().find(|a| a.starts_with('-')) {
-        eprintln!("zchat: unknown option {a}\nusage: zchat [--setup-core [--copy-networks] | --test-core]");
+        eprintln!("zchat: unknown option {a}\nusage: zchat [--version | --setup-core [--copy-networks] | --test-core]");
         return gtk::glib::ExitCode::FAILURE;
     }
 
