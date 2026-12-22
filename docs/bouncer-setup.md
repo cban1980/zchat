@@ -228,9 +228,14 @@ zchat --setup-core --copy-networks                            # optional: copy n
 To build a core yourself (for example for another architecture):
 
 ```sh
-cargo build --release --target aarch64-unknown-linux-musl --no-default-features --bin zchat-core
-ZCHAT_CORE_BINARY=target/aarch64-unknown-linux-musl/release/zchat-core zchat
+rustup target add aarch64-unknown-linux-musl     # once; needs clang too
+packaging/build-cores.sh aarch64                 # or: x86_64 aarch64 armv7
 ```
+
+A zchat run from the same source checkout finds these builds by itself; for a
+build elsewhere, point `ZCHAT_CORE_BINARY` at it. Static cores for x86_64,
+aarch64 and armv7 cover PCs, VPSes and Raspberry Pis (see
+[packaging/README.md](../packaging/README.md)).
 
 ## How passwords and keys are handled
 

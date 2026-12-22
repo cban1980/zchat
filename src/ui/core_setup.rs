@@ -177,8 +177,21 @@ pub(super) fn work<T: Send + 'static>(
 // Remote operations
 // ---------------------------------------------------------------------------
 
-/// Where to find a zchat-core binary for `arch` (`uname -m`) to upload: an
-/// explicit override, the packaged static build, or a dev build.
+/// The core build for a server's `uname -m`: (file suffix, Rust target).
+fn core_target(uname_m: &str) -> Option<(&'static str, &'static str)> {
+    Some(match uname_m.trim() {
+        "x86_64" | "amd64" => ("x86_64", "x86_64-unknown-linux-musl"),
+        "aarch64" | "arm64" => ("aarch64", "aarch64-unknown-linux-musl"),
+        // armv8l: 32-bit userland on a 64-bit ARM kernel.
+        "armv7l" | "armv7" | "armv8l" => ("armv7", "armv7-unknown-linux-musleabihf"),
+        _ => return None,
+    })
+}
+
+/// Where to find a zchat-core binary to upload for a server whose `uname -m`
+/// is `arch`: an explicit override, the packaged static builds
+/// (`<prefix>/lib/zchat/zchat-core-<x86_64|aarch64|armv7>`), or a dev build.
+/// See packaging/README.md for the search order.
 pub(super) fn find_core_binary(arch: &str) -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("ZCHAT_CORE_BINARY")
         .map(PathBuf::from)
@@ -186,24 +199,27 @@ pub(super) fn find_core_binary(arch: &str) -> Option<PathBuf> {
     {
         return Some(p);
     }
-    let native = arch == std::env::consts::ARCH;
+    let (arch, triple) = core_target(arch)?;
+    let native =
+        arch == std::env::consts::ARCH || (arch == "armv7" && std::env::consts::ARCH == "arm");
+    let name = format!("zchat-core-{arch}");
     let exe = std::env::current_exe().ok();
     let dir = exe.as_deref().and_then(|e| e.parent());
-    let triple = format!("{arch}-unknown-linux-musl");
-    let mut cands = vec![PathBuf::from(format!("/usr/lib/zchat/zchat-core-{arch}"))];
+    let mut cands = vec![PathBuf::from("/usr/lib/zchat").join(&name)];
+    if let Some(dir) = dir {
+        cands.push(dir.join(&name));
+        // <prefix>/bin/zchat → <prefix>/lib/zchat (/usr/local, ~/.local, Flatpak /app),
+        // and target/<profile>/zchat → target/<triple>/<profile>/zchat-core.
+        if let Some(up) = dir.parent() {
+            cands.push(up.join("lib/zchat").join(&name));
+            cands.push(up.join(triple).join("release/zchat-core"));
+            cands.push(up.join(triple).join("debug/zchat-core"));
+        }
+    }
     if native {
         cands.push(PathBuf::from("/usr/lib/zchat/zchat-core"));
-    }
-    if let Some(dir) = dir {
-        cands.push(dir.join(format!("zchat-core-{arch}")));
-        if native {
+        if let Some(dir) = dir {
             cands.push(dir.join("zchat-core-static"));
-        }
-        if let Some(target) = dir.parent() {
-            cands.push(target.join(&triple).join("release/zchat-core"));
-            cands.push(target.join(&triple).join("debug/zchat-core"));
-        }
-        if native {
             // A dynamically linked dev build: works if the server's libc fits.
             cands.push(dir.join("zchat-core"));
         }
@@ -213,9 +229,14 @@ pub(super) fn find_core_binary(arch: &str) -> Option<PathBuf> {
 
 /// Why there is nothing to upload for `arch`.
 pub(super) fn no_build_message(arch: &str) -> String {
-    format!(
-        "No zchat-core build for {arch} — supported: x86_64, aarch64, armv7. Install zchat's package (it ships static cores in /usr/lib/zchat), or build one with cargo build --release --target <arch>-unknown-linux-musl --no-default-features --bin zchat-core and set ZCHAT_CORE_BINARY to it."
-    )
+    match core_target(arch) {
+        Some((_, triple)) => format!(
+            "No zchat-core build for {arch} found. Install zchat's package or release tarball (they ship static cores for x86_64, aarch64 and armv7 in lib/zchat), or build one with packaging/build-cores.sh (or cargo build --release --target {triple} --no-default-features --bin zchat-core) and set ZCHAT_CORE_BINARY to it."
+        ),
+        None => format!(
+            "zchat has no core build for {arch} servers (supported: x86_64, aarch64, armv7). Build zchat-core on the server or cross-compile it, and set ZCHAT_CORE_BINARY to it."
+        ),
+    }
 }
 
 /// The version a local core binary reports (when it can run here).
@@ -332,11 +353,7 @@ pub(super) fn remote_info(sess: &Session) -> Result<RemoteInfo, String> {
 /// Upload the core binary for `arch` and check that it runs there.
 pub(super) fn upload(sess: &Session, arch: &str, log: &Logger) -> bool {
     let Some(bin) = find_core_binary(arch) else {
-        log.err(if arch == std::env::consts::ARCH {
-            "No zchat-core binary found to upload. Install zchat's package (it ships /usr/lib/zchat/zchat-core), or build one: cargo build --release --target x86_64-unknown-linux-musl --no-default-features --bin zchat-core (or point ZCHAT_CORE_BINARY at it).".to_string()
-        } else {
-            no_build_message(arch)
-        });
+        log.err(no_build_message(arch));
         return false;
     };
     let data = match std::fs::read(&bin) {
@@ -1694,6 +1711,24 @@ fn done_page(w: &Rc<Wizard>) -> adw::NavigationPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn core_targets_by_uname() {
+        assert_eq!(core_target("x86_64\n").unwrap().0, "x86_64");
+        assert_eq!(core_target("arm64").unwrap().0, "aarch64");
+        assert_eq!(
+            core_target("aarch64").unwrap().1,
+            "aarch64-unknown-linux-musl"
+        );
+        assert_eq!(
+            core_target("armv7l").unwrap().1,
+            "armv7-unknown-linux-musleabihf"
+        );
+        assert_eq!(core_target("armv8l").unwrap().0, "armv7");
+        assert!(core_target("armv6l").is_none());
+        assert!(core_target("riscv64").is_none());
+        assert!(no_build_message("armv6l").contains("no core build"));
+    }
 
     #[test]
     fn strips_escapes() {
