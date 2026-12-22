@@ -1,3 +1,9 @@
 # ring needs a C compiler for the static (musl) zchat-core build; plain gcc works.
 [env]
 CC_x86_64_unknown_linux_musl = "gcc"
+
+# Keep Cargo.lock buildable with the oldest rustc we support (rust-version in
+# Cargo.toml = Debian 13's rustc 1.85): `cargo update` then picks the newest
+# dependency versions that still support it.
+[resolver]
+incompatible-rust-versions = "fallback"
