@@ -32,13 +32,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Debian 13 (.deb, Ruby 3.3)
+          - name: Debian 13 (.deb, rustc 1.85 = MSRV, Ruby 3.3)
             image: debian:trixie
             setup: |
               apt-get update
               apt-get install -y --no-install-recommends cargo rustc libgtk-4-dev libadwaita-1-dev ruby-dev libclang-dev pkg-config build-essential git ca-certificates dpkg-dev
             package: |
-              cargo install cargo-deb --locked
+              cargo install cargo-deb --version "~2.7" --locked
               ~/.cargo/bin/cargo-deb
               ~/.cargo/bin/cargo-deb --variant core
               mkdir -p dist && cp target/debian/*.deb dist/
@@ -48,10 +48,11 @@ jobs:
               apt-get update
               apt-get install -y --no-install-recommends cargo rustc libgtk-4-dev libadwaita-1-dev ruby-dev libclang-dev pkg-config build-essential git ca-certificates dpkg-dev
             package: |
-              cargo install cargo-deb --locked
+              cargo install cargo-deb --version "~2.7" --locked
               ~/.cargo/bin/cargo-deb
+              ~/.cargo/bin/cargo-deb --variant core
               mkdir -p dist && cp target/debian/*.deb dist/
-          - name: Fedora (.rpm, Ruby 3.4)
+          - name: Fedora (.rpm, Ruby 4.0)
             image: fedora:latest
             setup: |
               dnf -y install rpm-build cargo rust gcc git xz 'pkgconfig(gtk4)' 'pkgconfig(libadwaita-1)' ruby-devel clang-devel desktop-file-utils systemd-rpm-macros
@@ -193,7 +194,7 @@ jobs:
           cargo build --release --locked --no-default-features --bin zchat-core
           cargo test --release --locked --no-default-features --lib
       - name: Client
-        continue-on-error: true # needs the phase-2 portability changes (tray, paths)
+        continue-on-error: true # not yet built on macOS by anyone
         run: |
           RUBY="$(brew --prefix ruby)/bin/ruby"
           LIBCLANG_PATH="$(brew --prefix llvm)/lib"
@@ -216,16 +217,23 @@ jobs:
   windows-core:
     name: Windows core (MSVC)
     runs-on: windows-latest
-    continue-on-error: true # Unix socket → named pipe is phase 2
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release --locked --no-default-features --bin zchat-core
+      - run: cargo test --release --locked --no-default-features --lib
+      - name: Smoke test (named pipe)
+        shell: pwsh
+        run: |
+          $p = Start-Process target\release\zchat-core.exe -ArgumentList serve -PassThru
+          Start-Sleep 3
+          target\release\zchat-core.exe status
+          Stop-Process $p
 
   windows:
     name: Windows ${{ matrix.sys }}
     runs-on: ${{ matrix.runner }}
-    continue-on-error: true # needs the phase-2 portability changes
+    continue-on-error: true # GUI not yet built on Windows by anyone
     strategy:
       fail-fast: false
       matrix:

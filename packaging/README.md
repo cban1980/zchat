@@ -29,7 +29,7 @@ Status legend: **verified** = built (and where noted installed/run) here; **unte
 | `netbsd/` | NetBSD pkgsrc (also pkgsrc on illumos/macOS) | untested; core cross-checks clean |
 | `illumos/` | OmniOS, OpenIndiana, SmartOS, Solaris 11 (SMF) | untested; core cross-checks clean for x86_64-unknown-illumos |
 | `macos/` | Homebrew formulas, `.app` bundle, LaunchAgent | untested; core cross-compiles for x86_64/aarch64-apple-darwin |
-| `windows/` | MSYS2 build, Inno Setup, Scoop, winget | core **builds** for x86_64-pc-windows-gnu (not run); GUI untested |
+| `windows/` | MSYS2 build, Inno Setup, Scoop, winget | core **verified** for x86_64-pc-windows-gnu (serve/status/attach under Wine); GUI and installers untested |
 | `bsd/gen-crates.sh` | regenerates the BSD crate lists from Cargo.lock | verified |
 
 Static cores for more Linux architectures (named `zchat-core-<uname -m>`, the scheme the client looks for): riscv64, ppc64le, loongarch64 (musl) and s390x (glibc 2.17) build with `cargo zigbuild` and were run under qemu-user (**verified**); see the `extra-arch-cores` job in platforms.yml.
@@ -187,7 +187,7 @@ packaging/windows/build-msys2.sh                 # → target/windows/zchat/ and
 iscc /DArch=x64 packaging\windows\zchat.iss      # per-user installer (no admin)
 ```
 
-The bundle carries the GTK DLLs, gdk-pixbuf loaders, compiled schemas, Adwaita icons and the Ruby standard library next to `bin/`. `scoop/zchat.json` and `winget/` manifests point at release assets (hashes to fill in on release). The client uses Windows' built-in OpenSSH (`ssh.exe`) to reach a core; "Set up core" needs a Unix server. A core on Windows listens on a per-user named pipe and `zchat-core install` adds a logon task — it builds but has not been run. No tray yet.
+The bundle carries the GTK DLLs, gdk-pixbuf loaders, compiled schemas, Adwaita icons and the Ruby standard library next to `bin/`. `scoop/zchat.json` and `winget/` manifests point at release assets (hashes to fill in on release). The client uses Windows' built-in OpenSSH (`ssh.exe`) to reach a core; "Set up core" needs a Unix server. A core on Windows listens on a per-user named pipe (owner-only DACL) and `zchat-core install` adds a logon task; serve/status/attach were run under Wine, `install` was not. No tray yet.
 
 ## Not supported
 
