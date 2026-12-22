@@ -341,17 +341,23 @@ pub fn command(link: &CoreLink, remote_cmd: &str, mux: Option<&Path>, tty: bool)
     if let Some(p) = mux {
         c.arg("-o").arg("ControlMaster=no").arg("-S").arg(p);
     }
-    c.arg(link.destination()).arg("--").arg(remote_cmd);
+    c.args(link.destination_args()).arg(remote_cmd);
     set_askpass_env(&mut c, link);
     c
 }
 
 /// Try logging in without any prompts and run `true` (to test a key).
 pub fn try_login(link: &CoreLink) -> Output {
+    if let Err(e) = link.validate() {
+        return Output {
+            ok: false,
+            out: vec![],
+            err: vec![e],
+        };
+    }
     let mut c = Command::new("ssh");
     c.args(link.ssh_options(false))
-        .arg(link.destination())
-        .arg("--")
+        .args(link.destination_args())
         .arg("true");
     run(c, None)
 }
@@ -377,6 +383,7 @@ impl Probe {
 /// (through the askpass dialog, or on the terminal with `tty`) and learns
 /// which login methods it accepts. Fails with plain-words advice.
 pub fn probe(link: &CoreLink, tty: bool) -> Result<Probe, String> {
+    link.validate()?;
     let mut c = Command::new("ssh");
     c.args(link.ssh_args.split_whitespace());
     let batch = if interactive() || tty {
@@ -398,8 +405,7 @@ pub fn probe(link: &CoreLink, tty: bool) -> Result<Probe, String> {
     c.arg("-T")
         .arg("-p")
         .arg(link.port.to_string())
-        .arg(link.destination())
-        .arg("--")
+        .args(link.destination_args())
         .arg("true");
     set_askpass_env(&mut c, link);
     let o = run(c, None);
@@ -571,9 +577,7 @@ impl Session {
     /// Log in (prompting as needed). `tty`: no askpass; ssh may prompt on the
     /// terminal. Fails with ssh's explained error.
     pub fn open(link: &CoreLink, tty: bool) -> Result<Session, String> {
-        if link.host.trim().is_empty() {
-            return Err("no SSH host set".into());
-        }
+        link.validate()?;
         let dir = runtime_dir().map_err(|e| format!("runtime dir: {e}"))?;
         let path = dir.join(format!(
             "ssh-{}-{}",
@@ -589,7 +593,7 @@ impl Session {
             .arg(&path)
             .arg("-o")
             .arg("ControlPersist=no")
-            .arg(link.destination());
+            .args(link.destination_args());
         set_askpass_env(&mut c, link);
         c.stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -648,7 +652,7 @@ impl Session {
             .arg(path)
             .arg("-O")
             .arg("check")
-            .arg(link.destination())
+            .args(link.destination_args())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -1014,6 +1018,25 @@ mod tests {
             std::fs::write(dir.join(f), "x").unwrap();
         }
         assert_eq!(keys_in(&dir), vec![dir.join("id_ed25519")]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn generates_a_private_key() {
+        if Command::new("ssh-keygen").arg("-?").output().is_err() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("zchat-kg-test-{}", random_hex(4)));
+        let key = dir.join("ssh").join("id_ed25519");
+        generate_key(&key).unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(key.parent().unwrap()), 0o700);
+        assert_eq!(mode(&key), 0o600);
+        let pubkey = public_key(&key).unwrap();
+        assert!(pubkey.starts_with("ssh-ed25519 "));
+        // Again: kept, not replaced.
+        generate_key(&key).unwrap();
+        assert_eq!(public_key(&key).unwrap(), pubkey);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
