@@ -1,6 +1,6 @@
 [package]
 name = "zchat"
-version = "0.2.7"
+version = "0.2.8"
 edition = "2021"
 rust-version = "1.85"
 description = "An XChat/HexChat-like IRC client with Ruby scripting, written in Rust with a GTK4 UI"

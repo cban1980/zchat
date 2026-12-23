@@ -56,6 +56,11 @@
     <content_attribute id="social-chat">intense</content_attribute>
   </content_rating>
   <releases>
+    <release version="0.2.8" date="2026-12-23">
+      <description>
+        <p>Scripts can show a popup over the chat view (Zchat.popup), one per buffer, which q or Esc closes, and can read what the bouncer replays when zchat attaches (the :backlog and :backlog_done events), for example to summarize what was said while zchat was closed.</p>
+      </description>
+    </release>
     <release version="0.2.7" date="2026-12-23">
       <description>
         <p>The chat view keeps following new messages: it no longer gets stuck above them after a scroll that never moved it. The "new messages" line is gone. Channels with long scrollback full of links print faster.</p>
