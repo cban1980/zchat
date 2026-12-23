@@ -23,7 +23,7 @@
 %{!?_metainfodir:%global _metainfodir %{_datadir}/metainfo}
 
 Name:           zchat
-Version:        0.2.8
+Version:        0.2.9
 Release:        1%{?dist}
 Summary:        XChat/HexChat-style IRC client with Ruby scripting
 License:        GPL-2.0-or-later
@@ -124,7 +124,7 @@ cargo test --release --offline --locked --no-default-features --lib
 %if %{with gui}
 %files
 %license LICENSE
-%doc README.md
+%doc README.md docs
 %{_bindir}/zchat
 %{_datadir}/applications/io.github.cban1980.zchat.desktop
 %{_datadir}/icons/hicolor/scalable/apps/io.github.cban1980.zchat.svg
@@ -142,6 +142,9 @@ cargo test --release --offline --locked --no-default-features --lib
 %{_unitdir}/zchat-core@.service
 
 %changelog
+* Thu Dec 24 2026 cban1980 - 0.2.9-1
+- Shorter README; the reference documentation moves to docs/ and is packaged
+
 * Wed Dec 23 2026 cban1980 - 0.2.8-1
 - Scripts: Zchat.popup, a card over the chat view that q or Esc closes
 - Scripts: :backlog and :backlog_done events for the bouncer's replay

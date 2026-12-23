@@ -56,6 +56,11 @@
     <content_attribute id="social-chat">intense</content_attribute>
   </content_rating>
   <releases>
+    <release version="0.2.9" date="2026-12-24">
+      <description>
+        <p>Documentation only: a shorter README, with the reference material in separate files that are now installed with the package.</p>
+      </description>
+    </release>
     <release version="0.2.8" date="2026-12-23">
       <description>
         <p>Scripts can show a popup over the chat view (Zchat.popup), one per buffer, which q or Esc closes, and can read what the bouncer replays when zchat attaches (the :backlog and :backlog_done events), for example to summarize what was said while zchat was closed.</p>

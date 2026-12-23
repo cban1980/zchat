@@ -54,6 +54,7 @@ install:
 	install -Dm644 data/icons/hicolor/symbolic/apps/$(APP_ID)-symbolic.svg \
 	  $(DESTDIR)$(DATADIR)/icons/hicolor/symbolic/apps/$(APP_ID)-symbolic.svg
 	install -Dm644 README.md $(DESTDIR)$(DATADIR)/doc/zchat/README.md
+	install -Dm644 -t $(DESTDIR)$(DATADIR)/doc/zchat/docs docs/*.md
 	install -Dm644 LICENSE $(DESTDIR)$(DATADIR)/licenses/zchat/LICENSE
 	@set -e; for s in data/scripts/*.rb; do \
 	  install -Dm644 $$s $(DESTDIR)$(DATADIR)/zchat/scripts/$${s##*/}; \

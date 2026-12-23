@@ -9,7 +9,7 @@
 # it, and `gh release download v$pkgver -p 'zchat-cores-*'` puts the cores
 # tarball next to this file, where makepkg uses it instead of downloading.
 pkgname=zchat
-pkgver=0.2.8
+pkgver=0.2.9
 pkgrel=1
 pkgdesc='XChat-style IRC client in Rust (GTK4/libadwaita) with Ruby scripting and an SSH bouncer core'
 arch=('x86_64' 'aarch64')
@@ -66,6 +66,7 @@ package() {
   install -Dm644 "data/icons/hicolor/symbolic/apps/$_app-symbolic.svg" \
     "$pkgdir/usr/share/icons/hicolor/symbolic/apps/$_app-symbolic.svg"
   install -Dm644 README.md "$pkgdir/usr/share/doc/zchat/README.md"
+  install -Dm644 -t "$pkgdir/usr/share/doc/zchat/docs" docs/*.md
   install -Dm644 packaging/README.md "$pkgdir/usr/share/doc/zchat/PACKAGING.md"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   local s
