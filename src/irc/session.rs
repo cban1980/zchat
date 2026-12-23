@@ -599,8 +599,10 @@ impl Session {
             "identify yourself",
             "please choose a different nick",
         ]) && self.is_me(&self.ns_nick())
-            && !self.ns_identified
         {
+            // Asked even though it accepted us before: services restarted or
+            // split and forgot us. Answer again (rate-limited).
+            self.ns_identified = false;
             self.ns_identify(false);
         }
     }
@@ -2008,9 +2010,9 @@ mod tests {
         assert!(sent(&s).is_empty(), "{:?}", sent(&s));
         feed(&mut s, &mut m, &[ask, ask]);
         assert_eq!(sent(&s), vec!["PRIVMSG NickServ :IDENTIFY me pw"]);
-        // Accepted: later prompts are ignored.
+        // Accepted, then services restart (or split) and ask again: within
+        // 20 s of the last IDENTIFY nothing is sent, after that it is.
         s.out_queue.clear();
-        s.ns_last_identify = None;
         feed(
             &mut s,
             &mut m,
@@ -2020,6 +2022,9 @@ mod tests {
             ],
         );
         assert!(sent(&s).is_empty(), "{:?}", sent(&s));
+        s.ns_last_identify = Some(Instant::now() - NS_IDENTIFY_GAP - Duration::from_secs(1));
+        feed(&mut s, &mut m, &[ask]);
+        assert_eq!(sent(&s), vec!["PRIVMSG NickServ :IDENTIFY me pw"]);
         // The notice still reaches the UI.
         assert!(s
             .events

@@ -144,6 +144,7 @@ cargo test --release --offline --locked --no-default-features --lib
 %changelog
 * Wed Dec 23 2026 cban1980 - 0.2.5-1
 - Channels open at their newest line also with a long backlog
+- Identify again when NickServ asks after a services split or restart
 
 * Wed Dec 23 2026 cban1980 - 0.2.4-1
 - NickServ identify built in, also done by the bouncer while detached
