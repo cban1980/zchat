@@ -380,11 +380,14 @@ pub(super) fn relayout_buflist(state: &Shared) {
             st.buffers.get(&st.current).map(|b| b.row.clone()),
         )
     };
+    // Rows only (a context menu's popover can be a child of the list too).
     let mut existing = Vec::new();
     let mut c = list.first_child();
     while let Some(w) = c {
         c = w.next_sibling();
-        existing.push(w);
+        if w.is::<gtk::ListBoxRow>() {
+            existing.push(w);
+        }
     }
     let same = existing.len() == rows.len()
         && existing

@@ -344,9 +344,7 @@ pub(in crate::ui) fn switch_to_key(state: &Shared, k: &str) {
 pub(in crate::ui) fn refresh_users(state: &Shared) {
     let st = state.borrow();
     let list = &st.w.user_list;
-    while let Some(child) = list.first_child() {
-        list.remove(&child);
-    }
+    crate::ui::clear_rows(list);
     let Some(b) = st.cur() else { return };
     let mut users: Vec<&String> = b.users.values().collect();
     users.sort_by_key(|u| (rank(u), strip_prefix(u).to_lowercase()));

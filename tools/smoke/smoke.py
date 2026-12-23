@@ -99,6 +99,10 @@ SCENARIOS = {
     "search": {"steps": [("/buffer #test", None, 0.3), ("/find hello", "search-find", 1.2)]},
     "urls": {"steps": [("/buffer #test", None, 0.3), ("/urls", "url-list", 1.2)]},
     "lastlog": {"steps": [("/buffer #test", None, 0.3), ("/lastlog alice", "lastlog", 1.2)]},
+    # Opening a query from a channel (the nick menu's "Query") rebuilds the member list.
+    "query": {"steps": [("/buffer #test", None, 0.5), ("/query alice", "query-alice", 1.2),
+                        ("/buffer #test", None, 0.5), ("/query bob", None, 0.8),
+                        ("/buffer #test", "query-back-to-channel", 1.0)]},
     "prefs-behavior": {"steps": [("/prefs behavior", "prefs-behavior", 1.2)]},
     "prefs-logging": {"steps": [("/prefs logging", "prefs-logging-scripts", 1.2)]},
     "prefs-menus": {"steps": [("/prefs menus", "prefs-menus", 1.2)]},
