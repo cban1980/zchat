@@ -1,0 +1,26 @@
+# Weekly update PRs. Workflows pin actions by commit SHA with a "# v4"
+# comment; Dependabot bumps both. Patch and minor updates arrive as one PR per
+# ecosystem, major ones separately so they get a proper look.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']
+        update-types: [minor, patch]
+    commit-message:
+      prefix: ci
+
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      cargo:
+        patterns: ['*']
+        update-types: [minor, patch]
+    commit-message:
+      prefix: deps
