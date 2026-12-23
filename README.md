@@ -72,7 +72,7 @@ The **client** is the GTK app; the **core** is the headless `zchat-core` bouncer
 | Fedora, RHEL-likes, openSUSE | ✓ (rpms built + GUI-tested on Fedora 45 and openSUSE Tumbleweed, Ruby 4.0) | ✓ | `.spec` (`zchat`, `zchat-core`) |
 | Alpine | ✓ (.apk built + GUI-tested on Alpine 3.25, Ruby 4.0) | ✓ (static musl; OpenRC service) | APKBUILD |
 | Void | ✓ (.xbps built + GUI-tested) | ✓ | xbps template (+ runit service) |
-| Gentoo | ◐ | ◐ | ebuild (`gui` USE flag) |
+| Gentoo | ✓ (ebuild emerged + GUI-tested in a stage3 container) | ✓ (OpenRC service) | ebuild (`gui` USE flag) |
 | NixOS / Nix | ◐ | ◐ | `flake.nix` (+ NixOS module for the core) |
 | Any Linux | ✓ AppImage, Flatpak (built + GUI-tested); ◐ Snap | ✓ static cores: x86_64, aarch64, armv7, riscv64, ppc64le, loongarch64; s390x (glibc ≥ 2.17) | AppImage script, Flatpak manifest, snapcraft.yaml |
 | Containers (Docker/Podman) | ✗ | ✓ (image built + run) | `Containerfile`, `compose.yaml` |
