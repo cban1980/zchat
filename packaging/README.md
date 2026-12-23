@@ -248,14 +248,14 @@ Most recipes build both and split them into two packages, so servers can install
 
 General build requirements: Rust ≥ 1.85, a C compiler; for the client also GTK ≥ 4.12, libadwaita ≥ 1.6, Ruby (MRI 3.3–4.0) with headers, libclang (bindgen for rb-sys), pkg-config. zchat links the libruby it was built against: rebuild on Ruby minor-version bumps. Where Ruby is installed under a versioned name (`ruby34` on the BSDs, keg-only on Homebrew) the recipes point `RUBY=` at it; `LIBCLANG_PATH=` likewise for libclang.
 
-Status legend: **verified** = built (and where noted installed/run) here; **untested** = written to the platform's conventions but never run on it. Only the Linux packages are built and tested for releases (`.github/workflows/release.yml`, or locally `tools/release/build.sh`): Arch, Debian, Fedora, openSUSE and Gentoo. The other recipes are kept but not built anywhere, so they may lag behind.
+Status legend: **verified** = built (and where noted installed/run) here; **untested** = written to the platform's conventions but never run on it. Only the Linux packages are built and tested for releases (`.github/workflows/release.yml`, or locally `tools/release/build.sh`): Arch, Debian, Fedora and openSUSE. The other recipes are kept but not built anywhere, so they may lag behind.
 
 | Directory | Platform | Status |
 |---|---|---|
 | `debian/` → `Cargo.toml` `[package.metadata.deb]` | Debian, Ubuntu, Mint, Crostini | **verified** (Debian 13, rustc 1.85, Ruby 3.3: both .debs built, installed, GUI smoke-tested) |
 | `rpm/` | Fedora, openSUSE, RHEL/EPEL | **verified** (Fedora 45 and openSUSE Tumbleweed, Ruby 4.0: built, installed, GUI smoke-tested); EPEL untested |
 | `alpine/` | Alpine | **verified** (Alpine 3.25, Ruby 4.0: `abuild -r`, installed, GUI smoke-tested) |
-| `gentoo/` | Gentoo | **verified** (release ebuild emerged in a Gentoo stage3 container, GUI smoke-tested) |
+| `gentoo/` | Gentoo | untested |
 | `void/` | Void Linux | **verified** (`xbps-src pkg`, installed, GUI smoke-tested) |
 | `nix/` + `/flake.nix` | Nix, NixOS | untested |
 | `appimage/` | any glibc Linux | **verified** (built on Debian 13, GUI smoke-tested on Fedora 45) |
