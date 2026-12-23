@@ -248,7 +248,7 @@ Most recipes build both and split them into two packages, so servers can install
 
 General build requirements: Rust ≥ 1.85, a C compiler; for the client also GTK ≥ 4.12, libadwaita ≥ 1.6, Ruby (MRI 3.3–4.0) with headers, libclang (bindgen for rb-sys), pkg-config. zchat links the libruby it was built against: rebuild on Ruby minor-version bumps. Where Ruby is installed under a versioned name (`ruby34` on the BSDs, keg-only on Homebrew) the recipes point `RUBY=` at it; `LIBCLANG_PATH=` likewise for libclang.
 
-Status legend: **verified** = built (and where noted installed/run) here; **untested** = written to the platform's conventions but never run on it. CI for most of them is in [`.github/workflows/platforms.yml`](../.github/workflows/platforms.yml).
+Status legend: **verified** = built (and where noted installed/run) here; **untested** = written to the platform's conventions but never run on it. Only the Linux packages are built and tested for releases (`.github/workflows/release.yml`, or locally `tools/release/build.sh`): Arch, Debian, Fedora, openSUSE, Alpine, Void, the tarball, AppImage and Flatpak. The other recipes are kept but not built anywhere, so they may lag behind.
 
 | Directory | Platform | Status |
 |---|---|---|
@@ -271,7 +271,7 @@ Status legend: **verified** = built (and where noted installed/run) here; **unte
 | `windows/` | MSYS2 build, Inno Setup, Scoop, winget | core **verified** for x86_64-pc-windows-gnu (serve/status/attach under Wine); GUI and installers untested |
 | `bsd/gen-crates.sh` | regenerates the BSD crate lists from Cargo.lock | verified |
 
-Static cores for more Linux architectures (named `zchat-core-<uname -m>`, see "Where the client looks for cores"): riscv64, ppc64le, loongarch64 (musl) and s390x (glibc 2.17) build with `cargo zigbuild` and were run under qemu-user (**verified**); see the `extra-arch-cores` job in platforms.yml.
+Static cores for more Linux architectures (named `zchat-core-<uname -m>`, see "Where the client looks for cores"): riscv64, ppc64le, loongarch64 (musl) and s390x (glibc 2.17) build with `cargo zigbuild` and were run under qemu-user (**verified**); they are built with the rest by `tools/release/cores.sh` and the `cores` job in release.yml.
 
 ---
 

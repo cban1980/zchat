@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build zchat-<arch>.AppImage with linuxdeploy + its GTK plugin.
 # Run on the OLDEST distro you want to support that still has libadwaita >= 1.6
-# (Debian 13 "trixie" is a good base; see the CI job in .github/workflows/platforms.yml).
+# (Debian 13 "trixie" is a good base; see the appimage job in .github/workflows/release.yml).
 #   packaging/appimage/build-appimage.sh            # from the repo root
 # Needs: cargo, gtk4/libadwaita/ruby dev packages, clang, curl, file, patchelf.
 set -eu
