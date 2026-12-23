@@ -35,7 +35,17 @@ const MAX_RECONNECT_DELAY: u64 = 300;
 pub async fn run(
     cmd_rx: async_channel::Receiver<NetCommand>,
     ui_tx: async_channel::Sender<NetEvent>,
+    identd: crate::config::Identd,
 ) {
+    if identd.enabled {
+        let tx = ui_tx.clone();
+        tokio::spawn(async move {
+            if let Err(e) = super::identd::serve(identd.port).await {
+                log::warn!("{e}");
+                let _ = tx.send((0, AppEvent::Error(e))).await;
+            }
+        });
+    }
     let mut sessions: HashMap<NetId, async_channel::Sender<ClientCommand>> = HashMap::new();
     let (done_tx, done_rx) = async_channel::unbounded::<NetId>();
     loop {
@@ -223,6 +233,13 @@ async fn connect_and_serve(
         .await;
 
     let tcp = open_tcp(params).await?;
+    // Through a proxy the server asks the proxy's machine, not this one.
+    let _ident = match (net.proxy, tcp.local_addr(), tcp.peer_addr()) {
+        (ProxyType::None, Ok(local), Ok(peer)) => {
+            Some(super::identd::register(local, peer, &params.username))
+        }
+        _ => None,
+    };
     let peer = tcp.peer_addr().map(|a| a.to_string()).unwrap_or_default();
     let via = match net.proxy {
         ProxyType::None => String::new(),
@@ -626,7 +643,11 @@ mod tests {
         };
         let (cmd_tx, cmd_rx) = async_channel::unbounded::<NetCommand>();
         let (ui_tx, ui_rx) = async_channel::unbounded::<NetEvent>();
-        let task = tokio::spawn(run(cmd_rx, ui_tx));
+        let identd = crate::config::Identd {
+            enabled: false,
+            ..Default::default()
+        };
+        let task = tokio::spawn(run(cmd_rx, ui_tx, identd));
         let p = ConnectParams::new(&Config::default(), &net);
         cmd_tx.send((7, ClientCommand::Connect(p))).await.unwrap();
         let (id, ev) = tokio::time::timeout(Duration::from_secs(5), ui_rx.recv())
@@ -675,7 +696,11 @@ mod tests {
         params.nick = "me".into();
         let (cmd_tx, cmd_rx) = async_channel::unbounded();
         let (ev_tx, ev_rx) = async_channel::unbounded();
-        tokio::spawn(run(cmd_rx, ev_tx));
+        let identd = crate::config::Identd {
+            enabled: false,
+            ..Default::default()
+        };
+        tokio::spawn(run(cmd_rx, ev_tx, identd));
         cmd_tx
             .send((1, ClientCommand::Connect(params)))
             .await

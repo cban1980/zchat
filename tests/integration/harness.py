@@ -77,6 +77,8 @@ def config_toml(identity=None, behavior=None, networks=(), extra="") -> str:
         parts.append("[identity]\n" + "".join(f"{k} = {toml_value(v)}\n" for k, v in identity.items()))
     if behavior:
         parts.append("[behavior]\n" + "".join(f"{k} = {toml_value(v)}\n" for k, v in behavior.items()))
+    # Port 113 needs permission; identd has its own unit and smoke tests.
+    parts.append("[identd]\nenabled = false\n")
     if extra:
         parts.append(extra)
     parts += [network_toml(n) for n in networks]

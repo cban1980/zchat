@@ -916,7 +916,7 @@ impl Default for Behavior {
     fn default() -> Self {
         Self {
             autoconnect: false,
-            default_network: "Libera.Chat".into(),
+            default_network: "IRCnet".into(),
             show_joins_parts: true,
             show_quits: true,
             show_nick_changes: true,
@@ -1324,6 +1324,8 @@ pub struct Config {
     pub menus: Menus,
     pub networks: Vec<Network>,
     pub core: CoreLink,
+    /// The built-in ident server.
+    pub identd: Identd,
     /// Client-only interface settings (see [`crate::interface`]).
     pub interface: crate::interface::Interface,
 }
@@ -1338,18 +1340,66 @@ impl Default for Config {
             scripting: Scripting::default(),
             menus: Menus::default(),
             core: CoreLink::default(),
+            identd: Identd::default(),
             interface: Default::default(),
-            networks: vec![
-                Network::default(),
-                Network {
-                    name: "OFTC".into(),
-                    servers: vec![ServerAddr::new("irc.oftc.net", 6697, true)],
-                    autojoin: vec![],
-                    ..Network::default()
-                },
-            ],
+            networks: preset_networks(),
         }
     }
+}
+
+/// The ident server (RFC 1413) that answers IRC servers' "who is this
+/// connection?" for zchat's own connections. See [`crate::irc::identd`].
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Identd {
+    pub enabled: bool,
+    /// 113 is what servers ask; ports below 1024 need permission on Linux.
+    pub port: u16,
+}
+
+impl Default for Identd {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            port: 113,
+        }
+    }
+}
+
+/// The networks a new configuration starts with, and the presets in the
+/// Network List: IRCnet and EFnet with their Swedish servers first (plain
+/// port 6667: their TLS certificates are self-signed or don't match), then
+/// the network's own address; DALnet over TLS.
+pub fn preset_networks() -> Vec<Network> {
+    let plain = |h: &str| ServerAddr::new(h, 6667, false);
+    vec![
+        Network {
+            name: "IRCnet".into(),
+            servers: vec![
+                plain("irc.swepipe.net"),
+                plain("irc.swipnet.se"),
+                plain("open.ircnet.net"),
+            ],
+            autojoin: vec!["#linux.se".into(), "#isp".into()],
+            ..Network::default()
+        },
+        Network {
+            name: "EFnet".into(),
+            servers: vec![
+                plain("irc.swepipe.se"),
+                plain("irc.du.se"),
+                plain("irc.efnet.org"),
+            ],
+            autojoin: vec!["#gunnit".into(), "#slayradio".into()],
+            ..Network::default()
+        },
+        Network {
+            name: "DALnet".into(),
+            servers: vec![ServerAddr::new("irc.dal.net", 6697, true)],
+            autojoin: vec![],
+            ..Network::default()
+        },
+    ]
 }
 
 impl Config {
@@ -1403,6 +1453,35 @@ impl Config {
         }
         let (old, new) = Self::scripts_dirs();
         move_dir_once(&old, &new)
+    }
+
+    /// Add the preset network `name` (see [`preset_networks`]). A network of
+    /// that name without servers gets the preset's servers (and channels,
+    /// if it has none); one with servers is left alone. Returns its index.
+    pub fn add_preset(&mut self, name: &str) -> Option<usize> {
+        let preset = preset_networks()
+            .into_iter()
+            .find(|p| p.name.eq_ignore_ascii_case(name))?;
+        match self
+            .networks
+            .iter()
+            .position(|n| n.name.eq_ignore_ascii_case(name))
+        {
+            Some(i) => {
+                let n = &mut self.networks[i];
+                if n.servers.is_empty() {
+                    n.servers = preset.servers;
+                    if n.autojoin.is_empty() {
+                        n.autojoin = preset.autojoin;
+                    }
+                }
+                Some(i)
+            }
+            None => {
+                self.networks.push(preset);
+                Some(self.networks.len() - 1)
+            }
+        }
     }
 
     pub fn network(&self, name: &str) -> Option<&Network> {
@@ -1573,6 +1652,46 @@ fn move_dir_once(old: &std::path::Path, new: &std::path::Path) -> Option<Result<
 mod tests {
     use super::*;
 
+    #[test]
+    fn presets_and_adding_them() {
+        let cfg = Config::default();
+        let names: Vec<_> = cfg.networks.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, ["IRCnet", "EFnet", "DALnet"]);
+        assert_eq!(cfg.behavior.default_network, "IRCnet");
+        let efnet = &cfg.networks[1];
+        assert_eq!(efnet.autojoin, ["#gunnit", "#slayradio"]);
+        assert_eq!(efnet.servers[0].host, "irc.swepipe.se");
+        assert_eq!(cfg.networks[0].autojoin, ["#linux.se", "#isp"]);
+        assert!(cfg.networks.iter().all(|n| !n.servers.is_empty()));
+
+        // A DALnet saved without servers gets the preset's; one with servers
+        // is left alone; a missing one is added.
+        let mut c = Config {
+            networks: vec![
+                Network {
+                    name: "dalnet".into(),
+                    servers: vec![],
+                    autojoin: vec!["#mine".into()],
+                    ..Network::default()
+                },
+                Network {
+                    name: "EFnet".into(),
+                    servers: vec![ServerAddr::new("irc.example.org", 6667, false)],
+                    autojoin: vec![],
+                    ..Network::default()
+                },
+            ],
+            ..Config::default()
+        };
+        assert_eq!(c.add_preset("DALnet"), Some(0));
+        assert_eq!(c.networks[0].servers[0].host, "irc.dal.net");
+        assert_eq!(c.networks[0].autojoin, ["#mine"]);
+        assert_eq!(c.add_preset("efnet"), Some(1));
+        assert_eq!(c.networks[1].servers[0].host, "irc.example.org");
+        assert_eq!(c.add_preset("IRCnet"), Some(2));
+        assert_eq!(c.add_preset("nope"), None);
+    }
+
     #[cfg(feature = "gui")]
     #[test]
     fn scripts_folder_moves_once() {
@@ -1666,8 +1785,8 @@ mod tests {
         let s = toml::to_string_pretty(&cfg).unwrap();
         assert!(!s.contains("realname = \"\"") || s.contains("[identity]"));
         assert_eq!(
-            cfg.network("irc.libera.chat").map(|n| n.name.as_str()),
-            Some("Libera.Chat")
+            cfg.network("irc.swepipe.se").map(|n| n.name.as_str()),
+            Some("EFnet")
         );
     }
 

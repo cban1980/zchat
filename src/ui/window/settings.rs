@@ -135,6 +135,7 @@ pub(in crate::ui) fn apply_config(state: &Shared, engine: &Engine, new: Config) 
         || old.scripting.backend != new.scripting.backend
         || old.scripting.ruby != new.scripting.ruby
         || old.behavior.tray_icon != new.behavior.tray_icon
+        || old.identd != new.identd
     {
         toast(state, "Some changes take effect after restarting zchat");
     } else if old.scripting.directory != new.scripting.directory && engine.borrow().is_some() {

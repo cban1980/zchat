@@ -136,6 +136,7 @@ cargo test --release --offline --locked --no-default-features --lib
 - Ship the static bouncer cores for all seven server architectures
 - Scripts follow the scripts folder (~/.local/share/zchat/scripts)
 - Fix the repeating update-core notice; do not retry networks without servers
+- Preset networks IRCnet, EFnet and DALnet; built-in identd
 
 * Tue Dec 22 2026 cban1980 - 0.2.1-1
 - Fix embedded Ruby crash on Ruby 4.0; require rubygem(json)

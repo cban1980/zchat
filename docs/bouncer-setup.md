@@ -145,6 +145,10 @@ then attaches to the core instead of connecting to IRC itself.
   Preferences → Bouncer. zchat restarts and connects by itself. The core keeps
   running until you stop it.
 
+### Ident
+
+The IRC connections leave from the server, so IRC servers send their ident query (port 113) to the server, and the bouncer's built-in ident server answers it, not zchat on your computer. It uses `[identd]` in the bouncer's own config (`~/.config/zchat-core/config.toml` on the server; on by default, port 113). To let a normal user open port 113 there, run `sudo sysctl net.ipv4.ip_unprivileged_port_start=113` on the server (put it in `/etc/sysctl.d/` to keep it) and restart the bouncer; otherwise the bouncer log says it can't listen and IRC works without ident.
+
 ## Troubleshooting
 
 | Message | What to do |

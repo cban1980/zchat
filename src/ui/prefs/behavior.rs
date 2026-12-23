@@ -14,6 +14,7 @@ pub(in crate::ui) fn behavior_page(cfg: &Cfg) -> adw::PreferencesPage {
     page.add(&away_group(cfg));
 
     page.add(&servers_group(cfg));
+    page.add(&identd_group(cfg));
 
     page.add(&ctcp_group(cfg));
 
@@ -69,6 +70,27 @@ fn servers_group(cfg: &Cfg) -> adw::PreferencesGroup {
         g!(behavior.save_adhoc_servers),
     ));
     servers
+}
+
+fn identd_group(cfg: &Cfg) -> adw::PreferencesGroup {
+    let g = group(
+        "Ident server",
+        Some("Answers IRC servers' ident queries for zchat's own connections, so you show up as user instead of ~user. In bouncer mode the bouncer answers instead. Takes effect after restarting zchat."),
+    );
+    g.add(&switch_row(
+        cfg,
+        "Built-in identd",
+        Some("Port 113 needs permission on Linux; zchat says how if it can't open it"),
+        g!(identd.enabled),
+    ));
+    g.add(&spin_row(
+        cfg,
+        "Port",
+        Some("113, or a higher port that your firewall redirects 113 to"),
+        (1.0, 65535.0, 1.0),
+        g!(identd.port),
+    ));
+    g
 }
 
 fn ctcp_group(cfg: &Cfg) -> adw::PreferencesGroup {

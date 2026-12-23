@@ -121,6 +121,35 @@ zchat can be connected to several networks at the same time. The sidebar groups 
 
 `Ctrl+Shift+S` opens the **Network List**, where networks are added and edited.
 
+### Preset networks
+
+A new configuration starts with three networks, IRCnet first as the default:
+
+| Network | Servers (tried in order) | Joins |
+|---|---|---|
+| IRCnet | irc.swepipe.net, irc.swipnet.se (Sweden), open.ircnet.net — port 6667 | #linux.se, #isp |
+| EFnet | irc.swepipe.se, irc.du.se (Sweden), irc.efnet.org — port 6667 | #gunnit, #slayradio |
+| DALnet | irc.dal.net:6697 (TLS) | |
+
+The Swedish IRCnet and EFnet servers use plain port 6667 because their TLS certificates are self-signed or name another host; switch a server to TLS with **TOFU** verification in its network settings if you want encryption. Existing configurations are not changed: add a preset with the list button next to **+** in the Network List. A network of the same name without servers gets the preset's servers; one with servers is left alone.
+
+### Ident server
+
+zchat has a built-in ident server (RFC 1413), on by default (`[identd] enabled`, `port`). IRC servers ask it which user owns the connection, and show you as `user` instead of `~user`; some IRCnet servers refuse clients without ident. It answers only for zchat's own IRC connections (not those through a proxy), and only to the server at the other end; every other query gets `NO-USER`. In bouncer mode the bouncer answers instead, with the same settings in its own config.
+
+Port 113 needs permission on Linux. When zchat can't open it, it says so in the status buffer and goes on without ident. Two ways to allow it:
+
+```sh
+# let normal users open ports from 113 up (lasts until reboot; put it in /etc/sysctl.d/ to keep it)
+sudo sysctl net.ipv4.ip_unprivileged_port_start=113
+# or: set [identd] port = 1113 and redirect 113 to it
+sudo nft add table ip nat
+sudo nft add chain ip nat prerouting '{ type nat hook prerouting priority -100; }'
+sudo nft add rule ip nat prerouting tcp dport 113 redirect to :1113
+```
+
+Behind a home router, port 113 must also be forwarded to the computer running zchat (or the bouncer), or the server's query never arrives. Turn identd off if oidentd or another ident server already runs.
+
 ### Server list and failover
 
 Each network has an ordered list of servers, written as `[[networks.servers]]` tables (`host`, `port`, `tls`, optional `password` for `PASS`). They are tried in order; on reconnect zchat moves on to the next one. A host connected ad hoc with `/server <host>` is saved to the list of the matching network (or a new one) when `behavior.save_adhoc_servers` is on (the default).

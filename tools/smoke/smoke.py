@@ -32,6 +32,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import signal
 import subprocess
 import sys
@@ -176,7 +177,8 @@ def toml_value(v):
     raise TypeError(v)
 
 
-def zchat_config(sb: Path, alpha_port: int, beta_port: int, beta_host: str, over: dict) -> str:
+def zchat_config(sb: Path, alpha_port: int, beta_port: int, beta_host: str, over: dict,
+                 identd_port: int = 0) -> str:
     appearance = {"theme": "dark"}
     appearance.update(over.get("appearance", {}))
     layout = over.get("layout", {})
@@ -196,12 +198,32 @@ def zchat_config(sb: Path, alpha_port: int, beta_port: int, beta_host: str, over
     scripting.update(over.get("scripting", {}))
     out.append("\n[scripting]")
     out += [f"{k} = {toml_value(v)}" for k, v in scripting.items()]
+    # Port 113 needs permission: the built-in identd listens on a free port.
+    out += ["\n[identd]", f"enabled = {toml_value(identd_port > 0)}", f"port = {identd_port or 113}"]
     for name, port, host, chans in (("alpha", alpha_port, "127.0.0.1", ["#test", "#second"]),
                                     ("beta", beta_port, beta_host, ["#beta"])):
         out += ["\n[[networks]]", f'name = "{name}"', "autoconnect = true", "auto_reconnect = false",
                 "autojoin_delay_secs = 0", f"autojoin = {toml_value(chans)}",
                 "[[networks.servers]]", f'host = "{host}"', f"port = {port}", "tls = false"]
     return "\n".join(out) + "\n"
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def ident_query(port: int, ours: int, theirs: int):
+    """Ask the identd on localhost about the connection ours -> theirs."""
+    for _ in range(50):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
+                s.sendall(f"{ours}, {theirs}\r\n".encode())
+                return s.makefile().readline().strip()
+        except OSError:
+            time.sleep(0.1)
+    return None
 
 
 BROWSERS = ("microsoft-edge-stable", "microsoft-edge", "chromium", "chromium-browser", "google-chrome-stable",
@@ -336,7 +358,8 @@ class Runner:
             beta_host = "127.0.0.1"
         beta = irc.add_network("beta", [(beta_host, 0, False)], channels=CHANNELS_B)
         irc.start()
-        cfg = zchat_config(sb, alpha.ports[0], beta.ports[0], beta_host, sc.get("config", {}))
+        identd_port = free_port()
+        cfg = zchat_config(sb, alpha.ports[0], beta.ports[0], beta_host, sc.get("config", {}), identd_port)
         (sb / "config" / "zchat" / "config.toml").write_text(cfg)
 
         env = dict(os.environ)
@@ -387,8 +410,14 @@ class Runner:
         ours = {proc.pid}
         try:
             # Wait for IRC registration + autojoin on both networks.
-            alpha.wait_registered(timeout=25)
+            conn = alpha.wait_registered(timeout=25)
             alpha.wait_sent(r"^JOIN .*#test", timeout=10)
+            # The built-in identd names zchat's own connection, as a server would ask.
+            ident = ident_query(identd_port, conn.addr[1], alpha.ports[0])
+            res["acks"]["identd"] = ident
+            if not ident or "USERID : UNIX : zqu" not in ident:
+                res["status"] = "fail"
+                res["notes"].append(f"identd answered {ident!r}")
             try:
                 beta.wait_registered(timeout=10)
             except AssertionError as e:
