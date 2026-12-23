@@ -23,7 +23,7 @@
 %{!?_metainfodir:%global _metainfodir %{_datadir}/metainfo}
 
 Name:           zchat
-Version:        0.2.4
+Version:        0.2.5
 Release:        1%{?dist}
 Summary:        XChat/HexChat-style IRC client with Ruby scripting
 License:        GPL-2.0-or-later
@@ -142,6 +142,9 @@ cargo test --release --offline --locked --no-default-features --lib
 %{_unitdir}/zchat-core@.service
 
 %changelog
+* Wed Dec 23 2026 cban1980 - 0.2.5-1
+- Channels open at their newest line also with a long backlog
+
 * Wed Dec 23 2026 cban1980 - 0.2.4-1
 - NickServ identify built in, also done by the bouncer while detached
 - dalnet services script; masked password script options

@@ -1,6 +1,6 @@
 PORTNAME=	zchat
 DISTVERSIONPREFIX=	v
-DISTVERSION=	0.2.4
+DISTVERSION=	0.2.5
 CATEGORIES=	net-im irc
 
 MAINTAINER=	cban1980@users.noreply.github.com
