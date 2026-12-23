@@ -769,7 +769,13 @@ pub(super) fn on_welcome(state: &Shared, w: &crate::core::proto::Welcome) {
                         Ok(_) => "Core updated — reattaching".to_string(),
                         Err(e) => format!("Core update failed: {e}"),
                     };
-                    toasts.add_toast(adw::Toast::builder().title(msg).timeout(6).build());
+                    // The error may quote the server's output: not markup.
+                    toasts.add_toast(
+                        adw::Toast::builder()
+                            .title(super::esc(&msg))
+                            .timeout(6)
+                            .build(),
+                    );
                 },
             );
         });
@@ -778,7 +784,7 @@ pub(super) fn on_welcome(state: &Shared, w: &crate::core::proto::Welcome) {
     let t = adw::Toast::builder()
         .title(format!(
             "The bouncer runs zchat-core {}, this is zchat {mine}",
-            w.core_version
+            super::esc(&w.core_version)
         ))
         .button_label("Update Core")
         .action_name("win.core-update")
@@ -1484,7 +1490,12 @@ fn connect_worker(
 }
 
 fn info_row(title: &str) -> adw::ActionRow {
-    let r = adw::ActionRow::builder().title(title).build();
+    // Subtitles show what the server reported (user, arch, versions): text,
+    // not Pango markup.
+    let r = adw::ActionRow::builder()
+        .title(title)
+        .use_markup(false)
+        .build();
     r.add_css_class("property");
     r
 }
@@ -1512,7 +1523,8 @@ fn install_page(w: &Rc<Wizard>) -> adw::NavigationPage {
         .description("Without “lingering”, systemd stops your services when you log out of the server. Enabling it needs root — run this there, then press Check Again:")
         .visible(false)
         .build();
-    let cmd_row = adw::ActionRow::new();
+    // A shell command (with the server's user name), copied verbatim.
+    let cmd_row = adw::ActionRow::builder().use_markup(false).build();
     cmd_row.add_css_class("monospace");
     let copy = gtk::Button::from_icon_name("edit-copy-symbolic");
     copy.set_valign(gtk::Align::Center);
