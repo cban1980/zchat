@@ -56,6 +56,11 @@
     <content_attribute id="social-chat">intense</content_attribute>
   </content_rating>
   <releases>
+    <release version="0.2.3" date="2026-12-23">
+      <description>
+        <p>Fixes zchat freezing when opening a query from the member list's right-click menu. The IRCnet and EFnet presets list only servers that accept clients from Sweden.</p>
+      </description>
+    </release>
     <release version="0.2.2" date="2026-12-23">
       <description>
         <p>New configurations start with IRCnet, EFnet (both with Swedish servers) and DALnet, and the Network List can add them to existing ones. A built-in ident server answers IRC servers' ident queries. Scripts load, reload and unload by themselves as you add, save and delete files in the scripts folder, which is now ~/.local/share/zchat/scripts. Every Linux package now includes the bouncer for all seven server architectures, so the bouncer setup assistant works from any of them. Fixes the bouncer update notice that came back on every reattach, and a network saved without a server address being retried forever.</p>

@@ -61,7 +61,7 @@ plain `cargo build --release --no-default-features --bin zchat-core --target
 with binfmt runs them directly (`target/cores/zchat-core-aarch64 version`).
 
 `zchat --version` and `zchat-core version` print the same string: the Cargo
-version plus the git commit (`0.2.2 (1a2b3c4)`). Builds without `.git` can
+version plus the git commit (`0.2.3 (1a2b3c4)`). Builds without `.git` can
 set `ZCHAT_GIT_HASH`.
 
 ## Generic Linux (Makefile, tarball)
@@ -86,7 +86,7 @@ symbolic icons, README, LICENSE and the example scripts in
 The release tarball is the same tree plus `install.sh`:
 
 ```sh
-tar xf zchat-0.2.2-linux-x86_64.tar.gz && cd zchat-0.2.2-linux-x86_64
+tar xf zchat-0.2.3-linux-x86_64.tar.gz && cd zchat-0.2.3-linux-x86_64
 ./install.sh                 # ~/.local (as root: /usr/local); --prefix DIR; --uninstall
 ```
 
@@ -99,7 +99,7 @@ release builds, which are made on Arch) and openssh.
 
 ```sh
 cd packaging/arch
-gh release download v0.2.2 -R cban1980/zchat -p 'zchat-cores-*'   # while the repo is private
+gh release download v0.2.3 -R cban1980/zchat -p 'zchat-cores-*'   # while the repo is private
 makepkg -si
 ```
 

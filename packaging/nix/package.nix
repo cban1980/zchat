@@ -12,7 +12,7 @@
 
 rustPlatform.buildRustPackage {
   pname = if gui then "zchat" else "zchat-core";
-  version = "0.2.2";
+  version = "0.2.3";
 
   src = lib.cleanSourceWith {
     src = ../..;

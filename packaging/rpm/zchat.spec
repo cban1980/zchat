@@ -23,7 +23,7 @@
 %{!?_metainfodir:%global _metainfodir %{_datadir}/metainfo}
 
 Name:           zchat
-Version:        0.2.2
+Version:        0.2.3
 Release:        1%{?dist}
 Summary:        XChat/HexChat-style IRC client with Ruby scripting
 License:        GPL-2.0-or-later
@@ -142,6 +142,10 @@ cargo test --release --offline --locked --no-default-features --lib
 %{_unitdir}/zchat-core@.service
 
 %changelog
+* Wed Dec 23 2026 cban1980 - 0.2.3-1
+- Fix the GUI hanging on Query from the member list's nick menu
+- Preset servers that accept clients from Sweden
+
 * Wed Dec 23 2026 cban1980 - 0.2.2-1
 - Ship the static bouncer cores for all seven server architectures
 - Scripts follow the scripts folder (~/.local/share/zchat/scripts)
