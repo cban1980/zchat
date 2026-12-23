@@ -194,7 +194,7 @@ fn core_target(uname_m: &str) -> Option<(&'static str, &'static str)> {
 
 /// Where to find a zchat-core binary to upload for a server whose `uname -m`
 /// is `arch`: an explicit override, the packaged static builds
-/// (`<prefix>/lib/zchat/zchat-core-<x86_64|aarch64|armv7>`), or a dev build.
+/// (`<prefix>/lib/zchat/zchat-core-<arch>`), or a dev build.
 /// See packaging/README.md for the search order.
 fn find_core_binary(arch: &str) -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("ZCHAT_CORE_BINARY")
@@ -235,7 +235,7 @@ fn find_core_binary(arch: &str) -> Option<PathBuf> {
 fn no_build_message(arch: &str) -> String {
     match core_target(arch) {
         Some((_, triple)) => format!(
-            "No zchat-core build for {arch} found. Download zchat-core-<version>-linux-{arch} from the zchat release page, or use the release tarball or Flatpak (they ship static cores for every arch in lib/zchat), or build one (cargo build --release --target {triple} --no-default-features --bin zchat-core) and set ZCHAT_CORE_BINARY to it."
+            "No zchat-core build for {arch} found. zchat's packages put one in /usr/lib/zchat; if yours didn't, download zchat-core-<version>-linux-{arch} from the zchat release page, or build one (cargo build --release --target {triple} --no-default-features --bin zchat-core), and set ZCHAT_CORE_BINARY to it."
         ),
         None => format!(
             "zchat has no core build for {arch} servers (supported: x86_64, aarch64, armv7, riscv64, ppc64le, loongarch64, s390x). Build zchat-core on the server or cross-compile it, and set ZCHAT_CORE_BINARY to it."

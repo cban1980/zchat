@@ -1,63 +1,46 @@
 # Maintainer: cban1980
 #
-# Builds the client plus static bouncer cores for every server architecture
-# the toolchain can target: x86_64 (rust-musl) and aarch64 (rust-aarch64-musl),
-# armv7 when the toolchain has armv7-unknown-linux-musleabihf (rustup:
-# `rustup target add armv7-unknown-linux-musleabihf`; Arch has no package
-# for it). zchat links libruby: rebuild after a ruby soname bump.
-pkgname=zchat-git
-pkgver=0.2.1.r0.g0000000
+# zchat at a release tag, plus the static bouncer cores (x86_64, aarch64,
+# armv7, riscv64, ppc64le, loongarch64, s390x) that its setup assistant
+# uploads to servers, from the release's zchat-cores tarball. zchat links
+# libruby: rebuild after a ruby soname bump.
+#
+# The repository is private for now: with `gh auth setup-git` git can clone
+# it, and `gh release download v$pkgver -p 'zchat-cores-*'` puts the cores
+# tarball next to this file, where makepkg uses it instead of downloading.
+pkgname=zchat
+pkgver=0.2.2
 pkgrel=1
 pkgdesc='XChat-style IRC client in Rust (GTK4/libadwaita) with Ruby scripting and an SSH bouncer core'
 arch=('x86_64' 'aarch64')
 url='https://github.com/cban1980/zchat'
 license=('GPL-2.0-or-later')
 depends=('gtk4' 'libadwaita' 'ruby' 'openssh' 'hicolor-icon-theme')
-makedepends=('rust' 'clang' 'lld' 'git' 'pkgconf')
-makedepends_x86_64=('rust-musl' 'rust-aarch64-musl')
-provides=('zchat')
-conflicts=('zchat')
-# !debug: the cores are stripped already, and makepkg can't split foreign-arch ones.
+makedepends=('rust' 'clang' 'git' 'pkgconf')
+provides=('zchat-core')
+conflicts=('zchat-git' 'zchat-core')
+replaces=('zchat-git')
+# !debug: makepkg can't split debug info out of the other machines' cores.
 options=('!lto' '!debug')
-source=("git+https://github.com/cban1980/zchat.git")
-sha256sums=('SKIP')
+source=("zchat::git+$url.git#tag=v$pkgver"
+        "$url/releases/download/v$pkgver/zchat-cores-$pkgver-linux.tar.gz")
+# Run updpkgsums once the release exists.
+sha256sums=('SKIP'
+            'SKIP')
 
 _app=io.github.cban1980.zchat
-
-pkgver() {
-  cd zchat
-  # Without tags, git describe fails; pipefail makes that reach the ||.
-  (set -o pipefail; git describe --long --tags 2>/dev/null | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g') ||
-    printf '0.2.1.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
-}
-
-# Core arches whose Rust std is installed (the native one is required).
-_core_arches() {
-  local a t
-  for a in x86_64 aarch64 armv7; do
-    case $a in
-      x86_64) t=x86_64-unknown-linux-musl ;;
-      aarch64) t=aarch64-unknown-linux-musl ;;
-      armv7) t=armv7-unknown-linux-musleabihf ;;
-    esac
-    if [[ $a == "$CARCH" ]] || compgen -G "$(rustc --print sysroot)/lib/rustlib/$t/lib/libstd-*" >/dev/null; then
-      printf '%s ' "$a"
-    fi
-  done
-}
 
 prepare() {
   cd zchat
   export RUSTUP_TOOLCHAIN=stable
-  cargo fetch --locked
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/^host: //p')"
 }
 
 build() {
   cd zchat
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
-  cargo build --release --frozen --bin zchat
-  CARGO_FLAGS=--frozen packaging/build-cores.sh $(_core_arches)
+  cargo build --release --frozen
 }
 
 check() {
@@ -70,11 +53,12 @@ check() {
 package() {
   cd zchat
   install -Dm755 target/release/zchat "$pkgdir/usr/bin/zchat"
+  install -Dm755 target/release/zchat-core "$pkgdir/usr/bin/zchat-core"
+  install -Dm644 packaging/systemd/zchat-core@.service "$pkgdir/usr/lib/systemd/system/zchat-core@.service"
   local core
-  for core in target/cores/zchat-core-*; do
+  for core in "$srcdir/zchat-cores-$pkgver"/zchat-core-*; do
     install -Dm755 "$core" "$pkgdir/usr/lib/zchat/${core##*/}"
   done
-  ln -s "/usr/lib/zchat/zchat-core-$CARCH" "$pkgdir/usr/bin/zchat-core"
   install -Dm644 "data/$_app.desktop" "$pkgdir/usr/share/applications/$_app.desktop"
   install -Dm644 "data/$_app.metainfo.xml" "$pkgdir/usr/share/metainfo/$_app.metainfo.xml"
   install -Dm644 "data/icons/hicolor/scalable/apps/$_app.svg" \

@@ -13,8 +13,19 @@ zchat is two programs:
   | `x86_64` | `zchat-core-x86_64` | `x86_64-unknown-linux-musl` |
   | `aarch64` / `arm64` (Raspberry Pi 3/4/5 with a 64-bit OS) | `zchat-core-aarch64` | `aarch64-unknown-linux-musl` |
   | `armv7l` / `armv8l` (Raspberry Pi 2/3/4 with a 32-bit OS) | `zchat-core-armv7` | `armv7-unknown-linux-musleabihf` |
+  | `riscv64` | `zchat-core-riscv64` | `riscv64gc-unknown-linux-musl` (cargo zigbuild) |
+  | `ppc64le` | `zchat-core-ppc64le` | `powerpc64le-unknown-linux-musl` (cargo zigbuild) |
+  | `loongarch64` | `zchat-core-loongarch64` | `loongarch64-unknown-linux-musl` (cargo zigbuild) |
+  | `s390x` | `zchat-core-s390x` | `s390x-unknown-linux-gnu.2.17` (cargo zigbuild; glibc ≥ 2.17) |
 
   ARMv6 (Pi 1, Pi Zero) is not covered.
+
+  Each release has all seven in **`zchat-cores-<ver>-linux.tar.gz`**
+  (`zchat-cores-<ver>/zchat-core-<arch>`, plus `SHA256SUMS`; made with `make
+  cores cores-dist`). The distro recipes take the cores from it, since few
+  distro toolchains can build them all, and install them into
+  `/usr/lib/zchat/` in the client package. Their own `zchat-core` package
+  is built from source for the host.
 
 ## Where the client looks for cores
 
@@ -50,7 +61,7 @@ plain `cargo build --release --no-default-features --bin zchat-core --target
 with binfmt runs them directly (`target/cores/zchat-core-aarch64 version`).
 
 `zchat --version` and `zchat-core version` print the same string: the Cargo
-version plus the git commit (`0.2.1 (1a2b3c4)`). Builds without `.git` can
+version plus the git commit (`0.2.2 (1a2b3c4)`). Builds without `.git` can
 set `ZCHAT_GIT_HASH`.
 
 ## Generic Linux (Makefile, tarball)
@@ -75,7 +86,7 @@ symbolic icons, README, LICENSE and the example scripts in
 The release tarball is the same tree plus `install.sh`:
 
 ```sh
-tar xf zchat-0.2.1-linux-x86_64.tar.gz && cd zchat-0.2.1-linux-x86_64
+tar xf zchat-0.2.2-linux-x86_64.tar.gz && cd zchat-0.2.2-linux-x86_64
 ./install.sh                 # ~/.local (as root: /usr/local); --prefix DIR; --uninstall
 ```
 
@@ -84,18 +95,18 @@ release builds, which are made on Arch) and openssh.
 
 ## Arch Linux
 
-`packaging/arch/PKGBUILD` (`zchat-git`):
+`packaging/arch/PKGBUILD` (`zchat`, replaces the older `zchat-git`):
 
 ```sh
-cd packaging/arch && makepkg -si
+cd packaging/arch
+gh release download v0.2.2 -R cban1980/zchat -p 'zchat-cores-*'   # while the repo is private
+makepkg -si
 ```
 
-Builds the client, runs `cargo test` in `check()`, and builds a core for
-each arch whose Rust std is available: x86_64 (`rust-musl`), aarch64
-(`rust-aarch64-musl`) and armv7 when using rustup with
-`armv7-unknown-linux-musleabihf` added (Arch has no package for it). The
-host's core is required. Installs into `/usr/lib/zchat/`, plus desktop file,
-metainfo and icons. Rebuild after a `ruby` soname bump.
+Builds the client and `zchat-core` from the release tag, runs `cargo test`
+in `check()`, and installs the seven static cores from the release's
+`zchat-cores` tarball into `/usr/lib/zchat/`, plus `zchat-core@.service`,
+desktop file, metainfo and icons. Rebuild after a `ruby` soname bump.
 
 ## Flatpak
 
@@ -209,7 +220,8 @@ Build deps: `cargo rustc libgtk-4-dev libadwaita-1-dev ruby-dev libclang-dev pkg
 
 ```sh
 cargo install cargo-deb --version "~2.7" --locked   # 2.7 builds with Debian's rustc 1.85
-cargo deb                  # target/debian/zchat_<ver>_<arch>.deb   (client; depends on zchat-core)
+mkdir -p target/cores && tar -xzf zchat-cores-<ver>-linux.tar.gz -C target/cores --strip-components=1   # or: make cores
+cargo deb                  # target/debian/zchat_<ver>_<arch>.deb   (client + cores; depends on zchat-core)
 cargo deb --variant core   # target/debian/zchat-core_<ver>_<arch>.deb (no GTK)
 sudo apt install ./target/debian/zchat*.deb
 ```
@@ -222,10 +234,11 @@ Build deps: `rpm-build cargo rust gcc pkgconfig(gtk4) pkgconfig(libadwaita-1) ru
 
 ```sh
 packaging/rpm/make-vendor.sh          # sources + vendored crates → ~/rpmbuild/SOURCES
-rpmbuild -ba packaging/rpm/zchat.spec # --without gui: only zchat-core
+cp zchat-cores-<ver>-linux.tar.gz ~/rpmbuild/SOURCES/   # Source2, from the release
+rpmbuild -ba packaging/rpm/zchat.spec # --without gui: only zchat-core; --without cores: no Source2
 ```
 
-The vendored tarball makes the build work offline (COPR, OBS, mock). Packages: `zchat`, `zchat-core` (with `zchat-core@.service`).
+The vendored tarball makes the build work offline (COPR, OBS, mock). Packages: `zchat` (with the cores in `/usr/lib/zchat/`), `zchat-core` (with `zchat-core@.service`).
 
 ## Alpine
 
@@ -234,7 +247,7 @@ cp packaging/alpine/* ~/aports/testing/zchat/ && cd ~/aports/testing/zchat
 abuild checksum && abuild -r
 ```
 
-Subpackages: `zchat`, `zchat-core`, `zchat-core-openrc` (`/etc/init.d/zchat-core`, set `ZCHAT_CORE_USER` in `/etc/conf.d/zchat-core`; symlink `zchat-core.<user>` for more users).
+The client package includes the cores from the release's `zchat-cores` tarball (a source in the APKBUILD; while the repo is private, put the file next to the APKBUILD). Subpackages: `zchat`, `zchat-core`, `zchat-core-openrc` (`/etc/init.d/zchat-core`, set `ZCHAT_CORE_USER` in `/etc/conf.d/zchat-core`; symlink `zchat-core.<user>` for more users).
 
 ## Gentoo
 
@@ -242,7 +255,7 @@ Subpackages: `zchat`, `zchat-core`, `zchat-core-openrc` (`/etc/init.d/zchat-core
 
 ## Void Linux
 
-Copy `packaging/void/srcpkgs/zchat` (and the `zchat-core` symlink) into `void-packages/srcpkgs/`, run `xgensum -i zchat`, then `./xbps-src pkg zchat`. The `zchat-core` subpackage installs a runit service (`/etc/sv/zchat-core`, user in `conf`).
+Copy `packaging/void/srcpkgs/zchat` (and the `zchat-core` symlink) into `void-packages/srcpkgs/`, run `xgensum -i zchat`, then `./xbps-src pkg zchat`. The client package includes the cores from the release's `zchat-cores` tarball (a distfile; while the repo is private, put it in `hostdir/sources/zchat-<ver>/`). The `zchat-core` subpackage installs a runit service (`/etc/sv/zchat-core`, user in `conf`).
 
 ## Nix / NixOS
 

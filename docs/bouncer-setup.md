@@ -19,9 +19,9 @@ can log in to the server with `ssh`, you can run a bouncer there.
 - systemd user services on that server (most distributions have them). Without
   systemd the core still starts, but it won't come back after a reboot.
 - A server architecture that zchat ships a core for: **x86_64**, **aarch64**
-  (64-bit ARM) or **armv7** (32-bit ARM), whichever cores your zchat package
-  includes. The core is a single static file, so the server's distribution
-  doesn't matter.
+  (64-bit ARM), **armv7** (32-bit ARM), **riscv64**, **ppc64le**,
+  **loongarch64** or **s390x**. Every zchat package includes all of them. The
+  core is a single static file, so the server's distribution doesn't matter.
 
 ## Setting it up with the assistant
 
@@ -233,8 +233,8 @@ packaging/build-cores.sh aarch64                 # or: x86_64 aarch64 armv7
 ```
 
 A zchat run from the same source checkout finds these builds by itself; for a
-build elsewhere, point `ZCHAT_CORE_BINARY` at it. Static cores for x86_64,
-aarch64 and armv7 cover PCs, VPSes and Raspberry Pis (see
+build elsewhere, point `ZCHAT_CORE_BINARY` at it. riscv64, ppc64le,
+loongarch64 and s390x cores are built with `cargo zigbuild` (see
 [packaging/README.md](../packaging/README.md)).
 
 ## How passwords and keys are handled

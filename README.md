@@ -47,7 +47,7 @@ Each [release](https://github.com/cban1980/zchat/releases) has packages for the 
 | Any Linux (sandboxed) | `zchat-<ver>-x86_64.flatpak` | `flatpak install --user zchat-*.flatpak` (needs the Flathub remote for the GNOME runtime) |
 | Any Linux (portable) | `zchat-<ver>-x86_64.AppImage` | `chmod +x` it and run it |
 | Other Linux with libadwaita ≥ 1.6 and Ruby 3.4 | `zchat-<ver>-linux-x86_64.tar.gz` | unpack, then `./install.sh` (into `~/.local`; as root `/usr/local`) |
-| Bouncer servers | `zchat-core-<ver>-linux-<arch>` (x86_64, aarch64, armv7, riscv64, ppc64le, loongarch64, s390x) | static binaries: copy one to the server, or let **Set up core on server…** upload it |
+| Bouncer servers | `zchat-core-<ver>-linux-<arch>` (x86_64, aarch64, armv7, riscv64, ppc64le, loongarch64, s390x), or all of them in `zchat-cores-<ver>-linux.tar.gz` | static binaries: copy one to the server by hand if you like; every package above already includes them for **Set up core on server…** |
 
 The distro packages link that release's GTK and Ruby (the .deb needs libruby3.3, the .rpm Fedora's Ruby 4.0); on other versions build one from [`packaging/`](packaging/README.md). They are not signed by a distribution key (hence `--allow-untrusted` / `--allow-unsigned-rpm`); check them against the release's `SHA256SUMS` (`sha256sum -c SHA256SUMS --ignore-missing`).
 
@@ -315,8 +315,12 @@ The core is a static Linux binary, so it runs on any distribution. zchat picks t
 | x86_64 PCs, VPSes | `zchat-core-x86_64` |
 | 64-bit ARM (`aarch64`): Raspberry Pi 3/4/5 with a 64-bit OS, ARM VPSes | `zchat-core-aarch64` |
 | 32-bit ARM (`armv7l`): Raspberry Pi 2/3/4 with a 32-bit OS | `zchat-core-armv7` |
+| RISC-V (`riscv64`) | `zchat-core-riscv64` |
+| POWER (`ppc64le`) | `zchat-core-ppc64le` |
+| LoongArch (`loongarch64`) | `zchat-core-loongarch64` |
+| IBM Z (`s390x`, glibc ≥ 2.17) | `zchat-core-s390x` |
 
-Packages and release tarballs include all three (in `/usr/lib/zchat/`). From a source checkout, build them with `packaging/build-cores.sh` (needs `rustup target add …` and clang, see [packaging/README.md](packaging/README.md)). Anything else (ARMv6 Pi Zero/1): build `zchat-core` there or cross-compile it, and point `ZCHAT_CORE_BINARY` at it; riscv64, ppc64le, loongarch64 and s390x cores build with `cargo zigbuild` (see the `extra-arch-cores` CI job). BSD, macOS and illumos servers: install `zchat-core` from their package manager (see [Platforms](#platforms)) and the setup assistant uses it.
+Every Linux package, the AppImage, the Flatpak and the release tarball include all seven (in `/usr/lib/zchat/` or `lib/zchat/`). From a source checkout, build them with `packaging/build-cores.sh` (needs `rustup target add …` and clang, see [packaging/README.md](packaging/README.md)). Anything else (ARMv6 Pi Zero/1): build `zchat-core` there or cross-compile it, and point `ZCHAT_CORE_BINARY` at it; riscv64, ppc64le, loongarch64 and s390x cores build with `cargo zigbuild` (see the release workflow's `cores` job). BSD, macOS and illumos servers: install `zchat-core` from their package manager (see [Platforms](#platforms)) and the setup assistant uses it.
 
 ## Tray icon and status bar
 
