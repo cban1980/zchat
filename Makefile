@@ -80,18 +80,19 @@ dist:
 	tar -C $(TARGET_DIR)/dist -czf $(TARGET_DIR)/dist/$(DIST).tar.gz $(DIST)
 	@echo "$(TARGET_DIR)/dist/$(DIST).tar.gz"
 
-# Every core in target/cores (build them first) with a SHA256SUMS.
-CORES_DIST := zchat-cores-$(VERSION)-linux
+# Every core in target/cores (build them first) with a SHA256SUMS, as
+# zchat-cores-<ver>/ in zchat-cores-<ver>-linux.tar.gz.
+CORES_DIR := zchat-cores-$(VERSION)
 cores-dist:
-	rm -rf $(TARGET_DIR)/dist/$(CORES_DIST)
-	mkdir -p $(TARGET_DIR)/dist/$(CORES_DIST)
+	rm -rf $(TARGET_DIR)/dist/$(CORES_DIR)
+	mkdir -p $(TARGET_DIR)/dist/$(CORES_DIR)
 	@set -e; for a in $(CORE_ARCHES); do \
-	  install -m755 $(TARGET_DIR)/cores/zchat-core-$$a $(TARGET_DIR)/dist/$(CORES_DIST)/; \
+	  install -m755 $(TARGET_DIR)/cores/zchat-core-$$a $(TARGET_DIR)/dist/$(CORES_DIR)/; \
 	done
-	install -m644 LICENSE $(TARGET_DIR)/dist/$(CORES_DIST)/
-	cd $(TARGET_DIR)/dist/$(CORES_DIST) && sha256sum zchat-core-* > SHA256SUMS
-	tar -C $(TARGET_DIR)/dist --owner=0 --group=0 --sort=name -czf $(TARGET_DIR)/dist/$(CORES_DIST).tar.gz $(CORES_DIST)
-	@echo "$(TARGET_DIR)/dist/$(CORES_DIST).tar.gz"
+	install -m644 LICENSE $(TARGET_DIR)/dist/$(CORES_DIR)/
+	cd $(TARGET_DIR)/dist/$(CORES_DIR) && sha256sum zchat-core-* > SHA256SUMS
+	tar -C $(TARGET_DIR)/dist --owner=0 --group=0 --sort=name -czf $(TARGET_DIR)/dist/$(CORES_DIR)-linux.tar.gz $(CORES_DIR)
+	@echo "$(TARGET_DIR)/dist/$(CORES_DIR)-linux.tar.gz"
 
 clean:
 	$(CARGO) clean
