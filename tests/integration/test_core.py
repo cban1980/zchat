@@ -399,6 +399,26 @@ class TestSessionPersistence(CoreTestBase):
         self.core.start()
         self.net.wait_sent(r"^NICK zq", since=m)
 
+    def test_session_restores_a_network_not_in_the_list(self):
+        """A connection made ad hoc (/server host: not a configured network) survives a core restart."""
+        self.net_extra = {"autoconnect": False}
+        self.setUp_again()
+        self.core.start()
+        c = self.attach()
+        w = c.welcome()
+        net = dict(w["networks"][0], name="adhoc.example")
+        params = {"network": net, "server_index": 0, "nick": "zq", "alt_nicks": [],
+                  "username": "zqu", "realname": "Zed Q", "quit_message": "bye"}
+        c.cmd(7, {"Connect": params})
+        self.net.wait_registered()
+        c.close()
+        self.clients.remove(c)
+        self.core.stop()
+        self.assertIn("adhoc.example", (self.core.data_dir / "session.json").read_text())
+        m = self.net.mark()
+        self.core.start()
+        self.net.wait_sent(r"^NICK zq", since=m)
+
 class TestNickInUse(CoreTestBase):
     taken = ["zq"]
     net_extra = {"alt_nicks": ["zq2"]}
