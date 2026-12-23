@@ -58,7 +58,7 @@
   <releases>
     <release version="0.2.2" date="2026-12-23">
       <description>
-        <p>Scripts load, reload and unload by themselves as you add, save and delete files in the scripts folder, which is now ~/.local/share/zchat/scripts. Every Linux package now includes the bouncer for all seven server architectures, so the bouncer setup assistant works from any of them.</p>
+        <p>Scripts load, reload and unload by themselves as you add, save and delete files in the scripts folder, which is now ~/.local/share/zchat/scripts. Every Linux package now includes the bouncer for all seven server architectures, so the bouncer setup assistant works from any of them. Fixes the bouncer update notice that came back on every reattach, and a network saved without a server address being retried forever.</p>
       </description>
     </release>
     <release version="0.2.1" date="2026-12-22">
