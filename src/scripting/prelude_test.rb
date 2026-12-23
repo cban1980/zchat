@@ -203,6 +203,7 @@ check("theme info", t[:variant] == :dark && t[:colors]["background"] == "#2e3440
 check("themes", Zchat.themes.first[:source] == :builtin)
 check("define_theme", Zchat.define_theme("Midnight", background: "#000000") == "midnight")
 check("define_theme error", (begin; Zchat.define_theme(""); false; rescue ArgumentError; true; end))
+check("on(:input) points to on_input", (begin; Zchat.on(:input) {}; false; rescue ArgumentError => e; e.message.include?("on_input"); end))
 check("set_theme unknown", (begin; Zchat.set_theme("nope"); false; rescue ArgumentError; true; end))
 
 # ---- console eval -------------------------------------------------------------------------
