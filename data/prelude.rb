@@ -310,6 +310,11 @@ module Zchat
     # Return :eat from a handler to stop zchat's default display.
     def on(event, &block)
       raise ArgumentError, "Zchat.on needs a block" unless block
+      # Typed, sent and displayed text go through modifiers, which take the
+      # text and return it: a handler here would never be called.
+      if MODIFIERS.include?(event.to_sym)
+        raise ArgumentError, "#{event.to_sym.inspect} is not an event: use Zchat.on_#{event} { |text, info| ... }"
+      end
       @handlers[event.to_sym] << [script_name, block]
       block
     end
