@@ -167,10 +167,71 @@ Add a `<release>` entry to the metainfo for every release.
 ## Releases (GitHub)
 
 `.github/workflows/release.yml` runs on `v*` tags (and manually, without
-publishing): static cores for x86_64/aarch64/armv7 (ARM ones smoke-tested in
-qemu), the Linux x86_64 tarball with all cores inside, `SHA256SUMS`, and a
-GitHub Release with all of them. To add a platform, add a job uploading an
-artifact named `dist-<name>` and list it in the `release` job's `needs`.
+publishing): static cores for all seven server architectures (x86_64, aarch64,
+armv7, riscv64, ppc64le, loongarch64, s390x; run in qemu where possible), the
+cores tarball the distro packages bundle, the Linux x86_64 tarball, the Arch,
+Debian, Fedora, openSUSE, Alpine and Void packages, the AppImage and the
+Flatpak, `SHA256SUMS`, and a GitHub Release with all of them. To add a
+platform, add a job uploading an artifact named `dist-<name>` and list it in
+the `release` job's `needs`. Dependabot (`.github/dependabot.yml`) proposes
+weekly updates of the pinned actions and of the Cargo dependencies.
+
+## Local release builds (without GitHub Actions)
+
+`tools/release/` builds the same artifact set from a git tag with Docker, for
+when Actions is unavailable (billing, outage) or to rehearse a release:
+
+```sh
+tools/release/build.sh v0.2.3                 # everything, then verify
+tools/release/build.sh 0.2.3 deb apk          # some targets (cores are built first)
+tools/release/build.sh --dry-run 0.2.3        # print the commands only
+tools/release/build.sh --reuse-cores 0.2.3 flatpak   # keep OUT/0.2.3/work/cores
+```
+
+Targets: `cores tarball arch deb fedora suse apk void appimage flatpak`.
+Options: `--out DIR` (default `target/release-local`), `--cache DIR` (default
+`~/.cache/zchat-release`: the cores' cargo target dir, a void-packages clone,
+flatpak-builder state and the generated `cargo-sources.json`), `--jobs N`,
+`--no-tests`, `--no-verify`.
+
+What it does, in `OUT/<version>/`:
+
+1. `work/`: `git archive` of the tag (`src/zchat-<ver>/`, `zchat-<ver>.tar.gz`)
+   and a bare clone of it (for the Arch and rpm recipes). Nothing is built
+   from the working tree, so uncommitted changes are never in a release.
+2. `cores` (on the host): the seven static cores with `packaging/build-cores.sh`
+   and `cargo zigbuild`, `make cores-dist`, and a smoke run of every core the
+   host (or qemu-user) can execute. Needs rustup, clang, make, `zig`
+   (`ZIG_DIR=/path/to/zig-dir` if not on `PATH`) and docker. It runs
+   `rustup target add` and installs `cargo-zigbuild` when missing.
+3. every other target, in parallel, in its pinned container
+   (`tools/release/targets/<target>.sh`, mounting `work/` read-only).
+   The distro recipes get the cores tarball and the tag's source exactly as
+   they would from the release (the Arch, Alpine, Void and rpm recipes are
+   patched in the container to use the local files instead of GitHub URLs,
+   like in `release.yml`).
+4. `dist/`: everything a release uploads (packages, tarballs, the cores
+   tarball, `zchat-core-<ver>-linux-<arch>`) plus `SHA256SUMS`.
+5. verification (`tools/release/verify.sh`), per package: install it in a clean
+   container of its distribution, check that the seven cores are in
+   `/usr/lib/zchat`, run the offscreen GUI scenarios of `tools/smoke/smoke.py`
+   and `tools/smoke/core-setup-e2e.sh` against a throwaway sshd container of a
+   different libc. Results in `verify/<target>.txt`.
+
+`SUMMARY.txt` lists the per-target build exit codes, the verification verdicts
+and the files in `dist/`; `logs/<target>.log` has each build's output. The exit
+status is 0 only when everything built and verified. The script never pushes,
+tags or publishes: attach `dist/*` to the release by hand (`gh release create`
+/ `gh release upload`), and the package recipes' checksums follow from it.
+
+All container images are pinned by digest in **`tools/release/images.env`**
+(the one place for the local side). `.github/workflows/release.yml` repeats
+them, since a workflow cannot source that file; `tools/release/check-drift.sh`
+fails when the two differ (it also compares the flatpak generator pin and the
+core architectures). Bump an image in both, run `check-drift.sh`, and run
+`actionlint` on the workflow. Differences that remain on purpose: the local
+Arch/rpm builds use a tag clone instead of the workflow's checkout, and
+void-packages is cloned unpinned in both.
 
 ---
 
