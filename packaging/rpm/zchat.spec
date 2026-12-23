@@ -3,19 +3,24 @@
 # build works offline (COPR, OBS, mock).
 #   rpmbuild -ba packaging/rpm/zchat.spec  (sources in ~/rpmbuild/SOURCES)
 # Build only the headless core (no GTK/Ruby):  --without gui
+# The client also ships the static cores it uploads to bouncer servers
+# (Source2, from the release, or `make cores cores-dist`):  --without cores
+# leaves them out.
 
 %bcond_without gui
+%bcond_without cores
 # Fedora defines this; openSUSE does not.
 %{!?_metainfodir:%global _metainfodir %{_datadir}/metainfo}
 
 Name:           zchat
-Version:        0.2.1
+Version:        0.2.2
 Release:        1%{?dist}
 Summary:        XChat/HexChat-style IRC client with Ruby scripting
 License:        GPL-2.0-or-later
 URL:            https://github.com/cban1980/zchat
 Source0:        %{name}-%{version}.tar.gz
 Source1:        %{name}-%{version}-vendor.tar.xz
+Source2:        %{url}/releases/download/v%{version}/zchat-cores-%{version}-linux.tar.gz
 
 BuildRequires:  cargo >= 1.85
 BuildRequires:  rust >= 1.85
@@ -51,7 +56,7 @@ zchat-core stays connected to your IRC networks and keeps backlog while
 zchat is closed (Quassel-style). zchat attaches to it over SSH.
 
 %prep
-%autosetup -n %{name}-%{version} -a 1
+%autosetup -n %{name}-%{version} -a 1 %{?with_cores:%{?with_gui:-a 2}}
 mkdir -p .cargo
 cat > .cargo/config.toml <<'CFG'
 [source.crates-io]
@@ -79,6 +84,11 @@ install -Dm644 data/icons/hicolor/symbolic/apps/io.github.cban1980.zchat-symboli
 install -Dm644 data/io.github.cban1980.zchat.metainfo.xml %{buildroot}%{_metainfodir}/io.github.cban1980.zchat.metainfo.xml
 install -d %{buildroot}%{_datadir}/zchat/scripts
 install -m644 data/scripts/*.rb %{buildroot}%{_datadir}/zchat/scripts/
+%if %{with cores}
+# Static binaries for other machines: nothing here to strip or link.
+install -d %{buildroot}%{_prefix}/lib/zchat
+install -m755 zchat-cores-%{version}/zchat-core-* %{buildroot}%{_prefix}/lib/zchat/
+%endif
 %endif
 
 %check
@@ -106,6 +116,9 @@ cargo test --release --offline --locked --no-default-features --lib
 %{_datadir}/icons/hicolor/symbolic/apps/io.github.cban1980.zchat-symbolic.svg
 %{_metainfodir}/io.github.cban1980.zchat.metainfo.xml
 %{_datadir}/zchat/
+%if %{with cores}
+%{_prefix}/lib/zchat/
+%endif
 %endif
 
 %files -n zchat-core
@@ -114,6 +127,10 @@ cargo test --release --offline --locked --no-default-features --lib
 %{_unitdir}/zchat-core@.service
 
 %changelog
+* Wed Dec 23 2026 cban1980 - 0.2.2-1
+- Ship the static bouncer cores for all seven server architectures
+- Scripts follow the scripts folder (~/.local/share/zchat/scripts)
+
 * Tue Dec 22 2026 cban1980 - 0.2.1-1
 - Fix embedded Ruby crash on Ruby 4.0; require rubygem(json)
 - Build on openSUSE (metainfodir fallback)

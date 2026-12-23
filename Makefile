@@ -5,6 +5,8 @@
 #   make PREFIX=~/.local install
 #   make CORE_ARCHES=x86_64    only the native core (no cross toolchain needed)
 #   make dist                  release tarball in target/dist/
+#   make cores-dist            the cores alone (target/dist/zchat-cores-<ver>-linux.tar.gz),
+#                              which the distro packages install into /usr/lib/zchat
 #   make uninstall
 
 PREFIX      ?= /usr/local
@@ -24,7 +26,7 @@ DIST    := zchat-$(VERSION)-linux-$(HOST_ARCH)
 
 export CARGO_TARGET_DIR := $(TARGET_DIR)
 
-.PHONY: all client cores check install uninstall dist clean
+.PHONY: all client cores check install uninstall dist cores-dist clean
 
 all: client cores
 
@@ -77,6 +79,19 @@ dist:
 	install -m755 packaging/install.sh $(TARGET_DIR)/dist/$(DIST)/install.sh
 	tar -C $(TARGET_DIR)/dist -czf $(TARGET_DIR)/dist/$(DIST).tar.gz $(DIST)
 	@echo "$(TARGET_DIR)/dist/$(DIST).tar.gz"
+
+# Every core in target/cores (build them first) with a SHA256SUMS.
+CORES_DIST := zchat-cores-$(VERSION)-linux
+cores-dist:
+	rm -rf $(TARGET_DIR)/dist/$(CORES_DIST)
+	mkdir -p $(TARGET_DIR)/dist/$(CORES_DIST)
+	@set -e; for a in $(CORE_ARCHES); do \
+	  install -m755 $(TARGET_DIR)/cores/zchat-core-$$a $(TARGET_DIR)/dist/$(CORES_DIST)/; \
+	done
+	install -m644 LICENSE $(TARGET_DIR)/dist/$(CORES_DIST)/
+	cd $(TARGET_DIR)/dist/$(CORES_DIST) && sha256sum zchat-core-* > SHA256SUMS
+	tar -C $(TARGET_DIR)/dist --owner=0 --group=0 --sort=name -czf $(TARGET_DIR)/dist/$(CORES_DIST).tar.gz $(CORES_DIST)
+	@echo "$(TARGET_DIR)/dist/$(CORES_DIST).tar.gz"
 
 clean:
 	$(CARGO) clean

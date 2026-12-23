@@ -1,0 +1,3 @@
+# git archive (and GitHub source tarballs) fill in the commit, for builds
+# without .git: see build.rs.
+packaging/git-hash export-subst

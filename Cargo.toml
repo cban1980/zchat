@@ -1,6 +1,6 @@
 [package]
 name = "zchat"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 rust-version = "1.85"
 description = "An XChat/HexChat-like IRC client with Ruby scripting, written in Rust with a GTK4 UI"
@@ -100,6 +100,10 @@ assets = [
   ["data/io.github.cban1980.zchat.metainfo.xml", "usr/share/metainfo/", "644"],
   ["README.md", "usr/share/doc/zchat/", "644"],
   ["data/scripts/*.rb", "usr/share/zchat/scripts/", "644"],
+  # The static cores the setup assistant uploads to servers: put them in
+  # target/cores first (`make cores`, or unpack the release's zchat-cores
+  # tarball there).
+  ["target/cores/zchat-core-*", "usr/lib/zchat/", "755"],
 ]
 
 [package.metadata.deb.variants.core]

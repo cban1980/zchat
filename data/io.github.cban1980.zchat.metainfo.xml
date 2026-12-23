@@ -56,6 +56,11 @@
     <content_attribute id="social-chat">intense</content_attribute>
   </content_rating>
   <releases>
+    <release version="0.2.2" date="2026-12-23">
+      <description>
+        <p>Scripts load, reload and unload by themselves as you add, save and delete files in the scripts folder, which is now ~/.local/share/zchat/scripts. Every Linux package now includes the bouncer for all seven server architectures, so the bouncer setup assistant works from any of them.</p>
+      </description>
+    </release>
     <release version="0.2.1" date="2026-12-22">
       <description>
         <p>Fixes Ruby scripting crashing on Ruby 4.0 (seen on Alpine) and being off on Fedora when Ruby's json library was not installed. The tray icon works inside the Flatpak. New packages: openSUSE, Alpine, Void and a Flatpak bundle.</p>

@@ -77,7 +77,8 @@ jobs:
           path: target/cores/zchat-core-${{ matrix.arch }}
           if-no-files-found: error
 
-  # The bare cores, for servers set up by hand (see README "Bouncer core").
+  # The bare cores, for servers set up by hand (see README "Bouncer core"),
+  # and all of them in one tarball, which the distro packages install.
   cores-dist:
     needs: cores
     runs-on: ubuntu-latest
@@ -95,11 +96,19 @@ jobs:
           for c in cores/zchat-core-*; do
             install -m755 "$c" "out/zchat-core-$ver-linux-${c#cores/zchat-core-}"
           done
+          mkdir -p target && mv cores target/cores && chmod +x target/cores/*
+          make cores-dist CORE_ARCHES="x86_64 aarch64 armv7 riscv64 ppc64le loongarch64 s390x"
+          cp target/dist/zchat-cores-*.tar.gz out/
           ls -l out
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dist-cores
           path: out/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cores-tarball
+          path: target/dist/zchat-cores-*.tar.gz
           if-no-files-found: error
 
   tarball:
@@ -139,6 +148,7 @@ jobs:
 
   arch:
     name: Arch Linux package
+    needs: cores-dist
     runs-on: ubuntu-latest
     container: archlinux@sha256:ff915a70e9b20e35d4bd0b596df4d5955ad252c3df03b9fcc8f71890ea5ae334
     steps:
@@ -150,22 +160,27 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: cores-tarball
+          path: /tmp/cores-tarball
       - name: makepkg
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
           mkdir /build
-          # Build this checkout rather than the PKGBUILD's GitHub URL.
-          sed "s|^source=.*|source=(\"zchat::git+file://$GITHUB_WORKSPACE#commit=$GITHUB_SHA\")|" \
+          # Build this checkout rather than the PKGBUILD's GitHub URL; the
+          # cores tarball next to the PKGBUILD is used instead of downloading.
+          # shellcheck disable=SC2016 # $url/$pkgver are PKGBUILD text
+          sed "s|\"zchat::git+\$url.git#tag=v\$pkgver\"|\"zchat::git+file://$GITHUB_WORKSPACE#commit=$GITHUB_SHA\"|" \
             packaging/arch/PKGBUILD > /build/PKGBUILD
+          grep -q "git+file://" /build/PKGBUILD
+          cp /tmp/cores-tarball/*.tar.gz /build/
           chown -R builder /build
           sudo -u builder git config --global --add safe.directory '*'
           (cd /build && sudo -u builder makepkg -s --noconfirm)
           mkdir dist
-          for p in /build/zchat-git-*.pkg.tar.zst; do
-            pacman -Qip "$p" | head -n 3
-            cp "$p" "dist/zchat-$ver-1-x86_64.pkg.tar.zst"
-          done
+          cp /build/zchat-[0-9]*.pkg.tar.zst dist/
+          for p in dist/*.pkg.tar.zst; do pacman -Qip "$p" | head -n 3; done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dist-arch
@@ -174,6 +189,7 @@ jobs:
 
   deb:
     name: Debian/Ubuntu .deb
+    needs: cores-dist
     runs-on: ubuntu-latest
     # Debian 13: rustc 1.85 (the MSRV), so the packages install on Debian 13,
     # Ubuntu 25.04 and newer.
@@ -186,9 +202,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: cores-tarball
+          path: /tmp/cores-tarball
       - name: cargo-deb
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          mkdir -p target/cores
+          tar -xzf /tmp/cores-tarball/*.tar.gz -C target/cores --strip-components=1 --wildcards '*/zchat-core-*'
           cargo install cargo-deb --version "~2.7" --locked
           ~/.cargo/bin/cargo-deb --locked
           ~/.cargo/bin/cargo-deb --locked --variant core
@@ -202,6 +224,7 @@ jobs:
 
   rpm:
     name: ${{ matrix.name }} .rpm
+    needs: cores-dist
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
     strategy:
@@ -223,10 +246,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: cores-tarball
+          path: /tmp/cores-tarball
       - name: rpmbuild
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           packaging/rpm/make-vendor.sh
+          cp /tmp/cores-tarball/*.tar.gz "$(rpm --eval %_sourcedir)/"
           ZCHAT_GIT_HASH=$(git rev-parse --short HEAD) rpmbuild -ba ${{ matrix.dist }} packaging/rpm/zchat.spec
           mkdir dist
           # Not the -debuginfo/-debugsource subpackages.
@@ -240,6 +268,7 @@ jobs:
 
   apk:
     name: Alpine .apk
+    needs: cores-dist
     runs-on: ubuntu-latest
     container: alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
     steps:
@@ -250,6 +279,10 @@ jobs:
           addgroup builder abuild
           echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: cores-tarball
+          path: /tmp/cores-tarball
       - name: abuild
         run: |
           ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
@@ -260,9 +293,12 @@ jobs:
           git -c safe.directory="$GITHUB_WORKSPACE" archive --prefix="zchat-$ver/" -o "$b/zchat-$ver.tar.gz" HEAD
           # shellcheck disable=SC2016 # $pkgname is APKBUILD text
           sed -i 's|^source="$pkgname-$pkgver.tar.gz::[^ ]*|source="$pkgname-$pkgver.tar.gz|' "$b/APKBUILD"
+          # Remote sources are taken from SRCDEST when already there.
+          mkdir -p /home/builder/distfiles
+          cp /tmp/cores-tarball/*.tar.gz /home/builder/distfiles/
           chown -R builder /home/builder
           # A throwaway signing key: install with `apk add --allow-untrusted`.
-          su builder -c "cd $b && export REPODEST=/home/builder/packages && abuild-keygen -a -i -n -q && abuild checksum && abuild -r"
+          su builder -c "cd $b && export REPODEST=/home/builder/packages SRCDEST=/home/builder/distfiles && abuild-keygen -a -i -n -q && abuild checksum && abuild -r"
           mkdir dist
           cp /home/builder/packages/*/*/*.apk dist/
           ls -l dist
@@ -274,6 +310,7 @@ jobs:
 
   void:
     name: Void Linux .xbps
+    needs: cores-dist
     runs-on: ubuntu-latest
     container: ghcr.io/void-linux/void-glibc-full@sha256:7e81d4d41eb8c5e98faf52cc600f4ccebb51681562898809d8ced34ec572fd5d
     steps:
@@ -282,6 +319,10 @@ jobs:
           xbps-install -Syu -y xbps
           xbps-install -Sy -y bash git
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: cores-tarball
+          path: /tmp/cores-tarball
       - name: xbps-src
         run: |
           git config --global --add safe.directory '*'
@@ -292,8 +333,9 @@ jobs:
           src=/vp/hostdir/sources/zchat-$ver
           mkdir -p "$src"
           git archive --prefix="zchat-$ver/" -o "$src/v$ver.tar.gz" HEAD
-          sum=$(sha256sum "$src/v$ver.tar.gz" | cut -d' ' -f1)
-          sed -i "s/^checksum=.*/checksum=$sum/" /vp/srcpkgs/zchat/template
+          cp /tmp/cores-tarball/*.tar.gz "$src/"
+          sums=$(cd "$src" && sha256sum "v$ver.tar.gz" "zchat-cores-$ver-linux.tar.gz" | cut -d' ' -f1 | paste -sd' ')
+          sed -i "s/^checksum=.*/checksum=\"$sums\"/" /vp/srcpkgs/zchat/template
           cd /vp
           # The container is the build root (xbps-src "ethereal" mode).
           ln -s / masterdir

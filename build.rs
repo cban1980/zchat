@@ -1,7 +1,8 @@
 //! Sets `ZCHAT_VERSION` = the Cargo version plus the git commit when built
 //! from a checkout ("0.1.0 (1a2b3c4)"), so `zchat --version` and
 //! `zchat-core version` identify the exact build. `ZCHAT_GIT_HASH` overrides
-//! the commit for builds without `.git` (e.g. Flatpak, release tarballs).
+//! the commit; without either, `packaging/git-hash` gives it in source
+//! archives made by `git archive` or GitHub (export-subst, .gitattributes).
 
 use std::process::Command;
 
@@ -11,6 +12,15 @@ fn git(args: &[&str]) -> Option<String> {
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
         .filter(|s| !s.is_empty())
+}
+
+/// The commit `git archive` wrote into packaging/git-hash (in a checkout the
+/// file still holds its `$Format:…$` placeholder).
+fn archived_hash() -> Option<String> {
+    println!("cargo:rerun-if-changed=packaging/git-hash");
+    let s = std::fs::read_to_string("packaging/git-hash").ok()?;
+    let h = s.trim();
+    (h.len() >= 7 && h.bytes().all(|b| b.is_ascii_hexdigit())).then(|| h[..7].to_string())
 }
 
 fn main() {
@@ -28,7 +38,8 @@ fn main() {
                 println!("cargo:rerun-if-changed={dir}/packed-refs");
             }
             git(&["rev-parse", "--short=7", "HEAD"])
-        });
+        })
+        .or_else(archived_hash);
     let version = env!("CARGO_PKG_VERSION");
     let full = match hash {
         Some(h) => format!("{version} ({h})"),
