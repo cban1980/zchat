@@ -384,6 +384,7 @@ fn build_widgets(app: &adw::Application) -> Widgets {
         .child(&view)
         .vexpand(true)
         .build();
+    let follow = follow_bottom(&scroller);
 
     // ---- Input bar (floating, rounded) ----
     let nick_button = gtk::Button::builder()
@@ -478,6 +479,7 @@ fn build_widgets(app: &adw::Application) -> Widgets {
         buffer_list,
         view,
         scroller,
+        follow,
         nick_button,
         entry,
         emoji_button,
@@ -573,4 +575,27 @@ fn start_auto_away_timer(state: &Shared) {
         }
         glib::ControlFlow::Continue
     });
+}
+
+/// Keep the chat view on its newest line while it is there. GTK measures a
+/// buffer's lines in the background after it is shown, so the end moves for
+/// a while after `scroll_to_mark`: whenever the content grows while the view
+/// follows, it moves to the new end. Scrolling up stops following; scrolling
+/// back to the bottom resumes it.
+fn follow_bottom(scroller: &gtk::ScrolledWindow) -> Rc<std::cell::Cell<bool>> {
+    let follow = Rc::new(std::cell::Cell::new(true));
+    let adj = scroller.vadjustment();
+    {
+        let f = follow.clone();
+        adj.connect_value_changed(move |a| f.set(a.value() + a.page_size() >= a.upper() - 4.0));
+    }
+    {
+        let f = follow.clone();
+        adj.connect_changed(move |a| {
+            if f.get() {
+                a.set_value(a.upper() - a.page_size());
+            }
+        });
+    }
+    follow
 }

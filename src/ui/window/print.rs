@@ -93,6 +93,7 @@ fn print_ex(
         let is_current = st.current == k;
         let colors = theme::colors();
         let adj = st.w.scroller.vadjustment();
+        let following = st.w.follow.get();
         let view = st.w.view.clone();
         let State {
             buffers, config, ..
@@ -102,7 +103,7 @@ fn print_ex(
         let Some(b) = buffers.get_mut(&k) else {
             return;
         };
-        let at_bottom = adj.value() + adj.page_size() >= adj.upper() - 4.0;
+        let at_bottom = following || adj.value() + adj.page_size() >= adj.upper() - 4.0;
         let aligned = a.align_nicks;
         let unseen = !(is_current && window_active) && replay_ts.is_none();
 

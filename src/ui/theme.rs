@@ -50,6 +50,7 @@ const BASE_CSS: &str = r#"
     box-shadow: none;
     outline: none;
     min-height: 34px;
+    padding-left: 2px;
     color: @zchat_chat_fg;
 }
 .input-bar button.circular { min-width: 32px; min-height: 32px; padding: 0; }
@@ -151,7 +152,9 @@ paned.zpane > separator:hover { background-color: alpha(@zchat_accent, 0.6); }
     margin: 0; border-radius: 0; border: none; box-shadow: none;
     border-top: 1px solid @zchat_border;
     background-color: @zchat_input_flat_bg;
+    padding: 2px 6px 2px 0;
 }
+.style-weechat .nick-button { padding: 2px 4px 2px 8px; border-radius: 0; }
 .style-weechat .status-bar { border-top: none; }
 
 /* ---- Preferences theme gallery ---- */

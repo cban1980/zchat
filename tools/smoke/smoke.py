@@ -99,6 +99,12 @@ SCENARIOS = {
     "search": {"steps": [("/buffer #test", None, 0.3), ("/find hello", "search-find", 1.2)]},
     "urls": {"steps": [("/buffer #test", None, 0.3), ("/urls", "url-list", 1.2)]},
     "lastlog": {"steps": [("/buffer #test", None, 0.3), ("/lastlog alice", "lastlog", 1.2)]},
+    # Switching back to a channel with a long backlog shows its newest line.
+    "scrollback": {"steps": [
+        ("/buffer #test", None, 0.5),
+        ("rb:1500.times { |i| Zchat.print(\"line #{i} \" + 'word ' * (i % 37), buffer: '#test') }; :ok", None, 1.0),
+        ("/buffer #beta", None, 0.8),
+        ("/buffer #test", "scrollback-newest-line", 1.5)]},
     # Opening a query from a channel (the nick menu's "Query") rebuilds the member list.
     "query": {"steps": [("/buffer #test", None, 0.5), ("/query alice", "query-alice", 1.2),
                         ("/buffer #test", None, 0.5), ("/query bob", None, 0.8),
