@@ -9,11 +9,20 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Semaphore;
+
+/// Queries handled at once. Port 113 is open to the whole internet: without
+/// a cap, idle connections (each held up to [`QUERY_TIMEOUT`]) would pile up
+/// until zchat runs out of file descriptors and can't open IRC connections
+/// or log files. Past the cap new connections are closed straight away.
+const MAX_CONCURRENT: usize = 32;
+/// How long one connection may take to ask and be answered.
+const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// One open IRC connection.
 struct Conn {
@@ -100,16 +109,15 @@ fn answer(line: &str, from: IpAddr) -> String {
 async fn handle(stream: TcpStream, from: IpAddr) {
     let (r, mut w) = stream.into_split();
     let mut line = String::new();
-    // One short query per connection, answered or dropped within 10 s.
+    // One short query per connection, answered or dropped within the timeout
+    // (the reply too: a peer that never reads can't hold the slot).
     let mut r = BufReader::new(r.take(512));
-    let read = r.read_line(&mut line);
-    if tokio::time::timeout(Duration::from_secs(10), read)
-        .await
-        .is_ok_and(|r| r.is_ok())
-        && !line.is_empty()
-    {
-        let _ = w.write_all(answer(&line, from).as_bytes()).await;
-    }
+    let _ = tokio::time::timeout(QUERY_TIMEOUT, async {
+        if r.read_line(&mut line).await.is_ok() && !line.is_empty() {
+            let _ = w.write_all(answer(&line, from).as_bytes()).await;
+        }
+    })
+    .await;
 }
 
 /// What to say when port `port` can't be opened.
@@ -141,10 +149,23 @@ pub async fn serve(port: u16) -> Result<(), String> {
         Err(e) => return Err(bind_hint(port, &e)),
     };
     log::info!("identd listening on port {port}");
+    serve_on(listener, MAX_CONCURRENT).await
+}
+
+/// Answer queries on `listener`, at most `max` at a time.
+async fn serve_on(listener: TcpListener, max: usize) -> ! {
+    let slots = Arc::new(Semaphore::new(max));
     loop {
         match listener.accept().await {
             Ok((s, from)) => {
-                tokio::spawn(handle(s, from.ip()));
+                // Full: drop the connection (closing it) rather than queue it.
+                let Ok(permit) = slots.clone().try_acquire_owned() else {
+                    continue;
+                };
+                tokio::spawn(async move {
+                    handle(s, from.ip()).await;
+                    drop(permit);
+                });
             }
             Err(e) => {
                 log::warn!("identd: {e}");
@@ -184,6 +205,37 @@ mod tests {
         assert_eq!(ident_name("a:b,c@d"), "abcd");
         let e = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
         assert!(bind_hint(113, &e).contains("ip_unprivileged_port_start=113"));
+    }
+
+    #[tokio::test]
+    async fn idle_connections_cannot_exhaust_it() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(serve_on(listener, 2));
+        // Two connections that never ask hold both slots…
+        let idle1 = TcpStream::connect(addr).await.unwrap();
+        let idle2 = TcpStream::connect(addr).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // …so a third is closed at once instead of piling up.
+        let mut extra = TcpStream::connect(addr).await.unwrap();
+        let mut buf = [0u8; 16];
+        let n = tokio::time::timeout(Duration::from_secs(2), extra.read(&mut buf))
+            .await
+            .expect("an over-limit connection must be closed, not held");
+        assert!(matches!(n, Ok(0) | Err(_)));
+        // Slots come back when the idle peers go away.
+        drop((idle1, idle2));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let _reg = register(
+            "127.0.0.1:42000".parse().unwrap(),
+            "127.0.0.1:6667".parse().unwrap(),
+            "zl",
+        );
+        let mut s = TcpStream::connect(addr).await.unwrap();
+        s.write_all(b"42000, 6667\r\n").await.unwrap();
+        let mut reply = String::new();
+        BufReader::new(s).read_line(&mut reply).await.unwrap();
+        assert_eq!(reply, "42000, 6667 : USERID : UNIX : zl\r\n");
     }
 
     #[tokio::test]
