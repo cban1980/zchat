@@ -17,7 +17,8 @@ can log in to the server with `ssh`, you can run a bouncer there.
 - A Linux server you can log in to with SSH, with a password or a key. Root
   is not needed. A small VPS, a home server or a Raspberry Pi all work.
 - systemd user services on that server (most distributions have them). Without
-  systemd the core still starts, but it won't come back after a reboot.
+  systemd, setup adds an `@reboot` crontab entry instead, so the core still
+  comes back after a reboot if the server runs cron.
 - A server architecture that zchat ships a core for: **x86_64**, **aarch64**
   (64-bit ARM), **armv7** (32-bit ARM), **riscv64**, **ppc64le**,
   **loongarch64** or **s390x**. Every zchat package includes all of them. The
