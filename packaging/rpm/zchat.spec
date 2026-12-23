@@ -145,6 +145,7 @@ cargo test --release --offline --locked --no-default-features --lib
 * Wed Dec 23 2026 cban1980 - 0.2.5-1
 - Channels open at their newest line also with a long backlog
 - Identify again when NickServ asks after a services split or restart
+- Mode prefix (@, +) in front of nicks in messages; no gap below the newest line
 
 * Wed Dec 23 2026 cban1980 - 0.2.4-1
 - NickServ identify built in, also done by the bouncer while detached

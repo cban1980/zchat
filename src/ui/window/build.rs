@@ -376,7 +376,7 @@ fn build_widgets(app: &adw::Application) -> Widgets {
         .left_margin(18)
         .right_margin(18)
         .top_margin(12)
-        .bottom_margin(12)
+        .bottom_margin(0)
         .build();
     view.add_css_class("chat-view");
     let scroller = gtk::ScrolledWindow::builder()

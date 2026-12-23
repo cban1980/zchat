@@ -858,7 +858,7 @@ impl Default for Appearance {
             show_avatars: true,
             line_spacing: 2,
             max_scrollback_lines: 5000,
-            show_nick_prefix_in_messages: false,
+            show_nick_prefix_in_messages: true,
             nick_max_width: 0,
             colors: Colors::default(),
             layout: Layout::default(),

@@ -441,7 +441,9 @@ pub(in crate::ui) fn apply_view_settings(state: &Shared) {
         st.w.view.set_left_margin(side);
         st.w.view.set_right_margin(side);
         st.w.view.set_top_margin(top);
-        st.w.view.set_bottom_margin(top);
+        // No margin below the newest line: the status bar and the message
+        // bar follow it, and the lines' own spacing already separates it.
+        st.w.view.set_bottom_margin(0);
         if compact {
             st.w.window.add_css_class("compact");
         } else {

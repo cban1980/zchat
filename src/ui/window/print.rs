@@ -191,13 +191,14 @@ fn print_ex(
                     }
                 }
                 Part::Nick(n) => {
-                    let mut shown = if a.show_nick_prefix_in_messages {
-                        b.users
-                            .get(&n.to_lowercase())
-                            .cloned()
-                            .unwrap_or_else(|| n.to_string())
-                    } else {
-                        n.to_string()
+                    // Only the highest prefix ("@+bob" → "@bob"), as in the
+                    // member list.
+                    let mut shown = match b.users.get(&n.to_lowercase()) {
+                        Some(e) if a.show_nick_prefix_in_messages => {
+                            let top = crate::irc::members::prefix(e).chars().next();
+                            top.map_or_else(|| n.to_string(), |c| format!("{c}{n}"))
+                        }
+                        _ => n.to_string(),
                     };
                     let max = if aligned {
                         a.nick_column_width.max(4) as usize
