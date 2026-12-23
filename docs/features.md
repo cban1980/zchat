@@ -1,0 +1,31 @@
+# Features
+
+An overview of what zchat does, with links to the pages that describe each part.
+
+## IRC
+
+- Several networks connected at once. The sidebar groups buffers per network, and each network has its own server list with failover and its own overrides of the global settings. See [Networks](networks.md).
+- IRCv3: server-time, batch, echo-message, away-notify, account-notify, extended-join, chghost, invite-notify, cap-notify and message-tags. CHATHISTORY is fetched on join where the server supports it (soju, Ergo and others).
+- A notify list using MONITOR, with an ISON fallback.
+- Lag meter, away members dimmed, netsplits summarised, channels rejoined after a reconnect.
+- TLS with four trust modes (system, TOFU, pinned, insecure), client certificates (CertFP, SASL EXTERNAL), SASL PLAIN, STS, and SOCKS5 or HTTP proxies.
+- UTF-8 by default, any WHATWG encoding per network, with a fallback for invalid UTF-8.
+- Channel and query buffers, member list, nick colouring, mIRC colour and formatting codes, highlights, an ignore list, desktop notifications and optional logging.
+
+## Interface
+
+- A WeeChat-style layout: numbered buffer tree, activity hotlist, status bar, and mouse-resizable panes that can sit on either side. See [Layout](configuration.md#layout).
+- Search in a buffer (`Ctrl+F`, `/lastlog`), per-buffer notification levels (all, highlights, muted), a smart join/part filter, collapsed netsplits, a `/list` channel browser, a links list, `/alias`, highlight regexes, paste protection, multi-line input, per-buffer input history and drafts, unread count in the window title, and zoom. See [Interface and notifications](configuration.md#interface-and-notifications).
+- Right-click menus for nicks, channels, queries, networks, links and selected text, configurable in TOML and extensible from Ruby. See [Right-click menus](configuration.md#right-click-menus).
+- A channel settings window with modes, topic, members with hostnames, per-channel auto-op lists and the ban list in one place. See [Channel settings and auto-op](configuration.md#channel-settings-and-auto-op).
+- Emoji: a picker button, `:shortcode:` replacement and Tab completion. See [Emoji](configuration.md#emoji).
+- Desktop integration: a tray icon (StatusNotifierItem) with unread and highlight counts, close-to-tray, and a status file for waybar. See [Tray icon and status bar](configuration.md#tray-icon-and-status-bar).
+- Dark by default. `appearance.theme = "system"` follows the desktop or GTK colour scheme. See [Theming](theming.md).
+
+## Scripting
+
+Ruby scripts can add event handlers, `/commands`, menu items, input and output modifiers, timers, script buffers, status-bar items and per-script settings. The Script Manager has a REPL. Scripts run in the embedded Ruby or in any external Ruby 3.0 or newer. See [Scripting](scripting.md).
+
+## Bouncer
+
+A headless `zchat-core` on your server stays connected and keeps backlog while zchat is closed, like a Quassel core. zchat reaches it over SSH. See [Bouncer](bouncer-setup.md).

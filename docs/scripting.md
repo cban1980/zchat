@@ -42,6 +42,16 @@ Zchat.command("hug", "/hug <nick> — hug someone") do |args, ctx|
 end
 ```
 
+A few more of the API's pieces, each described in the
+[API reference](#api-reference):
+
+```ruby
+Zchat.on_input { |text, _| text.gsub("teh", "the") }       # rewrite (or drop with nil) what you type
+Zchat.every(60_000) { Zchat.refresh_status }                # timers
+Zchat.status_item(:clock) { Time.now.strftime("%H:%M") }    # ${script:clock} in the status bar
+notes = Zchat.buffer("notes") { |line, buf| buf.print("noted: #{line}") }   # a buffer of your own
+```
+
 ## Managing scripts
 
 ### Loading and unloading by adding and removing files
@@ -370,8 +380,8 @@ restarts and backend changes.
 ### Theming
 
 `Zchat.theme`, `Zchat.themes`, `Zchat.set_theme`, `Zchat.define_theme`,
-`Zchat.add_css`, `Zchat.remove_css` — see [Theming → Ruby](../README.md#ruby)
-in the README. They work in both backends.
+`Zchat.add_css`, `Zchat.remove_css`: see [Theming → Ruby](theming.md#ruby).
+They work in both backends.
 
 ## Bundled examples
 
@@ -389,6 +399,21 @@ Installable from the Script Manager or with `/script install <name>`
 | `nowplaying` | `/np` via `playerctl`, `Zchat.spawn`, a `${script:np}` status item |
 | `slap` | commands and nick-menu items |
 | `url_titles` | fetching page titles with `curl` in the background, rate limiting |
+
+### DALnet services
+
+Identifying to NickServ is built in, not part of the script: set the password
+under Preferences → Networks → DALnet → **NickServ** (or `/dalnet password`
+once the script is installed). zchat, or the bouncer while zchat is closed,
+identifies after connecting and whenever NickServ asks, and takes your nick
+back with GHOST/RELEASE. It sends the password only to
+`NickServ@services.dal.net`, so a look-alike nick can't collect it.
+
+`/script install dalnet` adds the rest (settings: `/dalnet settings`):
+ChanServ founder identify, ops when you join, getting you unbanned or invited
+and rejoining, new-memo notifications, a `dalnet` buffer for the services'
+replies where you can type `ns …`, `cs …` or `ms …`, `/ns` `/cs` `/ms`
+anywhere, menus, and `${script:dalnet}` for the status bar.
 
 ## Security
 

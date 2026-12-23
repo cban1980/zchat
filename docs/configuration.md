@@ -1,0 +1,161 @@
+# Configuration
+
+zchat reads `~/.config/zchat/config.toml`. A complete default file is written on first launch. Every field is optional, so missing settings fall back to defaults. Most settings are also editable in the Preferences window (`Ctrl+,`) and the Network List (`Ctrl+Shift+S`).
+
+| Section | What it controls |
+|---|---|
+| `[identity]` | Global defaults: `nick`, `alt_nicks` (tried in order on 433), `username` (ident), `realname`, `quit_message`, `part_message`, `away_message` |
+| `[appearance]` | `theme` (`dark` / `light` / `system`), `theme_name`, `theme_name_light` (see [Theming](theming.md)), `layout` (see [Layout](#layout)), `chat_font`, `input_font`, `list_font` (Pango descriptions, e.g. `"JetBrains Mono 11"`), `show_timestamps`, `timestamp_format`, `colored_nicks`, `render_mirc_formatting`, `show_user_list`, `show_topic_bar`, `align_nicks`, `nick_column_width`, `show_day_separators`, `show_avatars`, `line_spacing`, `max_scrollback_lines`, `show_nick_prefix_in_messages`, `nick_max_width` |
+| `[appearance.colors]` | The color keys of a theme file (see [Theme files](theming.md#theme-files)), e.g. `background`, `link`, `nicks` (palette), `mirc` (16 colors). Any CSS color; empty = follow the theme |
+| `[behavior]` | `autoconnect`, `default_network` (default `IRCnet`), `show_joins_parts`, `show_quits`, `show_nick_changes`, `server_notices_to_status`, `open_query_on_privmsg`, `highlight_words`, `highlight_ignore_nicks`, `notify_on_highlight`, `notify_on_private`, `beep_on_highlight`, `ignore` (nicks or `nick!user@host` globs), `ctcp_version_reply`, `reply_to_ctcp`, `completion_suffix`, `tray_icon`, `close_to_tray`, `save_adhoc_servers`, `replace_emoji_shortcodes`, `show_emoji_button`, `input_history_size`, `auto_away_minutes`, `away_on_detach`, `keep_nick` (see [Bouncer](bouncer-setup.md#what-the-core-does-by-itself)), `link_handlers` (see [Opening links with apps](#opening-links-with-apps)) |
+| `[logging]` | `enabled`, `directory` (empty = `~/.local/share/zchat/logs`), `timestamp_format`, `log_status_buffer` |
+| `[scripting]` | `enabled`, `directory` (empty = `~/.local/share/zchat/scripts`), `autoload`, `watch` (default `true`; follow the folder: load added, reload saved, unload deleted scripts), `disabled` (script names not loaded), `backend` (`embedded` / `external`), `ruby` (external interpreter command). Script settings live in `script_settings.json` |
+| `[core]` | Bouncer mode: `enabled`, `host`, `port`, `user`, `auth` (`key` / `password`), `identity_file`, `save_password` (keyring), `remote_path`, `backlog_lines`, `ssh_args`, `setup_hint`; see [Bouncer](bouncer-setup.md#manual-and-command-line-setup) |
+| `[identd]` | Built-in ident server: `enabled` (default `true`), `port` (default `113`); see [Ident server](networks.md#ident-server) |
+| `[interface]` | Chat view, notifications, input, window and per-buffer settings; see [Interface and notifications](#interface-and-notifications) |
+| `[menus]` | Right-click menu items; see [Right-click menus](#right-click-menus) |
+| `[[networks]]` | One table per network: see [Networks](networks.md) |
+
+## Interface and notifications
+
+**Preferences → Interface** holds everything about how the window looks and behaves (chat view, nicks, joins/parts, buffer list, nick list, header and status bar, input, window and tray); **Preferences → Notifications** holds highlights, desktop notifications, sound and per-buffer levels. Every setting applies right away, while the dialog is open. The settings live in `[interface]` (plus the older `[appearance]`/`[behavior]` keys):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `compact` | `false` | Tighter margins, rows and input bar |
+| `zoom_percent` | `100` | Chat text zoom (`Ctrl+Plus` / `Ctrl+Minus` / `Ctrl+0`) |
+| `emoji_size_percent` | `120` | Emoji size relative to the text |
+| `nick_align_right` | `true` | Right-align nicks in the nick column |
+| `smart_filter`, `smart_filter_minutes` | `false`, `10` | Hide joins/parts/quits of people who haven't spoken in that many minutes |
+| `collapse_netsplits` | `true` | One line per netsplit / netjoin instead of one per user |
+| `highlight_regex` | `[]` | Extra highlight patterns (case-insensitive regexes) |
+| `sound`, `sound_file` | `false`, `""` | Play a sound on highlights and private messages (empty: the desktop's message sound) |
+| `notify_when_focused` | `false` | Notify for other buffers even while zchat is focused |
+| `notify_show_text` | `true` | Put the message text in notifications |
+| `title_unread_count` | `true` | `(3) #chan — zchat` in the window title |
+| `paste_confirm_lines` | `3` | Ask before sending a paste of this many lines (`0` = never; a paste starting with `/` always asks) |
+| `history_per_buffer`, `keep_drafts` | `true`, `true` | Input history and unsent text per buffer |
+| `start_hidden` | `false` | Start in the tray |
+| `remember_window_size` | `true` | Restore size and maximized state (`window_width`, `window_height`, `window_maximized`) |
+
+`[interface.buffers]` stores per-buffer settings (`"Network/#chan" = { notify = "highlights", smart_filter = false }`), set with `/buffer notify`, `/mute`, `/filter` or the buffer's right-click menu. `[interface.aliases]` stores `/alias` definitions.
+
+In multi-line input (`Shift+Enter`, pastes) only the first line can be a command; later lines that start with `/` are sent as text.
+
+## Layout
+
+The window layout follows WeeChat; everything else (commands, keys, how messages look) stays zchat's own. All of it is in **Preferences → Interface** and `[appearance.layout]`.
+
+- **Buffer list:** numbered buffers, channels and queries indented under their network (`buflist_grouping = "tree"`) or one flat list. Sort by `number` (opening order, change it with `/buffer move <n>`; the order is saved), `name` or `activity`.
+- **Row format** (`buflist_format`, WeeChat style only): `${number}`, `${indent}`, `${nick_prefix}` (your mode in the channel), `${name}`, `${short_name}`, `${network}`, `${type}`, `${hotlist}`. Default: `${number}${indent}${nick_prefix}${name} ${hotlist}`.
+- **Activity colours:** buffer names and counts are coloured by level: low (joins, parts…), message, private and highlight (`hotlist_*` colours).
+- **Status bar** above the input (`show_status_bar`, `status_format`): `${time}`, `${network}`, `${nick}`, `${usermodes}`, `${number}`, `${buffer}`, `${modes}`, `${users}`, `${away}`, `${lag}` (" lag 1.2s", shown once server lag reaches 0.5 s), `${hotlist}` (an `[Act: 3,5]` list of buffers with activity). Default: `[${time}] [${network}/${nick}${usermodes}] ${number}:${buffer}${modes}${users}${away}${lag} ${hotlist}`.
+- **Panes:** drag the dividers to resize the buffer list and the nick list; widths are saved (`buflist_width`, `nicklist_width`). Each can go left or right (`buflist_position`, `nicklist_position`) and be hidden with the header buttons. The nick list only shows in channels.
+- **Style:** `style = "weechat"` (default) gives compact, text-only, numbered lists in the chat font; `"modern"` uses icons, avatars and badges.
+- The channel topic is the header subtitle (`show_topic_bar`); nicks are right-aligned in a column (`align_nicks`, `nick_column_width`, `nick_max_width`); day separators (`show_day_separators`).
+- WHOIS / WHOWAS replies are printed in the window you are currently looking at.
+
+## Keyboard
+
+| Keys | Action |
+|---|---|
+| `Alt+1` … `Alt+9` | Switch to buffer 1–9 |
+| `Ctrl+PgUp` / `Ctrl+PgDn` | Previous / next buffer |
+| `Alt+←` / `Alt+→` | Previous / next buffer |
+| `Alt+A` | Next buffer with activity (highlights first) |
+| `Ctrl+Shift+A` | Mark all buffers as read |
+| `Tab` | Complete nicks, `#channels`, `/commands` and `:emoji` (repeat to cycle) |
+| `Up` / `Down` | Input history of this buffer (`behavior.input_history_size`) |
+| `Ctrl+Up` / `Ctrl+Down` | Input history of all buffers |
+| `Shift+Enter` | New line in the input |
+| `PgUp` / `PgDn`, `Ctrl+Home` / `Ctrl+End` | Scroll the chat / to the top or bottom |
+| `Ctrl+F` | Find in buffer; `Enter` / `F3` older match, `Shift+Enter` / `Shift+F3` newer, `Esc` closes |
+| `Ctrl+B` `Ctrl+K` `Ctrl+I` `Ctrl+U` `Ctrl+R` `Ctrl+O` | Insert bold, color, italic, underline, reverse, reset codes |
+| `Ctrl+Plus` / `Ctrl+Minus` / `Ctrl+0` | Zoom the chat text |
+| `Ctrl+,` | Preferences |
+| `Ctrl+Shift+S` | Network List |
+| `Ctrl+.` | Emoji picker |
+
+## Tray icon and status bar
+
+With `behavior.tray_icon` (default on) zchat shows a StatusNotifierItem tray icon. Its tooltip lists unread/highlight counts and network connection states; it switches to a "needs attention" state when there is a highlight. Left-click toggles the window; the menu offers Show/Hide, network connect entries, mark-all-read, Preferences and Quit. With `behavior.close_to_tray` (default on), closing the window hides it to the tray instead of quitting.
+
+[Omarchy](https://omarchy.org)'s bar shows SNI tray icons, so zchat appears there without any configuration.
+
+For bars that don't speak SNI, zchat also writes `$XDG_RUNTIME_DIR/zchat/status.json` (atomically) in waybar's custom-module JSON format, e.g.:
+
+```json
+{"text":"3","tooltip":"zchat — 3 unread, 1 highlights\n● Libera","class":"highlight","alt":"highlight"}
+```
+
+`class` / `alt` is `highlight`, `unread` or `idle`; `text` is the highlight count, else the unread count, and empty when idle. A waybar module that just reads the file:
+
+```jsonc
+"custom/zchat": {
+    "exec": "cat $XDG_RUNTIME_DIR/zchat/status.json 2>/dev/null || echo '{\"text\":\"\",\"class\":\"idle\"}'",
+    "return-type": "json",
+    "interval": 2,
+    "format": "{icon} {text}",
+    "format-icons": { "highlight": "󰵅", "unread": "󰍡", "idle": "󰭹" }
+}
+```
+
+## Emoji
+
+- An emoji picker button sits next to the input line (`behavior.show_emoji_button`; `Ctrl+.` also opens it).
+- With `behavior.replace_emoji_shortcodes` (default on), known `:shortcode:`s such as `:thumbsup:` are replaced with the emoji when you send. Unknown codes, URLs and things like `12:30:45` are left alone.
+- `Tab` after `:sho…` (at least two characters after the colon) cycles through matching shortcodes and replaces the word with the emoji.
+
+## Right-click menus
+
+Nicks (member list and chat), channels, queries, a network's status buffer, links and selected text all have context menus. They are defined in `[menus]` as lists of `{ label, command }` items, one list per context: `nick`, `channel`, `query`, `network`, `url`, `text`. The defaults are written to your config file; edit them freely.
+
+- `command` is a zchat command line; several commands may be separated by newlines.
+- `/` in a `label` creates submenus (`"Operator/Kick"`); a label of `"-"` is a separator.
+- Placeholders:
+
+| | | | |
+|---|---|---|---|
+| `%n` nick | `%c` channel | `%b` buffer | `%N` network |
+| `%u` URL | `%t` selected text | `%m` your own nick | `%%` literal `%` |
+
+```toml
+[[menus.nick]]
+label = "Fun/Slap"
+command = "/me slaps %n around a bit with a large trout"
+
+[[menus.nick]]
+label = "-"
+command = ""
+```
+
+Note that setting `menus.nick` replaces the whole default list for that context, so copy the defaults you want to keep. Scripts can add items too: see [Scripting](scripting.md#commands-and-menus).
+
+## Opening links with apps
+
+Links to chosen sites can open in an app instead of the browser: YouTube in mpv, Spotify in the Spotify app, and so on. Set them up in **Preferences → Behavior → Links** (the ⋯ button adds ready-made ones for YouTube, youtu.be and Twitch → mpv, and Spotify → the Spotify app), or in the config:
+
+```toml
+[[behavior.link_handlers]]
+pattern = "youtube.com"          # also www., m., music.youtube.com
+command = "mpv {url}"
+
+[[behavior.link_handlers]]
+pattern = "open.spotify.com"
+command = "spotify --uri={spotify_uri}"
+```
+
+- `pattern`: a host, which also matches its subdomains (`*.example.org` matches only subdomains), optionally with a path prefix that matches whole segments (`open.spotify.com/track`). Only `http(s)` links use handlers; the first enabled match wins (`enabled = false` turns one off).
+- `command`: the program and its arguments, split like a shell splits them (quotes, backslashes) but **never run through a shell**: the link is passed as one argument, so nothing in a link can run commands. `{url}` is the link; `{spotify_uri}` turns `https://open.spotify.com/track/ID` into `spotify:track:ID`; without either, the link is added at the end.
+- If the program can't be started, zchat says so in the current buffer and opens the link in the browser. Right-click a link → **Open in Browser** (or `/openurl -browser <url>`) skips the handlers.
+
+## Channel settings and auto-op
+
+**Channel Settings…** in a channel's right-click menu (or `/chanset [#chan] [members|autoop|bans]`) opens a window for that channel. It asks the server for the modes, the member list (WHO) and the ban list, and updates as things change:
+
+- **Channel:** topic; switches for `+n +t +i +m +s +p`, the key and the user limit. Apply sends only what changed.
+- **Members:** every member with their `user@host`. The **⋯** menu adds them to this channel's auto-op list by nick, by `*!*@host` or by exact mask (op, half-op or voice), or ops/voices/kicks/bans them now.
+- **Auto-op:** this channel's list; add a nick (wildcards allowed) or mask with a mode, or remove entries.
+- **Bans:** the ban list with who set each ban; add or unban.
+
+Auto-op lists are **per channel** and stored per network (`[[networks.auto_modes]]` with `channel`, `mask`, `mode`). When a matching user joins and you hold enough channel status, zchat (or the bouncer core) gives them the mode. From the input line: `/autoop [list|add <nick|mask> [o|h|v]|del <n|mask>] [#chan]`. The channel defaults to the one you are in.

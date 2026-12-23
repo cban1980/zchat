@@ -790,7 +790,7 @@ pub enum Side {
 
 /// Window layout, WeeChat style: buffer list tree with a configurable row
 /// format, pane positions, status bar. Format strings take `${var}`
-/// placeholders; see the README for the list.
+/// placeholders; see docs/configuration.md (Layout) for the list.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct Layout {

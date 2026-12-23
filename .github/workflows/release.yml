@@ -82,7 +82,7 @@ jobs:
           path: target/cores/zchat-core-${{ matrix.arch }}
           if-no-files-found: error
 
-  # The bare cores, for servers set up by hand (see README "Bouncer core"),
+  # The bare cores, for servers set up by hand (see docs/bouncer-setup.md),
   # and all of them in one tarball, which the distro packages install.
   cores-dist:
     needs: cores

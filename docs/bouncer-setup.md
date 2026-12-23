@@ -1,4 +1,4 @@
-# Setting up the zchat bouncer
+# The zchat bouncer
 
 ## What it is
 
@@ -120,10 +120,12 @@ then attaches to the core instead of connecting to IRC itself.
 ## Daily use
 
 - **Attaching** happens automatically when zchat starts. The status buffer
-  says *Attached to zchat-core X on host*, and the backlog is replayed into
-  your buffers. Mentions and private messages from while you were away are
+  says *Attached to zchat-core X on host*, the backlog is replayed into
+  your buffers (`backlog_lines`, default 1000), and channels, members and
+  topics are restored. Mentions and private messages from while you were away are
   listed separately.
-- **Detaching:** close zchat or type `/detach`. The core stays connected and,
+- **Detaching:** close zchat, type `/detach`, or press **Detach** in
+  Preferences → Bouncer. The core stays connected and,
   with `behavior.away_on_detach`, marks you away until you return.
 - **Editing networks:** while attached, changes in Preferences → Networks are
   sent to the core.
@@ -157,6 +159,68 @@ is sent to the bouncer with your other network settings. Networks with SASL
 ### Ident
 
 The IRC connections leave from the server, so IRC servers send their ident query (port 113) to the server, and the bouncer's built-in ident server answers it, not zchat on your computer. It uses `[identd]` in the bouncer's own config (`~/.config/zchat-core/config.toml` on the server; on by default, port 113). To let a normal user open port 113 there, run `sudo sysctl net.ipv4.ip_unprivileged_port_start=113` on the server (put it in `/etc/sysctl.d/` to keep it) and restart the bouncer; otherwise the bouncer log says it can't listen and IRC works without ident.
+
+### What the core does by itself
+
+Besides staying connected and keeping backlog, the core:
+
+- applies the per-channel auto-op lists (see
+  [Channel settings and auto-op](configuration.md#channel-settings-and-auto-op)),
+- marks you away while no client is attached (`behavior.away_on_detach`),
+- regains your nick when it frees up (`behavior.keep_nick`),
+- answers CTCP while detached, runs connect commands and writes chat logs.
+
+Ruby scripts run in the client only.
+
+## zchat-core on the server
+
+On the server, `zchat-core` has these subcommands:
+
+| Subcommand | |
+|---|---|
+| `status` | Show what the core is doing |
+| `start`, `stop`, `restart` | Control the service |
+| `log [N]` | The last N lines of the log |
+| `install` | Set up the service: a systemd user unit, or an `@reboot` crontab entry without systemd |
+| `import-config` | Read a client `config.toml` on stdin and adopt its identity and networks |
+| `version` | Print the version and git commit |
+| `serve`, `attach` | Used by the service and by zchat over SSH |
+
+With systemd, `systemctl --user status zchat-core` works too. The core's
+config is `~/.config/zchat-core/config.toml`; state and backlog are in
+`~/.local/share/zchat-core/`.
+
+The packages also ship a `zchat-core@user` systemd template for running the
+core as a system service (`sudo systemctl enable --now zchat-core@alice`), see
+[packaging/README.md](../packaging/README.md).
+
+## Supported server architectures
+
+The core is a static Linux binary, so it runs on any distribution. zchat
+picks the build matching the server's `uname -m`:
+
+| Server | Core |
+|---|---|
+| x86_64 PCs, VPSes | `zchat-core-x86_64` |
+| 64-bit ARM (`aarch64`): Raspberry Pi 3/4/5 with a 64-bit OS, ARM VPSes | `zchat-core-aarch64` |
+| 32-bit ARM (`armv7l`): Raspberry Pi 2/3/4 with a 32-bit OS | `zchat-core-armv7` |
+| RISC-V (`riscv64`) | `zchat-core-riscv64` |
+| POWER (`ppc64le`) | `zchat-core-ppc64le` |
+| LoongArch (`loongarch64`) | `zchat-core-loongarch64` |
+| IBM Z (`s390x`, glibc ≥ 2.17) | `zchat-core-s390x` |
+
+Every package includes all seven, in `/usr/lib/zchat/`. Each release also has
+them as separate files (`zchat-core-<ver>-linux-<arch>`) and together in
+`zchat-cores-<ver>-linux.tar.gz`, for copying to a server by hand.
+
+Anything else, such as ARMv6 (Pi Zero, Pi 1): build `zchat-core` there or
+cross-compile it, and point `ZCHAT_CORE_BINARY` at it (see
+[Manual and command-line setup](#manual-and-command-line-setup)).
+
+On a server that isn't Linux, build `zchat-core` there
+(`cargo build --release --no-default-features --bin zchat-core`) or install
+it from the server's package manager, and put it on the PATH. The setup
+assistant then uses it instead of uploading one.
 
 ## Troubleshooting
 
@@ -247,8 +311,8 @@ packaging/build-cores.sh aarch64                 # or: x86_64 aarch64 armv7
 
 A zchat run from the same source checkout finds these builds by itself; for a
 build elsewhere, point `ZCHAT_CORE_BINARY` at it. riscv64, ppc64le,
-loongarch64 and s390x cores are built with `cargo zigbuild` (see
-[packaging/README.md](../packaging/README.md)).
+loongarch64 and s390x cores are built with `cargo zigbuild` (see the release
+workflow's `cores` job and [packaging/README.md](../packaging/README.md)).
 
 ## How passwords and keys are handled
 
