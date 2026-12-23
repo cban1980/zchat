@@ -1042,6 +1042,14 @@ pub async fn serve() -> Result<()> {
     let mut restore: Vec<SavedNet> = std::fs::read_to_string(session_path())
         .map(|s| load_session(&s))
         .unwrap_or_default();
+    // A network removed from the configuration (a client synced its list
+    // without it) must not come back from an old session.
+    restore.retain(|s| {
+        core.config
+            .networks
+            .iter()
+            .any(|n| n.name.eq_ignore_ascii_case(&s.params.network.name))
+    });
     for n in core.config.networks.iter().filter(|n| n.autoconnect) {
         if !restore
             .iter()

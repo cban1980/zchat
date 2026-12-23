@@ -355,3 +355,36 @@ impl EventTx {
         self.inner.send((self.id, ev)).await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rotate_walks_the_server_list_and_wraps() {
+        let net = Network {
+            servers: vec![
+                ServerAddr::new("a.example", 6667, false),
+                ServerAddr::new("b.example", 6697, true),
+            ],
+            ..Network::default()
+        };
+        let mut p = ConnectParams::new(&Config::default(), &net);
+        assert_eq!(p.server().host, "a.example");
+        p.rotate();
+        assert_eq!(
+            (p.server().host.as_str(), p.server().tls),
+            ("b.example", true)
+        );
+        p.rotate();
+        assert_eq!(p.server().host, "a.example");
+        // An index saved against a longer list still picks a server.
+        p.server_index = 5;
+        assert_eq!(p.server().host, "b.example");
+        // No servers: a placeholder, and rotating does not panic.
+        let mut e = ConnectParams::new(&Config::default(), &Network::default());
+        e.network.servers.clear();
+        e.rotate();
+        assert_eq!(e.server().host, e.network.name);
+    }
+}
