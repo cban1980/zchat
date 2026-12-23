@@ -140,5 +140,6 @@ pub(in crate::ui) fn apply_config(state: &Shared, engine: &Engine, new: Config) 
     } else if old.scripting.directory != new.scripting.directory && engine.borrow().is_some() {
         crate::ui::commands::reload_scripts(state, engine);
     }
+    crate::ui::script_watch::update(state, engine);
     update_tray(state);
 }

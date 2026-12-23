@@ -456,6 +456,37 @@ struct Entry {
     name: String,
     path: PathBuf,
     status: ScriptStatus,
+    /// The file as it was when it was last (tried to be) loaded.
+    stamp: Option<Stamp>,
+    /// Unloaded on purpose (by hand, or not autoloaded at startup): the
+    /// folder watcher doesn't load it again.
+    held: bool,
+}
+
+/// What a script file looked like: modified time, size and permission bits
+/// (so fixing a refused script's mode retries it).
+type Stamp = (std::time::SystemTime, u64, u32);
+
+fn stamp(path: &Path) -> Option<Stamp> {
+    let m = std::fs::metadata(path).ok()?;
+    #[cfg(unix)]
+    let mode = std::os::unix::fs::PermissionsExt::mode(&m.permissions());
+    #[cfg(not(unix))]
+    let mode = 0;
+    Some((m.modified().ok()?, m.len(), mode))
+}
+
+/// What [`ScriptEngine::sync_dir`] did to a script.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DirChange {
+    /// A new file was loaded.
+    Loaded(String),
+    /// A changed file was reloaded.
+    Reloaded(String),
+    /// Its file went away, so it was unloaded.
+    Unloaded(String),
+    /// Loading a new or changed file failed (the error was already shown).
+    Failed(String),
 }
 
 pub struct ScriptEngine {
@@ -505,13 +536,22 @@ fn check_trusted(_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// A `*.rb` file name that isn't hidden (editors keep `.name.rb.swp`-style
+/// and `.#name.rb` lock files next to the ones being edited).
+pub fn is_script_file(path: &Path) -> bool {
+    path.extension().is_some_and(|x| x == "rb")
+        && path
+            .file_name()
+            .is_some_and(|n| !n.to_string_lossy().starts_with('.'))
+}
+
 fn rb_files(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut files: Vec<PathBuf> = entries
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "rb"))
+        .filter(|p| is_script_file(p) && p.is_file())
         .collect();
     files.sort();
     files
@@ -593,6 +633,8 @@ impl ScriptEngine {
                     } else {
                         ScriptStatus::Unloaded
                     },
+                    stamp: None,
+                    held: false,
                 }),
             }
         }
@@ -632,15 +674,20 @@ impl ScriptEngine {
             Ok(()) => ScriptStatus::Loaded,
             Err(e) => ScriptStatus::Failed(e.clone()),
         };
+        let stamp = stamp(path);
         match self.scripts.iter_mut().find(|e| e.name == name) {
             Some(e) => {
                 e.path = path.to_path_buf();
                 e.status = status;
+                e.stamp = stamp;
+                e.held = false;
             }
             None => self.scripts.push(Entry {
                 name: name.clone(),
                 path: path.to_path_buf(),
                 status,
+                stamp,
+                held: false,
             }),
         }
         if result.is_ok() {
@@ -660,8 +707,68 @@ impl ScriptEngine {
         if e.status != ScriptStatus::Disabled {
             e.status = ScriptStatus::Unloaded;
         }
+        e.held = true;
         log("info", name, "unloaded");
         true
+    }
+
+    /// Mark every script that isn't loaded as unloaded on purpose, so the
+    /// folder watcher leaves it alone (startup without autoload).
+    pub fn hold_unloaded(&mut self) {
+        for e in &mut self.scripts {
+            if e.status == ScriptStatus::Unloaded {
+                e.held = true;
+            }
+        }
+    }
+
+    /// Follow `dir` after its files changed: unload scripts whose file is
+    /// gone, reload loaded (or failed) scripts whose file changed, and, with
+    /// `load_new`, load files nobody unloaded on purpose (new ones). Disabled
+    /// scripts and scripts unloaded by hand are left alone.
+    pub fn sync_dir(&mut self, dir: &Path, disabled: &[String], load_new: bool) -> Vec<DirChange> {
+        let mut out = Vec::new();
+        let files = rb_files(dir);
+        let gone: Vec<String> = self
+            .scripts
+            .iter()
+            .filter(|e| {
+                e.status == ScriptStatus::Loaded
+                    && e.path.starts_with(dir)
+                    && !files.contains(&e.path)
+            })
+            .map(|e| e.name.clone())
+            .collect();
+        for name in gone {
+            self.unload(&name);
+            out.push(DirChange::Unloaded(name));
+        }
+        self.rescan(dir, disabled);
+        let todo: Vec<(String, PathBuf, bool)> = self
+            .scripts
+            .iter()
+            .filter(|e| files.contains(&e.path))
+            .filter_map(|e| {
+                let changed = e.stamp != stamp(&e.path);
+                match e.status {
+                    ScriptStatus::Loaded | ScriptStatus::Failed(_) if changed => {
+                        Some((e.name.clone(), e.path.clone(), true))
+                    }
+                    ScriptStatus::Unloaded if load_new && !e.held => {
+                        Some((e.name.clone(), e.path.clone(), false))
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+        for (name, path, again) in todo {
+            out.push(match self.load_file(&path) {
+                Ok(()) if again => DirChange::Reloaded(name),
+                Ok(()) => DirChange::Loaded(name),
+                Err(_) => DirChange::Failed(name),
+            });
+        }
+        out
     }
 
     /// Reload a script from its file.
@@ -678,6 +785,7 @@ impl ScriptEngine {
         for e in &mut self.scripts {
             if e.status == ScriptStatus::Loaded {
                 e.status = ScriptStatus::Unloaded;
+                e.held = true;
             }
         }
     }
@@ -890,6 +998,98 @@ mod tests {
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
         assert!(check_trusted(&f).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A stand-in for Ruby: a script "loads" unless its text contains
+    /// `boom`; every load and unload is recorded.
+    struct FakeRuby(RefCell<Vec<String>>);
+
+    impl backend::ScriptBackend for FakeRuby {
+        fn call(&self, method: &str, args: Vec<Json>, _t: Duration) -> Option<Json> {
+            let arg = args.first().and_then(|a| a.as_str()).unwrap_or("");
+            let name = script_name(Path::new(arg));
+            self.0.borrow_mut().push(format!("{method} {name}"));
+            match method {
+                "__load"
+                    if std::fs::read_to_string(arg)
+                        .unwrap_or_default()
+                        .contains("boom") =>
+                {
+                    Some(json!("boom"))
+                }
+                _ => Some(Json::Null),
+            }
+        }
+        fn cast(&self, _m: &str, _a: Vec<Json>) {}
+        fn kind(&self) -> &'static str {
+            "fake"
+        }
+        fn ruby_description(&self) -> String {
+            String::new()
+        }
+    }
+
+    #[test]
+    fn follows_the_scripts_folder() {
+        use DirChange::*;
+        let dir = std::env::temp_dir().join(format!("zchat-watch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = Rc::new(FakeRuby(RefCell::new(Vec::new())));
+        let mut eng = ScriptEngine {
+            backend: fake.clone(),
+            scripts: Vec::new(),
+        };
+        let off = vec!["off".to_string()];
+        let write = |n: &str, body: &str| std::fs::write(dir.join(n), body).unwrap();
+        write("a.rb", "1");
+        write("off.rb", "1");
+        assert_eq!(eng.load_dir(&dir, &off), 1);
+        assert!(eng.sync_dir(&dir, &off, true).is_empty(), "nothing changed");
+
+        // Added, edited, an editor's hidden swap file, a broken new file.
+        write("b.rb", "1");
+        write("a.rb", "22");
+        write(".a.rb.swp.rb", "1");
+        write("bad.rb", "boom");
+        let mut got = eng.sync_dir(&dir, &off, true);
+        got.sort_by_key(|c| format!("{c:?}"));
+        assert_eq!(
+            got,
+            [
+                Failed("bad".into()),
+                Loaded("b".into()),
+                Reloaded("a".into())
+            ]
+        );
+        // The failed one is retried only once its file changes.
+        assert!(eng.sync_dir(&dir, &off, true).is_empty());
+        write("bad.rb", "fixed!");
+        assert_eq!(eng.sync_dir(&dir, &off, true), [Reloaded("bad".into())]);
+
+        // Unloaded by hand: an edit doesn't bring it back.
+        eng.unload("b");
+        write("b.rb", "333");
+        assert!(eng.sync_dir(&dir, &off, true).is_empty());
+
+        // Removed: unloaded. Disabled scripts are never touched.
+        std::fs::remove_file(dir.join("a.rb")).unwrap();
+        write("off.rb", "22");
+        assert_eq!(eng.sync_dir(&dir, &off, true), [Unloaded("a".into())]);
+        assert!(eng.path_of("a").is_none());
+
+        // Without autoload new files are listed, not loaded.
+        write("c.rb", "1");
+        assert!(eng.sync_dir(&dir, &off, false).is_empty());
+        assert_eq!(
+            eng.scripts()
+                .iter()
+                .find(|s| s.name == "c")
+                .map(|s| s.status.clone()),
+            Some(ScriptStatus::Unloaded)
+        );
+        let calls = fake.0.borrow().join(", ");
+        assert!(!calls.contains("off") && !calls.contains("swp"), "{calls}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
