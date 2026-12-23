@@ -93,6 +93,7 @@ fn main() -> gtk::glib::ExitCode {
 
     // The IRC core gets its own Tokio runtime on a background thread.
     let core_link = config.core.clone();
+    let identd = config.identd.clone();
     std::thread::Builder::new()
         .name("zchat-irc".into())
         .spawn(move || {
@@ -105,7 +106,7 @@ fn main() -> gtk::glib::ExitCode {
                 // Bouncer mode: IRC runs in zchat-core on another machine.
                 rt.block_on(crate::core::link::run(cmd_rx, ui_tx, core_link));
             } else {
-                rt.block_on(irc::client::run(cmd_rx, ui_tx));
+                rt.block_on(irc::client::run(cmd_rx, ui_tx, identd));
             }
         })
         .expect("failed to spawn IRC thread");

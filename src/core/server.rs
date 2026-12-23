@@ -993,7 +993,11 @@ pub async fn serve() -> Result<()> {
 
     let (irc_tx, irc_rx) = async_channel::unbounded::<NetCommand>();
     let (ev_tx, ev_rx) = async_channel::unbounded::<NetEvent>();
-    tokio::spawn(crate::irc::client::run(irc_rx, ev_tx));
+    tokio::spawn(crate::irc::client::run(
+        irc_rx,
+        ev_tx,
+        config.identd.clone(),
+    ));
 
     let (actor_tx, mut actor_rx) = mpsc::unbounded_channel::<Msg>();
     {

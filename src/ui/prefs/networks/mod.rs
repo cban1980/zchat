@@ -58,7 +58,21 @@ pub(in crate::ui) fn networks_page(
         .valign(gtk::Align::Center)
         .css_classes(["flat"])
         .build();
-    nets.set_header_suffix(Some(&add));
+    // Presets: IRCnet, EFnet, DALnet (also fills in a same-named network
+    // that has no servers).
+    let presets = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    let preset_pop = gtk::Popover::builder().child(&presets).build();
+    let preset_btn = gtk::MenuButton::builder()
+        .icon_name("view-list-bullet-symbolic")
+        .tooltip_text("Add a preset network")
+        .valign(gtk::Align::Center)
+        .css_classes(["flat"])
+        .popover(&preset_pop)
+        .build();
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    header.append(&preset_btn);
+    header.append(&add);
+    nets.set_header_suffix(Some(&header));
     nets.add(&list);
     page.add(&nets);
 
@@ -110,6 +124,30 @@ pub(in crate::ui) fn networks_page(
             rebuild_networks(&ctx_c);
             open_network(&ctx_c, idx);
         });
+    }
+
+    for preset in crate::config::preset_networks() {
+        let label = match preset.autojoin.as_slice() {
+            [] => preset.name.clone(),
+            chans => format!("{} — {}", preset.name, chans.join(" ")),
+        };
+        let b = gtk::Button::builder()
+            .label(label)
+            .css_classes(["flat"])
+            .build();
+        if let Some(l) = b.child().and_downcast::<gtk::Label>() {
+            l.set_xalign(0.0);
+        }
+        let (ctx_c, pop, name) = (ctx.clone(), preset_pop.clone(), preset.name.clone());
+        b.connect_clicked(move |_| {
+            pop.popdown();
+            let idx = ctx_c.cfg.borrow_mut().add_preset(&name);
+            rebuild_networks(&ctx_c);
+            if let Some(idx) = idx {
+                open_network(&ctx_c, idx);
+            }
+        });
+        presets.append(&b);
     }
 
     rebuild_networks(&ctx);
