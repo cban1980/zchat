@@ -331,6 +331,9 @@ struct Core {
     backlogs: HashMap<NetId, Backlog>,
     clients: HashMap<u64, Client>,
     next_net: NetId,
+    /// Lowercased names of networks a client removed while they were
+    /// connected: kept running, but left out of the saved session.
+    forgotten: HashSet<String>,
     /// Networks we marked away because no client is attached.
     auto_away: HashSet<NetId>,
     /// Mentions / private messages while detached (shown on attach).
@@ -377,10 +380,17 @@ impl Core {
             .nets
             .values()
             .filter_map(|n| {
-                n.params.as_ref().map(|p| SavedNet {
-                    params: p.clone(),
-                    channels: self.rejoin.get(&n.id).cloned().unwrap_or_default(),
-                })
+                n.params
+                    .as_ref()
+                    .filter(|p| {
+                        !self
+                            .forgotten
+                            .contains(&p.network.name.to_ascii_lowercase())
+                    })
+                    .map(|p| SavedNet {
+                        params: p.clone(),
+                        channels: self.rejoin.get(&n.id).cloned().unwrap_or_default(),
+                    })
             })
             .collect();
         if let Ok(body) = serde_json::to_string_pretty(&active) {
@@ -394,6 +404,8 @@ impl Core {
 
     fn connect(&mut self, id: NetId, params: ConnectParams) {
         self.next_net = self.next_net.max(id + 1);
+        self.forgotten
+            .remove(&params.network.name.to_ascii_lowercase());
         let name = params.network.name.clone();
         let renamed = self
             .nets
@@ -615,7 +627,33 @@ impl Core {
                 behavior,
             } => {
                 self.config.identity = identity;
+                // A network the client removed stays connected for now, but
+                // must not come back from the session after a core restart.
+                // (Networks connected ad hoc were never in the list.)
+                let removed: Vec<String> = self
+                    .config
+                    .networks
+                    .iter()
+                    .filter(|old| {
+                        !networks
+                            .iter()
+                            .any(|n| n.name.eq_ignore_ascii_case(&old.name))
+                    })
+                    .map(|n| n.name.clone())
+                    .collect();
                 self.config.networks = networks;
+                let config = &self.config;
+                self.forgotten.retain(|f| {
+                    !config
+                        .networks
+                        .iter()
+                        .any(|n| n.name.eq_ignore_ascii_case(f))
+                });
+                if !removed.is_empty() {
+                    self.forgotten
+                        .extend(removed.iter().map(|n| n.to_ascii_lowercase()));
+                    self.save_session();
+                }
                 if let Some(b) = behavior {
                     self.config.behavior = b;
                 }
@@ -1029,6 +1067,7 @@ pub async fn serve() -> Result<()> {
         backlogs: HashMap::new(),
         clients: HashMap::new(),
         next_net: 1,
+        forgotten: HashSet::new(),
         auto_away: HashSet::new(),
         missed: Vec::new(),
         ison_pending: HashSet::new(),
@@ -1042,14 +1081,6 @@ pub async fn serve() -> Result<()> {
     let mut restore: Vec<SavedNet> = std::fs::read_to_string(session_path())
         .map(|s| load_session(&s))
         .unwrap_or_default();
-    // A network removed from the configuration (a client synced its list
-    // without it) must not come back from an old session.
-    restore.retain(|s| {
-        core.config
-            .networks
-            .iter()
-            .any(|n| n.name.eq_ignore_ascii_case(&s.params.network.name))
-    });
     for n in core.config.networks.iter().filter(|n| n.autoconnect) {
         if !restore
             .iter()
