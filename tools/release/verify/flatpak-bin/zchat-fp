@@ -1,0 +1,9 @@
+#!/bin/sh
+# Run the installed Flatpak the way the smoke runner runs a binary: its
+# config dir and the broadway display are passed into the sandbox.
+id=io.github.cban1980.zchat
+sb=$(dirname "$XDG_CONFIG_HOME")
+mkdir -p "$HOME/.var/app/$id/config"
+cp -R "$XDG_CONFIG_HOME/zchat" "$HOME/.var/app/$id/config/"
+exec flatpak run --filesystem="$sb" --env=GDK_BACKEND=broadway --env=BROADWAY_DISPLAY="$BROADWAY_DISPLAY" \
+  --env=XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" "$id" "$@"
