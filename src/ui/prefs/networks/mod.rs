@@ -63,13 +63,20 @@ pub(in crate::ui) fn networks_page(
     let presets = gtk::Box::new(gtk::Orientation::Vertical, 2);
     let preset_pop = gtk::Popover::builder().child(&presets).build();
     let preset_btn = gtk::MenuButton::builder()
-        .icon_name("view-list-bullet-symbolic")
+        .child(
+            &adw::ButtonContent::builder()
+                .icon_name("view-list-bullet-symbolic")
+                .label("Presets")
+                .build(),
+        )
         .tooltip_text("Add a preset network")
         .valign(gtk::Align::Center)
         .css_classes(["flat"])
         .popover(&preset_pop)
         .build();
-    let header = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    preset_btn.update_property(&[gtk::accessible::Property::Label("Add a preset network")]);
+    add.update_property(&[gtk::accessible::Property::Label("Add network")]);
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     header.append(&preset_btn);
     header.append(&add);
     nets.set_header_suffix(Some(&header));
