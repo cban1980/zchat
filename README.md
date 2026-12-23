@@ -100,7 +100,7 @@ zchat reads `~/.config/zchat/config.toml`. A complete default file is written on
 | `[appearance.colors]` | `background`, `foreground`, `timestamp`, `system`, `error`, `event`, `notice`, `action`, `script`, `own_message`, `highlight_background`, `highlight_foreground`, `link`, `unread`, `unread_highlight`, `nicks` (palette), `mirc` (16 colors). Any CSS color; empty = follow the theme |
 | `[behavior]` | `autoconnect`, `default_network`, `show_joins_parts`, `show_quits`, `show_nick_changes`, `server_notices_to_status`, `open_query_on_privmsg`, `highlight_words`, `highlight_ignore_nicks`, `notify_on_highlight`, `notify_on_private`, `beep_on_highlight`, `ignore` (nicks or `nick!user@host` globs), `ctcp_version_reply`, `reply_to_ctcp`, `completion_suffix`, `tray_icon`, `close_to_tray`, `save_adhoc_servers`, `replace_emoji_shortcodes`, `show_emoji_button`, `input_history_size`, `auto_away_minutes` |
 | `[logging]` | `enabled`, `directory` (empty = `~/.local/share/zchat/logs`), `timestamp_format`, `log_status_buffer` |
-| `[scripting]` | `enabled`, `directory` (empty = `~/.config/zchat/scripts`), `autoload`, `disabled` (script names not loaded), `backend` (`embedded` / `external`), `ruby` (external interpreter command). Script settings live in `script_settings.json` |
+| `[scripting]` | `enabled`, `directory` (empty = `~/.local/share/zchat/scripts`), `autoload`, `watch` (follow the folder: load added, reload saved, unload deleted scripts), `disabled` (script names not loaded), `backend` (`embedded` / `external`), `ruby` (external interpreter command). Script settings live in `script_settings.json` |
 | `[core]` | Bouncer mode: `enabled`, `host`, `port`, `user`, `auth` (`key` / `password`), `identity_file`, `save_password` (keyring), `remote_path`, `backlog_lines`, `ssh_args`, `setup_hint` — see [docs/bouncer-setup.md](docs/bouncer-setup.md) |
 | `[menus]` | Right-click menu items — see [Right-click menus](#right-click-menus) |
 | `[[networks]]` | One table per network — see below |
@@ -504,7 +504,7 @@ Type `/help` in the app for the list. Anything not recognized as a built-in or s
 
 ## Scripting with Ruby
 
-Scripts are `.rb` files in `~/.config/zchat/scripts/` (`scripting.directory`), loaded at startup. **Main menu → Scripts…** (`/scripts`) opens the Script Manager: enable/disable, reload, edit, create from a template, install bundled examples, per-script settings, and a console with a Ruby REPL. **The full API reference is in [docs/scripting.md](docs/scripting.md).**
+Scripts are `.rb` files in `~/.local/share/zchat/scripts/` (`scripting.directory`), loaded at startup. zchat follows the folder while it runs: copy a script in and it loads, save it and it reloads, delete it and it unloads. **Main menu → Scripts…** (`/scripts`) opens the Script Manager: enable/disable, reload, edit, create from a template, install bundled examples, per-script settings, and a console with a Ruby REPL. **The full API reference is in [docs/scripting.md](docs/scripting.md).**
 
 ```ruby
 Zchat.register(name: "Greeter", version: "1.0", author: "me")

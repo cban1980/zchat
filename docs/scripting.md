@@ -1,7 +1,8 @@
 # Scripting zchat with Ruby
 
 zchat is scripted in Ruby. A script is a `.rb` file in your scripts folder
-(`~/.config/zchat/scripts/`, or `scripting.directory`). It can react to IRC
+(`~/.local/share/zchat/scripts/`, i.e. `$XDG_DATA_HOME/zchat/scripts`, or
+`scripting.directory`). It can react to IRC
 events, add `/commands` and right-click menu items, rewrite what you type or
 see, keep its own buffers and status-bar items, run timers and background
 programs, and keep settings that you edit in the Script Manager.
@@ -17,10 +18,11 @@ programs, and keep settings that you edit in the Script Manager.
 
 Open **Main menu → Scripts…** (or type `/scripts`), click **New script…**,
 give it a name. zchat writes a template, loads it and opens it in your
-editor. Save, then press **Reload** (or `/script reload <name>`).
+editor. Every time you save, zchat reloads it. You can also just copy a `.rb`
+file into the folder: it is loaded straight away.
 
 ```ruby
-# ~/.config/zchat/scripts/greet.rb — greet people joining #mychan.
+# ~/.local/share/zchat/scripts/greet.rb — greet people joining #mychan.
 Zchat.register(name: "Greeter", version: "1.0", author: "me",
                description: "Says hi to people who join")
 
@@ -41,6 +43,35 @@ end
 ```
 
 ## Managing scripts
+
+### Loading and unloading by adding and removing files
+
+While zchat runs it follows the scripts folder:
+
+| You… | zchat… |
+|---|---|
+| copy or save a new `.rb` file into the folder | loads it |
+| save changes to a loaded script | reloads it (a script whose load failed is tried again) |
+| delete the file, or move it out of the folder | unloads it |
+| rename it | unloads the old name, loads the new one |
+
+Scripts you switched **off**, and scripts you unloaded by hand (`/script
+unload`, **Unload**), stay unloaded when their file changes; load them again
+with **Load** or `/script load`. Hidden files (names starting with `.`, such as
+editor swap files) are ignored. Each change is noted in the status buffer, and
+load errors are shown as usual.
+
+Turn this off with **Follow the scripts folder** in the Script Manager or in
+Preferences (`scripting.watch = false`). New files are loaded only with
+**Load scripts at startup** on (`scripting.autoload`); with it off they are
+just listed, ready to load by hand.
+
+zchat ≤ 0.2.1 kept scripts in `~/.config/zchat/scripts/`. The first start
+of a newer zchat moves that folder to `~/.local/share/zchat/scripts/` (unless
+you set `scripting.directory`), and says so in the status buffer. Script
+settings stay in `~/.config/zchat/script_settings.json`.
+
+### The Script Manager
 
 The **Script Manager** (`/scripts`) lists every script in the folder with its
 state (loaded, disabled, error, not loaded), name, version, author and

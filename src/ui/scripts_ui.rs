@@ -116,6 +116,14 @@ fn open_path(state: &Shared, path: &Path) {
     );
 }
 
+/// `path` with the home folder shown as `~`.
+fn tilde(path: &Path) -> String {
+    match dirs::home_dir().and_then(|h| path.strip_prefix(h).ok().map(Path::to_path_buf)) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
 /// Make a valid script file name from what the user typed.
 fn sanitize(name: &str) -> String {
     name.trim()
@@ -304,7 +312,10 @@ pub(super) fn present(state: &Shared, engine: &Engine) {
 
     let installed = adw::PreferencesGroup::builder()
         .title("Installed")
-        .description("Scripts in your scripts folder. Click one for details and settings.")
+        .description(format!(
+            "Scripts in {}. Click one for details and settings.",
+            super::esc(&tilde(&dir_and_disabled(state).0))
+        ))
         .build();
     let examples = adw::PreferencesGroup::builder()
         .title("Examples")
@@ -326,9 +337,13 @@ pub(super) fn present(state: &Shared, engine: &Engine) {
     });
     header_buttons(&ui);
     refresh(&ui);
+    OPEN.with(|o| *o.borrow_mut() = Rc::downgrade(&ui));
 
     dialog.add(&console_page(state, engine));
-    dialog.connect_closed(|_| scripting::set_log_listener(None));
+    dialog.connect_closed(|_| {
+        scripting::set_log_listener(None);
+        OPEN.with(|o| *o.borrow_mut() = std::rc::Weak::new());
+    });
     dialog.present(Some(&window));
 }
 
@@ -397,7 +412,7 @@ fn ruby_group(state: &Shared, engine: &Engine) -> adw::PreferencesGroup {
 
     let autoload = adw::SwitchRow::builder()
         .title("Load scripts at startup")
-        .subtitle("Every enabled script in the scripts folder")
+        .subtitle("Every enabled script in the scripts folder, and new ones added while zchat runs")
         .active(cfg.autoload)
         .build();
     {
@@ -409,6 +424,20 @@ fn ruby_group(state: &Shared, engine: &Engine) -> adw::PreferencesGroup {
         });
     }
     g.add(&autoload);
+    let watch = adw::SwitchRow::builder()
+        .title("Follow the scripts folder")
+        .subtitle("Reload a script when its file is saved, unload it when the file is deleted")
+        .active(cfg.watch)
+        .build();
+    {
+        let (state, engine) = (state.clone(), engine.clone());
+        watch.connect_active_notify(move |r| {
+            let mut cfg = state.borrow().config.clone();
+            cfg.scripting.watch = r.is_active();
+            apply_config(&state, &engine, cfg);
+        });
+    }
+    g.add(&watch);
     g
 }
 
@@ -447,6 +476,19 @@ fn header_buttons(ui: &Rc<Ui>) {
             super::commands::reload_scripts(&ui.state, &ui.engine);
             refresh(&ui);
         });
+    }
+}
+
+thread_local! {
+    /// The Script Manager while it is open.
+    static OPEN: RefCell<std::rc::Weak<Ui>> = const { RefCell::new(std::rc::Weak::new()) };
+}
+
+/// Update the open Script Manager's list (after the folder watcher loaded
+/// or unloaded scripts).
+pub(super) fn refresh_open() {
+    if let Some(ui) = OPEN.with(|o| o.borrow().upgrade()) {
+        refresh(&ui);
     }
 }
 

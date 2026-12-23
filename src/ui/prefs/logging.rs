@@ -45,15 +45,21 @@ pub(in crate::ui) fn logging_scripts_page(cfg: &Cfg) -> adw::PreferencesPage {
     scripting.add(&path_row(
         cfg,
         "Scripts directory",
-        Some("Empty = ~/.config/zchat/scripts"),
+        Some("Empty = ~/.local/share/zchat/scripts"),
         PathKind::Folder,
         g!(scripting.directory),
     ));
     scripting.add(&switch_row(
         cfg,
         "Autoload scripts",
-        Some("Load every .rb file in the scripts directory at startup"),
+        Some("Load every .rb file in the scripts directory at startup, and new ones added while zchat runs"),
         g!(scripting.autoload),
+    ));
+    scripting.add(&switch_row(
+        cfg,
+        "Follow the scripts directory",
+        Some("Reload a script when its file is saved and unload it when the file is deleted"),
+        g!(scripting.watch),
     ));
     page.add(&scripting);
 

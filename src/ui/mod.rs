@@ -11,6 +11,7 @@ pub mod layout;
 pub mod menus;
 pub mod prefs;
 mod script_host;
+pub mod script_watch;
 pub mod scripts_ui;
 pub mod search;
 pub mod theme;

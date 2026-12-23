@@ -985,9 +985,15 @@ impl Logging {
 #[serde(default)]
 pub struct Scripting {
     pub enabled: bool,
-    /// Empty = ~/.config/zchat/scripts
+    /// Empty = ~/.local/share/zchat/scripts ($XDG_DATA_HOME/zchat/scripts)
     pub directory: String,
+    /// Load the folder's scripts at startup (and, with `watch`, scripts
+    /// added to it later).
     pub autoload: bool,
+    /// Follow the folder while zchat runs: reload a loaded script when its
+    /// file changes, unload it when the file goes away, and (with
+    /// `autoload`) load new files.
+    pub watch: bool,
     /// Scripts (file names without `.rb`) not loaded at startup.
     pub disabled: Vec<String>,
     /// "embedded" (Ruby linked into zchat) or "external" (run `ruby`).
@@ -1003,6 +1009,7 @@ impl Default for Scripting {
             enabled: true,
             directory: String::new(),
             autoload: true,
+            watch: true,
             disabled: Vec::new(),
             backend: "embedded".into(),
             ruby: "ruby".into(),
@@ -1358,13 +1365,44 @@ impl Config {
         Self::config_dir().join("config.toml")
     }
 
+    /// The scripts folder: `scripting.directory`, else
+    /// `$XDG_DATA_HOME/zchat/scripts` (~/.local/share/zchat/scripts). Until
+    /// [`Config::migrate_scripts_dir`] has moved them, scripts of zchat ≤ 0.2.1
+    /// are still found in ~/.config/zchat/scripts.
     #[cfg(feature = "gui")]
     pub fn scripts_dir(&self) -> PathBuf {
-        if self.scripting.directory.is_empty() {
-            Self::config_dir().join("scripts")
-        } else {
-            PathBuf::from(&self.scripting.directory)
+        if !self.scripting.directory.is_empty() {
+            return PathBuf::from(&self.scripting.directory);
         }
+        let (old, new) = Self::scripts_dirs();
+        if !new.exists() && old.is_dir() {
+            old
+        } else {
+            new
+        }
+    }
+
+    /// (where zchat ≤ 0.2.1 kept scripts, the default folder now)
+    #[cfg(feature = "gui")]
+    fn scripts_dirs() -> (PathBuf, PathBuf) {
+        let data = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
+        (
+            Self::config_dir().join("scripts"),
+            data.join("zchat/scripts"),
+        )
+    }
+
+    /// Move scripts from ~/.config/zchat/scripts to the default folder,
+    /// once. `None` when there is nothing to move (or a custom
+    /// `scripting.directory` is set); otherwise where they went, or why they
+    /// stayed.
+    #[cfg(feature = "gui")]
+    pub fn migrate_scripts_dir(&self) -> Option<Result<PathBuf, String>> {
+        if !self.scripting.directory.is_empty() {
+            return None;
+        }
+        let (old, new) = Self::scripts_dirs();
+        move_dir_once(&old, &new)
     }
 
     pub fn network(&self, name: &str) -> Option<&Network> {
@@ -1483,7 +1521,6 @@ impl Config {
         let path = path.to_path_buf();
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
-            std::fs::create_dir_all(dir.join("scripts"))?;
             // Holds passwords: owner only.
             crate::platform::set_private_dir(dir)?;
         }
@@ -1511,9 +1548,47 @@ impl Config {
     }
 }
 
+/// Move the folder `old` to `new` unless `new` already exists or there is
+/// no `old`. Returns `None` when nothing was to be done.
+#[cfg(feature = "gui")]
+fn move_dir_once(old: &std::path::Path, new: &std::path::Path) -> Option<Result<PathBuf, String>> {
+    if new.exists() || !old.is_dir() {
+        return None;
+    }
+    let moved = new
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::rename(old, new));
+    Some(match moved {
+        Ok(()) => Ok(new.to_path_buf()),
+        Err(e) => Err(format!(
+            "could not move {} to {}: {e}",
+            old.display(),
+            new.display()
+        )),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn scripts_folder_moves_once() {
+        let base = std::env::temp_dir().join(format!("zchat-mv-{}", std::process::id()));
+        let (old, new) = (base.join("config/scripts"), base.join("data/zchat/scripts"));
+        assert!(move_dir_once(&old, &new).is_none(), "nothing to move");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("a.rb"), "x").unwrap();
+        assert_eq!(move_dir_once(&old, &new), Some(Ok(new.clone())));
+        assert!(new.join("a.rb").is_file() && !old.exists());
+        // Already moved: a new old folder is left alone.
+        std::fs::create_dir_all(&old).unwrap();
+        assert!(move_dir_once(&old, &new).is_none());
+        assert!(old.is_dir());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 
     #[cfg(feature = "gui")]
     #[test]

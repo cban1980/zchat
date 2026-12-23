@@ -111,6 +111,23 @@ SCENARIOS = {
     "chanset-bans": {"steps": [("/chanset #test bans", "chanset-bans", 2.0)]},
     "core-setup": {"steps": [("/core", "bouncer-core-dialog", 1.5)]},
     "scripts": {"steps": [("/scripts", "scripts-command", 1.0)]},
+    # The folder watcher: a script dropped in loads, an edit reloads it, removing it unloads it.
+    "script-watch": {"steps": [
+        ('write:watched.rb=Zchat.register(name: "watched", version: "1")', None, 1.5),
+        ("rb:Zchat.scripts.find { |s| s.name == 'watched' }&.version", None, 0.2),
+        ('write:watched.rb=Zchat.register(name: "watched", version: "2")', None, 1.5),
+        ("rb:Zchat.scripts.find { |s| s.name == 'watched' }&.version", None, 0.2),
+        ("/scripts", "scripts-watched", 1.0),
+        ("rm:watched.rb", None, 1.5),
+        ("rb:Zchat.scripts.map(&:name).include?('watched')", None, 0.2),
+    ], "expect": ['"1"', '"2"', "false"]},
+    "script-watch-external": {"config": {"scripting": {"backend": "external", "ruby": "ruby"}}},
+    "scripts-legacy": {"legacy_scripts": True, "config": {"scripting": {"directory": ""}}, "steps": [
+        ("rb:Zchat.scripts.map(&:path)", None, 0.2),
+        ("rb:File.exist?(File.join(ENV['XDG_CONFIG_HOME'], 'zchat', 'scripts'))", None, 0.2),
+        ('write:later.rb=Zchat.register(name: "later")', None, 1.5),
+        ("rb:Zchat.scripts.map(&:name).sort", None, 0.2),
+    ], "expect": ["/data/zchat/scripts/smoke.rb", "false", '["later", "smoke"]']},
     "chanlist": {"steps": [("/list", "channel-list", 1.5)]},
     "help": {"steps": [("/help", "help", 1.0)]},
     "statusfile": {"config": {"behavior": {"tray_icon": True}},
@@ -118,6 +135,11 @@ SCENARIOS = {
     "tray": {"user_bus": True, "config": {"behavior": {"tray_icon": True}},
              "steps": [("/buffer #test", None, 0.5)], "check_tray": True},
 }
+
+
+# The same watch steps on the external backend.
+SCENARIOS["script-watch-external"].update(
+    {k: v for k, v in SCENARIOS["script-watch"].items() if k != "config"})
 
 
 def _ruby_versions():
@@ -170,8 +192,10 @@ def zchat_config(sb: Path, alpha_port: int, beta_port: int, beta_host: str, over
     out.append("\n[behavior]")
     out += [f"{k} = {toml_value(v)}" for k, v in behavior.items()]
     out += ["\n[logging]", "enabled = true", f'directory = {json.dumps(str(sb / "logs"))}']
-    out += ["\n[scripting]", "enabled = true", "autoload = true", f'directory = {json.dumps(str(sb / "scripts"))}']
-    out += [f"{k} = {toml_value(v)}" for k, v in over.get("scripting", {}).items()]
+    scripting = {"enabled": True, "autoload": True, "directory": str(sb / "scripts")}
+    scripting.update(over.get("scripting", {}))
+    out.append("\n[scripting]")
+    out += [f"{k} = {toml_value(v)}" for k, v in scripting.items()]
     for name, port, host, chans in (("alpha", alpha_port, "127.0.0.1", ["#test", "#second"]),
                                     ("beta", beta_port, beta_host, ["#beta"])):
         out += ["\n[[networks]]", f'name = "{name}"', "autoconnect = true", "auto_reconnect = false",
@@ -292,7 +316,12 @@ class Runner:
         for d in ("home", "config/zchat", "data", "runtime", "cache", "scripts", "logs"):
             (sb / d).mkdir(parents=True, exist_ok=True)
         os.chmod(sb / "runtime", 0o700)
-        shutil.copy(SCRIPT, sb / "scripts" / "smoke.rb")
+        # "legacy_scripts": start with the scripts where zchat ≤ 0.2.1 kept
+        # them and the default folder, which zchat should move them to.
+        scripts = sb / "data" / "zchat" / "scripts" if sc.get("legacy_scripts") else sb / "scripts"
+        first = sb / "config" / "zchat" / "scripts" if sc.get("legacy_scripts") else scripts
+        first.mkdir(parents=True, exist_ok=True)
+        shutil.copy(SCRIPT, first / "smoke.rb")
 
         irc = FakeIrcd(log_path=str(sb / "irc.jsonl"))
         alpha = irc.add_network("alpha", [("127.0.0.1", 0, False)], channels=CHANNELS,
@@ -374,12 +403,30 @@ class Runner:
             alpha.user_join("frank", "#test")
             beta.user_msg("zed", "#beta", "message on the beta network (IPv6)")
             time.sleep(0.5)
+            expect = list(sc.get("expect", []))
             for i, (cmd, shot, settle) in enumerate(sc["steps"], 1):
+                # write:NAME=TEXT / rm:NAME change the sandbox's scripts folder.
+                if cmd.startswith(("write:", "rm:")):
+                    op, _, arg = cmd.partition(":")
+                    fname, _, text = arg.partition("=")
+                    f = scripts / fname
+                    if op == "write":
+                        f.write_text(text + "\n")
+                    else:
+                        f.unlink()
+                    time.sleep(settle)
+                    continue
                 m = alpha.mark()
                 alpha.user_msg("smokebot", "#test", f"!smoke {i} {cmd}")
                 try:
                     ack = alpha.wait_sent(rf"^NOTICE smokebot :ack {i} ", timeout=8, since=m)
-                    res["acks"][cmd] = ack.split(f"ack {i} ", 1)[1]
+                    got = ack.split(f"ack {i} ", 1)[1]
+                    if cmd.startswith("rb:") and expect:
+                        want = expect.pop(0)
+                        if want is not None and want not in got:
+                            res["status"] = "fail"
+                            res["notes"].append(f"{cmd!r}: expected {want}, got {got}")
+                    res["acks"][f"{i}:{cmd}" if cmd in res["acks"] else cmd] = got
                 except AssertionError:
                     res["acks"][cmd] = None
                     res["notes"].append(f"no ack for {cmd!r} (Ruby script not running?)")
@@ -451,11 +498,15 @@ class Runner:
         warm = self.out / f".warm-{scenario}.png"
         self._browser_shot(warm, 1500)
         warm.unlink(missing_ok=True)
-        for attempt in range(3):
-            entry["note"] = self._browser_shot(png, 3000)
+        # A pure white frame means the page hadn't drawn yet: give each
+        # retry longer.
+        for attempt in range(5):
+            entry["note"] = self._browser_shot(png, 3000 + 1500 * attempt)
             lum = png_luminance(png) if png.exists() else None
             if lum is not None and lum < 0.97:
                 break
+        else:
+            entry["note"] = entry["note"] or "every capture was blank"
         if png.exists():
             entry["path"] = str(png)
             entry["luminance"] = png_luminance(png)

@@ -86,12 +86,23 @@ pub fn build(
         crate::ui::script_host::install(&state);
         match ScriptEngine::new(&config.scripting) {
             Ok(mut eng) => {
+                match config.migrate_scripts_dir() {
+                    Some(Ok(to)) => sys(
+                        &state,
+                        GLOBAL,
+                        STATUS,
+                        &format!("Moved your scripts to {}", to.display()),
+                    ),
+                    Some(Err(e)) => sys_err(&state, GLOBAL, STATUS, &e),
+                    None => {}
+                }
                 let dir = config.scripts_dir();
                 let _ = std::fs::create_dir_all(&dir);
                 let n = if config.scripting.autoload {
                     eng.load_dir(&dir, &config.scripting.disabled)
                 } else {
                     eng.rescan(&dir, &config.scripting.disabled);
+                    eng.hold_unloaded();
                     0
                 };
                 sys(
@@ -106,6 +117,7 @@ pub fn build(
                     ),
                 );
                 *engine.borrow_mut() = Some(eng);
+                crate::ui::script_watch::update(&state, &engine);
             }
             Err(e) => {
                 log::warn!("Ruby scripting disabled: {e}");
