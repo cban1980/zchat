@@ -34,6 +34,7 @@ mod buffers;
 mod build;
 mod net;
 mod notify;
+pub(in crate::ui) mod popup;
 mod print;
 mod settings;
 mod tags;
@@ -141,6 +142,8 @@ pub(super) struct Widgets {
     pub nick_pane: gtk::Box,
     pub chat_box: gtk::Box,
     pub status_bar: gtk::Label,
+    /// Script popups floating over the chat view.
+    pub popup: popup::Popup,
 }
 
 pub(super) struct Completion {
@@ -182,6 +185,8 @@ pub(super) struct State {
     /// (asked once per replay), and how many lines it was given.
     pub replay_scripts: Option<bool>,
     pub replay_lines: usize,
+    /// Script popups by buffer key (see `popup`).
+    pub popups: HashMap<String, popup::PopupData>,
     /// Core state to apply once the backlog replay is done.
     pub pending_welcome: Option<crate::core::proto::Welcome>,
     /// Bouncer mode: the local identity/networks (the core's replace them

@@ -217,6 +217,7 @@ pub(in crate::ui) fn remove_buffer(state: &Shared, net: NetId, name: &str) {
         return;
     }
     let removed = state.borrow_mut().buffers.remove(&k);
+    state.borrow_mut().popups.remove(&k);
     if let Some(b) = removed {
         let list = state.borrow().w.buffer_list.clone();
         list.remove(&b.row);
@@ -330,6 +331,7 @@ pub(in crate::ui) fn switch_to_key(state: &Shared, k: &str) {
         entry.set_position(-1);
     }
     crate::ui::search::buffer_switched(state);
+    super::popup::buffer_switched(state);
     refresh_users(state);
     if list.selected_row().as_ref() != Some(&row) {
         list.select_row(Some(&row));

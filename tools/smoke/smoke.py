@@ -269,6 +269,24 @@ SCENARIOS = {
         ('write:later.rb=Zchat.register(name: "later")', None, 1.5),
         ("rb:Zchat.scripts.map(&:name).sort", None, 0.2),
     ], "expect": ["/data/zchat/scripts/smoke.rb", "false", '["later", "smoke"]']},
+    # Zchat.popup: a card over the chat view; same id updates it; popup_close hides it.
+    "popup": {"steps": [
+        ("/buffer #test", None, 0.5),
+        (r'rb:Zchat.popup("fact-check alice: \u00abThe Eiffel Tower is in Berlin\u00bb\n'
+         r'   \x02\x0304FALSE\x0F \u2014 It is in Paris, and has been since 1889.\n'
+         r'   \x0314\u21b3 Eiffel Tower https://en.wikipedia.org/wiki/Eiffel_Tower\x0F", title: "AI", id: "p1")',
+         "popup-shown", 1.5),
+        (r'rb:Zchat.popup("updated in place", title: "AI", id: "p1")', "popup-updated", 1.2),
+        ("/buffer #second", "popup-other-buffer", 1.0),
+        ("/buffer #test", "popup-back", 1.0),
+        ("rb:Zchat.popup_close('p1')", None, 1.2),
+        ("/buffer #second", None, 1.0),
+        ("/buffer #test", None, 1.0),
+        # Broadway only draws while a browser is attached, so a screenshot
+        # can show the frame before the last step: shoot the state twice.
+        ("rb::closed", "popup-closed-pre", 1.0),
+        ("rb::closed", "popup-closed", 1.0),
+    ], "expect": ['"p1"', '"p1"']},
     "chanlist": {"steps": [("/list", "channel-list", 1.5)]},
     "help": {"steps": [("/help", "help", 1.0)]},
     "statusfile": {"config": {"behavior": {"tray_icon": True}},

@@ -204,5 +204,13 @@ fn run(state: &Shared, action: HostAction) {
         HostAction::OpenUrl(url) => open_url(state, &url),
         HostAction::RefreshStatus => super::layout::update_status(state),
         HostAction::ScriptSettings(_) => {} // needs the engine: see act()
+        HostAction::Popup {
+            net,
+            buffer,
+            id,
+            title,
+            text,
+        } => super::window::popup::show(state, net, buffer_name(&buffer), &id, &title, &text),
+        HostAction::PopupClose(id) => super::window::popup::close_id(state, &id),
     }
 }

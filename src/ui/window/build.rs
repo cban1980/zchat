@@ -49,6 +49,7 @@ pub fn build(
         replay_ts: None,
         replay_scripts: None,
         replay_lines: 0,
+        popups: HashMap::new(),
         pending_welcome: None,
         local_profile: config
             .core
@@ -155,6 +156,7 @@ pub fn build(
     crate::ui::input::wire_paste_guard(&state, &engine);
     wire_window_actions(&state, &engine);
     wire_link_clicks(&state);
+    super::popup::wire(&state);
     start_auto_away_timer(&state);
     start_tray(&state, &engine);
 
@@ -436,7 +438,12 @@ fn build_widgets(app: &adw::Application) -> Widgets {
         .ellipsize(gtk::pango::EllipsizeMode::End)
         .build();
     status_bar.add_css_class("status-bar");
-    chat_box.append(&scroller);
+    // Script popups float over the chat view.
+    let chat_overlay = gtk::Overlay::new();
+    chat_overlay.set_child(Some(&scroller));
+    let popup = super::popup::build();
+    chat_overlay.add_overlay(&popup.card);
+    chat_box.append(&chat_overlay);
     chat_box.append(&status_bar);
     chat_box.append(&input_bar);
 
@@ -489,6 +496,7 @@ fn build_widgets(app: &adw::Application) -> Widgets {
         nick_pane,
         chat_box,
         status_bar,
+        popup,
     }
 }
 

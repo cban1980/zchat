@@ -269,6 +269,8 @@ A request with a script handler isn't answered or shown by zchat itself.
 | `Zchat.exec(line, buffer: nil, network: nil)` | Run a zchat command as if typed: `Zchat.exec("/whois bob")` |
 | `Zchat.notify(title, body)` | Desktop notification |
 | `Zchat.open_settings(script = nil)` | Open a script's page (its settings) in the Script Manager; default: the running script |
+| `Zchat.popup(text, title: "", id: nil, buffer: nil, network: nil)` | A card floating over a buffer's chat view (default: the context buffer); it shows while that buffer is on screen, and **q** or **Esc** closes it. Calling again with the same `id` updates it in place. mIRC colours work and links are clickable. One popup per buffer. Returns the id |
+| `Zchat.popup_close(id)` | Close a popup |
 | `Zchat.copy(text)` | Copy to the clipboard |
 | `Zchat.open_url(url)` | Open in the browser |
 | `Zchat.log(text, level: :info)` | Script console (`:info`, `:warn`, `:error`) |

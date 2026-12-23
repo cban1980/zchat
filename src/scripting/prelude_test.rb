@@ -174,6 +174,18 @@ Zchat.raw("PING x", network: "libera")
 check("raw to a network", emitted("send_raw").last == ["send_raw", 1, "PING x"])
 check("raw to an unknown network raises", (Zchat.raw("PING", network: "nope") rescue :raised) == :raised)
 
+# ---- popups ---------------------------------------------------------------------
+EMITS.clear
+id = Zchat.popup("hello\nworld", title: "T")
+pop = emitted("act").find { |e| e[1] == "popup" }
+check("popup act", pop && pop[2] == 1 && pop[3] == "#rust" && pop[4] == id && pop[5] == "T" && pop[6] == "hello\nworld")
+check("popup ids differ", Zchat.popup("x") != id)
+check("popup same id", Zchat.popup("y", id: id) == id)
+Zchat.popup("z", buffer: "#other", network: "libera")
+check("popup buffer", emitted("act").last[3] == "#other")
+Zchat.popup_close(id)
+check("popup close", emitted("act").last == ["act", "popup_close", id])
+
 # ---- __has_handlers: zchat asks before sending :backlog ----------------------
 check("no backlog handler", Zchat.__has_handlers("backlog") == false)
 script("bl", 'Zchat.on(:backlog) { |ev| $bl = ev }')

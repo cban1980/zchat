@@ -214,6 +214,7 @@ module Zchat
   @unload_hooks = Hash.new { |h, k| h[k] = [] }
   @timers       = {}  # id => Timer
   @timer_seq    = 0
+  @popup_seq    = 0
   @modifiers    = Hash.new { |h, k| h[k] = [] }
   @status_items = {}  # name => { owner:, block: }
   @status_errors = {}
@@ -503,6 +504,20 @@ module Zchat
     alias clipboard= copy
 
     def open_url(url) = __act("open_url", url.to_s)
+
+    # A card floating over a buffer's chat view (default: the context
+    # buffer); q or Esc closes it. Calling again with the same id updates
+    # it. mIRC colour codes work; links are clickable. Returns the id.
+    #   id = Zchat.popup("working…", title: "AI")
+    #   Zchat.popup("done!", title: "AI", id: id)
+    def popup(text, title: "", id: nil, buffer: nil, network: nil)
+      id = (id || "#{script_name}-#{@popup_seq += 1}").to_s
+      net = network ? __net_id(network) : @context[:net]
+      __act("popup", net, (buffer || @context[:buffer]).to_s, id, title.to_s, text.to_s)
+      id
+    end
+
+    def popup_close(id) = __act("popup_close", id.to_s)
 
     # Run a command without blocking the UI; the block gets (output, status)
     # when it exits. Output is stdout + stderr. Returns the pid.

@@ -89,6 +89,15 @@ pub enum HostAction {
     RefreshStatus,
     /// Open the Script Manager at this script's page.
     ScriptSettings(String),
+    /// Show or update a popup over a buffer's chat view.
+    Popup {
+        net: NetId,
+        buffer: String,
+        id: String,
+        title: String,
+        text: String,
+    },
+    PopupClose(String),
 }
 
 pub trait Host {

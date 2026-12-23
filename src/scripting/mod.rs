@@ -196,6 +196,14 @@ fn parse_action(a: &[Json]) -> Option<HostAction> {
         "open_url" => HostAction::OpenUrl(arg_str(a, 1)),
         "refresh_status" => HostAction::RefreshStatus,
         "script_settings" => HostAction::ScriptSettings(arg_str(a, 1)),
+        "popup" => HostAction::Popup {
+            net: arg_net(a, 1),
+            buffer: arg_str(a, 2),
+            id: arg_str(a, 3),
+            title: arg_str(a, 4),
+            text: arg_str(a, 5),
+        },
+        "popup_close" => HostAction::PopupClose(arg_str(a, 1)),
         _ => return None,
     })
 }

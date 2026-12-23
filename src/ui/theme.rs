@@ -61,6 +61,20 @@ const BASE_CSS: &str = r#"
     color: @zchat_accent;
 }
 
+/* ---- script popups (Zchat.popup) ---- */
+.script-popup {
+    padding: 10px 12px 6px 14px;
+    border-radius: 14px;
+    background-color: @zchat_input_bg;
+    color: @zchat_chat_fg;
+    border: 1px solid alpha(@zchat_accent, 0.5);
+    box-shadow: 0 4px 16px @zchat_shadow;
+}
+.script-popup .popup-title { font-weight: 700; color: @zchat_accent; }
+.script-popup .popup-body { color: @zchat_chat_fg; }
+.script-popup .popup-body link { color: @zchat_accent; }
+.script-popup .popup-hint { font-size: smaller; opacity: 0.6; }
+
 /* ---- buffer sidebar ---- */
 .buffer-list, .user-list { background: none; color: @zchat_sidebar_fg; }
 .buffer-list { padding: 6px 6px 12px 6px; }
