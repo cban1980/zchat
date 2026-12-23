@@ -737,7 +737,14 @@ pub(super) fn on_status(state: &Shared, connected: bool, message: &str) {
 /// differs from this zchat's.
 pub(super) fn on_welcome(state: &Shared, w: &crate::core::proto::Welcome) {
     let mine = env!("CARGO_PKG_VERSION");
-    if w.core_version == mine {
+    if !versions_differ(&w.core_version, mine) {
+        return;
+    }
+    // Once per core version while zchat runs, not on every reattach.
+    thread_local! {
+        static OFFERED: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    }
+    if OFFERED.with(|o| o.replace(w.core_version.clone()) == w.core_version) {
         return;
     }
     let window = state.borrow().w.window.clone();
@@ -778,6 +785,12 @@ pub(super) fn on_welcome(state: &Shared, w: &crate::core::proto::Welcome) {
         .timeout(0)
         .build();
     state.borrow().w.toasts.add_toast(t);
+}
+
+/// Whether a core reporting `core` ("0.2.1 (f2a5959)") is another release
+/// than this zchat (`mine`, "0.2.1"): only the version numbers count.
+fn versions_differ(core: &str, mine: &str) -> bool {
+    core.split_whitespace().next() != Some(mine)
 }
 
 /// Startup hook: point people at the bouncer until they've set one up.
@@ -1785,6 +1798,14 @@ fn done_page(w: &Rc<Wizard>) -> adw::NavigationPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_offer_ignores_the_commit() {
+        assert!(!versions_differ("0.2.1 (f2a5959)", "0.2.1"));
+        assert!(!versions_differ("0.2.1", "0.2.1"));
+        assert!(versions_differ("0.2.0 (e754d9c)", "0.2.1"));
+        assert!(versions_differ("", "0.2.1"));
+    }
 
     #[test]
     fn core_targets_by_uname() {

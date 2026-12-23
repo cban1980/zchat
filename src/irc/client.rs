@@ -111,6 +111,19 @@ async fn session(
     mem: &mut Memory,
 ) -> Option<ConnectParams> {
     let net = params.network.clone();
+    // Nothing to connect to (a network saved without servers): say so once
+    // instead of retrying a placeholder address forever.
+    if net.servers.is_empty() {
+        let _ = ui_tx
+            .send(AppEvent::Disconnected {
+                reason: format!(
+                    "{} has no server address — add one in Preferences → Networks",
+                    net.name
+                ),
+            })
+            .await;
+        return None;
+    }
     let mut attempt: u32 = 0;
     loop {
         mem.registered = false;
@@ -598,6 +611,38 @@ mod tests {
         // The next handshake is checked against the pin, never re-pinned.
         assert!(!remember_tofu_pin(&mut p, "cc:dd"));
         assert_eq!(p.network.tls_fingerprints.len(), 1);
+    }
+
+    /// A network saved without servers is refused once, not retried.
+    #[tokio::test]
+    async fn network_without_servers_is_not_retried() {
+        use crate::config::{Config, Network};
+        let net = Network {
+            name: "DALnet".into(),
+            servers: Vec::new(),
+            auto_reconnect: true,
+            reconnect_delay_secs: 0,
+            ..Network::default()
+        };
+        let (cmd_tx, cmd_rx) = async_channel::unbounded::<NetCommand>();
+        let (ui_tx, ui_rx) = async_channel::unbounded::<NetEvent>();
+        let task = tokio::spawn(run(cmd_rx, ui_tx));
+        let p = ConnectParams::new(&Config::default(), &net);
+        cmd_tx.send((7, ClientCommand::Connect(p))).await.unwrap();
+        let (id, ev) = tokio::time::timeout(Duration::from_secs(5), ui_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(id, 7);
+        assert!(
+            matches!(&ev, AppEvent::Disconnected { reason } if reason.contains("no server address")),
+            "{ev:?}"
+        );
+        // Nothing else: no connection attempt, no reconnect.
+        let more = tokio::time::timeout(Duration::from_millis(1500), ui_rx.recv()).await;
+        assert!(more.is_err(), "unexpected {more:?}");
+        drop(cmd_tx);
+        let _ = task.await;
     }
 
     #[test]
