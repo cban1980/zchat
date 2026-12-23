@@ -578,24 +578,59 @@ fn start_auto_away_timer(state: &Shared) {
 }
 
 /// Keep the chat view on its newest line while it is there. GTK measures a
-/// buffer's lines in the background after it is shown, so the end moves for
-/// a while after `scroll_to_mark`: whenever the content grows while the view
-/// follows, it moves to the new end. Scrolling up stops following; scrolling
-/// back to the bottom resumes it.
+/// buffer's lines in the background after it is shown, so the end keeps
+/// moving for a while after `scroll_to_mark`; whenever the content grows
+/// while the view follows, it moves to the new end.
+///
+/// Only the user stops it: scrolling up with the wheel/touchpad, grabbing
+/// the scrollbar, or PageUp/Home, the read marker or search (which clear it
+/// before moving the view). GTK moves the view by itself while measuring (to
+/// keep the visible line in place): while following, that is undone at once.
+/// Reaching the bottom resumes following.
 fn follow_bottom(scroller: &gtk::ScrolledWindow) -> Rc<std::cell::Cell<bool>> {
     let follow = Rc::new(std::cell::Cell::new(true));
     let adj = scroller.vadjustment();
+    let at_bottom = |a: &gtk::Adjustment| a.value() + a.page_size() >= a.upper() - 4.0;
     {
         let f = follow.clone();
-        adj.connect_value_changed(move |a| f.set(a.value() + a.page_size() >= a.upper() - 4.0));
+        adj.connect_value_changed(move |a| {
+            if at_bottom(a) {
+                f.set(true);
+            } else if f.get() {
+                // GTK moved it (the user's own scrolling cleared `follow`
+                // before the view moved): back to the end.
+                a.set_value(a.upper() - a.page_size());
+            }
+        });
     }
     {
         let f = follow.clone();
         adj.connect_changed(move |a| {
-            if f.get() {
+            if f.get() && !at_bottom(a) {
                 a.set_value(a.upper() - a.page_size());
             }
         });
+    }
+    {
+        // Wheel / touchpad: scrolling up stops following.
+        let f = follow.clone();
+        let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+        wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
+        wheel.connect_scroll(move |_, _, dy| {
+            if dy < 0.0 {
+                f.set(false);
+            }
+            glib::Propagation::Proceed
+        });
+        scroller.add_controller(wheel);
+    }
+    {
+        // Grabbing the scrollbar: the user takes over until back at the end.
+        let f = follow.clone();
+        let grab = gtk::GestureClick::new();
+        grab.set_propagation_phase(gtk::PropagationPhase::Capture);
+        grab.connect_pressed(move |_, _, _, _| f.set(false));
+        scroller.vscrollbar().add_controller(grab);
     }
     follow
 }

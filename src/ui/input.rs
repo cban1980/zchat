@@ -98,6 +98,9 @@ thread_local! {
 
 fn scroll_page(state: &Shared, up: bool) {
     let adj = state.borrow().w.scroller.vadjustment();
+    if up {
+        state.borrow().w.follow.set(false);
+    }
     let step = adj.page_size() * 0.9;
     let v = if up {
         adj.value() - step
@@ -109,6 +112,9 @@ fn scroll_page(state: &Shared, up: bool) {
 
 fn scroll_edge(state: &Shared, top: bool) {
     let adj = state.borrow().w.scroller.vadjustment();
+    if top {
+        state.borrow().w.follow.set(false);
+    }
     adj.set_value(if top {
         adj.lower()
     } else {

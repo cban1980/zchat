@@ -291,6 +291,7 @@ fn show_current(state: &Shared, s: &Search) {
     let (a, b) = &inner.matches[inner.cur];
     buf.apply_tag_by_name("search-cur", &buf.iter_at_mark(a), &buf.iter_at_mark(b));
     if let Ok(st) = state.try_borrow() {
+        st.w.follow.set(false);
         st.w.view.scroll_to_mark(a, 0.1, true, 0.0, 0.4);
     }
 }

@@ -148,6 +148,7 @@ pub(super) fn scroll_to_marker(state: &Shared) -> bool {
     let Some((s, _)) = st.cur().and_then(|b| b.marker.clone()) else {
         return false;
     };
+    st.w.follow.set(false);
     st.w.view.scroll_to_mark(&s, 0.0, true, 0.0, 0.3);
     true
 }
