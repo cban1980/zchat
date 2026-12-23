@@ -206,6 +206,12 @@ and `:event`. Return `:eat` to stop zchat's default display/handling.
 | `:away` | `who`, `message` (empty = back) |
 | `:numeric` | `code` (3 digits, e.g. `"433"`), `text` |
 | `:notify` | `nick`, `online` (`"true"` / `"false"`) — a nick on the notify list came online / went offline |
+| `:backlog` | Bouncer mode: one line of the backlog the core replays when zchat attaches. `type` (the event it would have been: `"privmsg"`, `"join"`, …), that event's fields, and `ts` (its unix time). Your own lines are included. Returning `:eat` does nothing |
+| `:backlog_done` | Bouncer mode: the replay is over; `lines` = how many `:backlog` events were sent |
+
+Replayed backlog never reaches the other handlers, so a greeter doesn't greet
+yesterday's joins. To read what was said while zchat was closed, handle
+`:backlog`; zchat only sends it while some script does.
 
 Typed input is not an event: `Zchat.on(:input)` never fires. Use `Zchat.on_input` (a modifier, below).
 

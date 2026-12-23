@@ -174,6 +174,15 @@ Zchat.raw("PING x", network: "libera")
 check("raw to a network", emitted("send_raw").last == ["send_raw", 1, "PING x"])
 check("raw to an unknown network raises", (Zchat.raw("PING", network: "nope") rescue :raised) == :raised)
 
+# ---- __has_handlers: zchat asks before sending :backlog ----------------------
+check("no backlog handler", Zchat.__has_handlers("backlog") == false)
+script("bl", 'Zchat.on(:backlog) { |ev| $bl = ev }')
+check("backlog handler", Zchat.__has_handlers("backlog") == true)
+Zchat.__dispatch("backlog", { type: "privmsg", from: "a", target: "#c", text: "hi", ts: "5" })
+check("backlog fields", $bl[:type] == "privmsg" && $bl[:ts] == "5")
+Zchat.__unload("bl")
+check("backlog handler gone", Zchat.__has_handlers("backlog") == false)
+
 # ---- the bundled dalnet script: founder identify once NickServ accepts ---------
 check("dalnet loads", Zchat.__load(File.join(ROOT, "data/scripts/dalnet.rb")).nil?)
 Zchat.config("dalnet")[:networks] = "libera"

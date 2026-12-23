@@ -884,6 +884,14 @@ impl ScriptEngine {
         );
     }
 
+    /// Does any loaded script have a handler for `event`?
+    pub fn has_handlers(&self, event: &str) -> bool {
+        as_bool(
+            self.backend
+                .call("__has_handlers", vec![json!(event)], HOOK_TIMEOUT),
+        )
+    }
+
     /// Fire an event at Ruby handlers. Returns true if a handler returned `:eat`.
     pub fn dispatch(&self, event: &str, fields: &[(&str, String)]) -> bool {
         as_bool(self.backend.call(

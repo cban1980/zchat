@@ -78,10 +78,16 @@ pub(in crate::ui) fn handle_event(state: &Shared, engine: &Engine, net: NetId, e
             crate::ui::core_setup::on_welcome(state, &w);
             return core_welcome(state, *w);
         }
-        AppEvent::ReplayDone => return core_replay_done(state),
+        AppEvent::ReplayDone => {
+            backlog_done(state, engine);
+            return core_replay_done(state);
+        }
         other => other,
     };
     let replaying = state.borrow().replay_ts.is_some();
+    if replaying {
+        backlog_to_scripts(state, engine, net, &ev);
+    }
     // Lag, ISUPPORT, away and notify state; true if a member's away state changed.
     let away_changed = net != GLOBAL
         && state
@@ -168,5 +174,45 @@ pub(in crate::ui) fn handle_event(state: &Shared, engine: &Engine, net: NetId, e
         | AppEvent::CoreStatus { .. }
         | AppEvent::CoreWelcome(_)
         | AppEvent::ReplayDone => {}
+    }
+}
+
+/// Hand a replayed event to scripts as `:backlog` (its usual fields plus
+/// `type` and `ts`). Scripts' live handlers never see backlog, so old joins
+/// and messages don't trigger them; this is the one way scripts can read it.
+fn backlog_to_scripts(state: &Shared, engine: &Engine, net: NetId, ev: &AppEvent) {
+    let Some((name, mut fields)) = script_view(ev) else {
+        return;
+    };
+    let eng = engine.borrow();
+    let Some(eng) = eng.as_ref() else { return };
+    let wanted = *state
+        .borrow_mut()
+        .replay_scripts
+        .get_or_insert_with(|| eng.has_handlers("backlog"));
+    if !wanted {
+        return;
+    }
+    let ts = state.borrow().replay_ts.unwrap_or_default();
+    let buffer = script_buffer_for(ev).unwrap_or_else(|| STATUS.into());
+    fields.push(("type", name.to_string()));
+    fields.push(("ts", ts.to_string()));
+    fields.push(("network", state.borrow().net_name(net)));
+    set_script_context(state, eng, net, &buffer);
+    eng.dispatch("backlog", &fields);
+    state.borrow_mut().replay_lines += 1;
+}
+
+/// The backlog replay finished: tell scripts (`:backlog_done`, with `lines`
+/// = how many `:backlog` events they got) and reset for the next replay.
+fn backlog_done(state: &Shared, engine: &Engine) {
+    let lines = {
+        let mut st = state.borrow_mut();
+        st.replay_scripts = None;
+        std::mem::take(&mut st.replay_lines)
+    };
+    if let Some(eng) = engine.borrow().as_ref() {
+        set_script_context(state, eng, GLOBAL, STATUS);
+        eng.dispatch("backlog_done", &[("lines", lines.to_string())]);
     }
 }

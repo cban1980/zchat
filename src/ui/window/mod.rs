@@ -178,6 +178,10 @@ pub(super) struct State {
     pub remote: bool,
     /// While replaying core backlog: the replayed event's unix time.
     pub replay_ts: Option<i64>,
+    /// During one backlog replay: whether a script handles `:backlog`
+    /// (asked once per replay), and how many lines it was given.
+    pub replay_scripts: Option<bool>,
+    pub replay_lines: usize,
     /// Core state to apply once the backlog replay is done.
     pub pending_welcome: Option<crate::core::proto::Welcome>,
     /// Bouncer mode: the local identity/networks (the core's replace them

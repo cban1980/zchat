@@ -47,6 +47,8 @@ pub fn build(
         tray: None,
         remote: config.core.enabled,
         replay_ts: None,
+        replay_scripts: None,
+        replay_lines: 0,
         pending_welcome: None,
         local_profile: config
             .core
