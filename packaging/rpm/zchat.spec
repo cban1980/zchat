@@ -20,7 +20,9 @@ License:        GPL-2.0-or-later
 URL:            https://github.com/cban1980/zchat
 Source0:        %{name}-%{version}.tar.gz
 Source1:        %{name}-%{version}-vendor.tar.xz
+%if %{with cores}
 Source2:        %{url}/releases/download/v%{version}/zchat-cores-%{version}-linux.tar.gz
+%endif
 
 BuildRequires:  cargo >= 1.85
 BuildRequires:  rust >= 1.85
@@ -56,7 +58,10 @@ zchat-core stays connected to your IRC networks and keeps backlog while
 zchat is closed (Quassel-style). zchat attaches to it over SSH.
 
 %prep
-%autosetup -n %{name}-%{version} -a 1 %{?with_cores:%{?with_gui:-a 2}}
+%autosetup -n %{name}-%{version} -a 1
+%if %{with gui} && %{with cores}
+tar -xzf %{SOURCE2}
+%endif
 mkdir -p .cargo
 cat > .cargo/config.toml <<'CFG'
 [source.crates-io]
