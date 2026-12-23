@@ -59,7 +59,7 @@ cargo run --release
 
 On Arch you can also build a package from `packaging/arch/PKGBUILD` (`makepkg -si`). `make && sudo make install` (or `make PREFIX=~/.local install`) installs the client, the bouncer cores and the desktop files anywhere; release tarballs come with an `install.sh`. A Flatpak manifest is in `packaging/flatpak/`. See [packaging/README.md](packaging/README.md) for all of these.
 
-`zchat --version` prints the version and git commit.
+`zchat --version` (or `-V`) prints the version and git commit. Other options: `zchat --setup-core [--copy-networks] [--password]` and `zchat --test-core [--password]` (see [Bouncer core](#bouncer-core)); any other option is an error.
 
 ## Platforms
 
@@ -96,12 +96,14 @@ zchat reads `~/.config/zchat/config.toml`. A complete default file is written on
 | Section | What it controls |
 |---|---|
 | `[identity]` | Global defaults: `nick`, `alt_nicks` (tried in order on 433), `username` (ident), `realname`, `quit_message`, `part_message`, `away_message` |
-| `[appearance]` | `theme` (`dark` / `light` / `system`), `chat_font`, `input_font`, `list_font` (Pango descriptions, e.g. `"JetBrains Mono 11"`), `show_timestamps`, `timestamp_format`, `colored_nicks`, `render_mirc_formatting`, `show_user_list`, `show_topic_bar`, `align_nicks`, `nick_column_width`, `show_day_separators`, `show_avatars`, `line_spacing`, `max_scrollback_lines`, `show_nick_prefix_in_messages`, `nick_max_width` |
-| `[appearance.colors]` | `background`, `foreground`, `timestamp`, `system`, `error`, `event`, `notice`, `action`, `script`, `own_message`, `highlight_background`, `highlight_foreground`, `link`, `unread`, `unread_highlight`, `nicks` (palette), `mirc` (16 colors). Any CSS color; empty = follow the theme |
-| `[behavior]` | `autoconnect`, `default_network`, `show_joins_parts`, `show_quits`, `show_nick_changes`, `server_notices_to_status`, `open_query_on_privmsg`, `highlight_words`, `highlight_ignore_nicks`, `notify_on_highlight`, `notify_on_private`, `beep_on_highlight`, `ignore` (nicks or `nick!user@host` globs), `ctcp_version_reply`, `reply_to_ctcp`, `completion_suffix`, `tray_icon`, `close_to_tray`, `save_adhoc_servers`, `replace_emoji_shortcodes`, `show_emoji_button`, `input_history_size`, `auto_away_minutes` |
+| `[appearance]` | `theme` (`dark` / `light` / `system`), `theme_name`, `theme_name_light` (see [Theming](#theming)), `layout` (see [Layout](#layout)), `chat_font`, `input_font`, `list_font` (Pango descriptions, e.g. `"JetBrains Mono 11"`), `show_timestamps`, `timestamp_format`, `colored_nicks`, `render_mirc_formatting`, `show_user_list`, `show_topic_bar`, `align_nicks`, `nick_column_width`, `show_day_separators`, `show_avatars`, `line_spacing`, `max_scrollback_lines`, `show_nick_prefix_in_messages`, `nick_max_width` |
+| `[appearance.colors]` | The color keys of a theme file (see [Theme files](#theme-files)), e.g. `background`, `link`, `nicks` (palette), `mirc` (16 colors). Any CSS color; empty = follow the theme |
+| `[behavior]` | `autoconnect`, `default_network` (default `IRCnet`), `show_joins_parts`, `show_quits`, `show_nick_changes`, `server_notices_to_status`, `open_query_on_privmsg`, `highlight_words`, `highlight_ignore_nicks`, `notify_on_highlight`, `notify_on_private`, `beep_on_highlight`, `ignore` (nicks or `nick!user@host` globs), `ctcp_version_reply`, `reply_to_ctcp`, `completion_suffix`, `tray_icon`, `close_to_tray`, `save_adhoc_servers`, `replace_emoji_shortcodes`, `show_emoji_button`, `input_history_size`, `auto_away_minutes`, `away_on_detach`, `keep_nick` (see [Bouncer core](#bouncer-core)) |
 | `[logging]` | `enabled`, `directory` (empty = `~/.local/share/zchat/logs`), `timestamp_format`, `log_status_buffer` |
-| `[scripting]` | `enabled`, `directory` (empty = `~/.local/share/zchat/scripts`), `autoload`, `watch` (follow the folder: load added, reload saved, unload deleted scripts), `disabled` (script names not loaded), `backend` (`embedded` / `external`), `ruby` (external interpreter command). Script settings live in `script_settings.json` |
+| `[scripting]` | `enabled`, `directory` (empty = `~/.local/share/zchat/scripts`), `autoload`, `watch` (default `true`; follow the folder: load added, reload saved, unload deleted scripts), `disabled` (script names not loaded), `backend` (`embedded` / `external`), `ruby` (external interpreter command). Script settings live in `script_settings.json` |
 | `[core]` | Bouncer mode: `enabled`, `host`, `port`, `user`, `auth` (`key` / `password`), `identity_file`, `save_password` (keyring), `remote_path`, `backlog_lines`, `ssh_args`, `setup_hint` — see [docs/bouncer-setup.md](docs/bouncer-setup.md) |
+| `[identd]` | Built-in ident server: `enabled` (default `true`), `port` (default `113`) — see [Ident server](#ident-server) |
+| `[interface]` | Chat view, notifications, input, window and per-buffer settings — see [Interface and notifications](#interface-and-notifications) |
 | `[menus]` | Right-click menu items — see [Right-click menus](#right-click-menus) |
 | `[[networks]]` | One table per network — see below |
 
@@ -115,7 +117,7 @@ zchat can be connected to several networks at the same time. The sidebar groups 
 | `/newserver <name\|host> [port] [-tls]` | Open an *additional* connection |
 | `/connect [network]` | Connect a configured network (the default one if omitted) |
 | `/networks` | List configured networks |
-| `/editnet [network]` | Edit a network's servers and overrides |
+| `/editnet [network]` (`/netsettings`) | Edit a network's servers and overrides |
 | `/reconnect`, `/disconnect` | Reconnect / disconnect the current network (`/disconnect` cancels auto-reconnect) |
 | `/close` | Close the current buffer; on a network's status buffer, close the network |
 
@@ -333,7 +335,7 @@ The core also does these on its own:
 
 Ruby scripts run in the client only.
 
-On the server: `zchat-core status`, `zchat-core start|stop|restart`, `zchat-core log` (systemd: `systemctl --user status zchat-core`). Config: `~/.config/zchat-core/config.toml`; state and backlog: `~/.local/share/zchat-core/` (macOS: `~/Library/Application Support/zchat-core/`; Windows: `%APPDATA%\zchat-core\`). Packages also ship system services (rc.d, OpenRC, runit, SMF, a `zchat-core@user` systemd template) — see [`packaging/`](packaging/README.md).
+On the server, `zchat-core` has these subcommands: `status`, `start|stop|restart`, `log [N]` (last N lines), `install` (sets up the service: systemd user unit, LaunchAgent, `@reboot` crontab or logon task), `import-config` (reads a client `config.toml` on stdin and adopts its identity and networks), `version`, and `serve` / `attach`, which the service and zchat over SSH use. With systemd: `systemctl --user status zchat-core`. Config: `~/.config/zchat-core/config.toml`; state and backlog: `~/.local/share/zchat-core/` (macOS: `~/Library/Application Support/zchat-core/`; Windows: `%APPDATA%\zchat-core\`). Packages also ship system services (rc.d, OpenRC, runit, SMF, a `zchat-core@user` systemd template) — see [`packaging/`](packaging/README.md).
 
 ### Supported server architectures
 
@@ -498,19 +500,19 @@ Type `/help` in the app for the list. Anything not recognized as a built-in or s
 | `/trustcert [fingerprint]`, `/certfp` | TLS certificate pinning / client certificate fingerprint |
 | `/join #chan [key]` (`/j`) | Join a channel |
 | `/part [#chan] [reason]` (`/leave`) | Leave a channel |
-| `/cycle [#chan]` | Part and rejoin |
-| `/msg <target> <text>`, `/say <text>` | Send a message (`/say` even if the text starts with `/`) |
+| `/cycle [#chan]` (`/rejoin`) | Part and rejoin |
+| `/msg <target> <text>` (`/privmsg`), `/say <text>` | Send a message (`/say` even if the text starts with `/`) |
 | `/query <nick> [text]` | Open a private buffer |
-| `/me <action>`, `/notice <target> <text>` | Action / notice |
+| `/me <action>` (`/action`), `/notice <target> <text>` | Action / notice |
 | `/ctcp <nick> <cmd> [args]` | CTCP request (VERSION, PING, TIME…) |
 | `/nick <newnick>` | Change nickname |
 | `/away [message]`, `/back` | Set or clear away status |
 | `/topic [text]` | Show or set the topic |
 | `/mode [target] <modes>`, `/umode <modes>` | Channel / user modes |
 | `/op /deop /voice /devoice /hop /dehop <nicks…>` | Change member status |
-| `/kick <nick> [reason]`, `/ban <nick\|mask>`, `/unban <mask>`, `/kickban <nick> [reason]` (`/kb`) | Moderation |
+| `/kick <nick> [reason]` (`/k`), `/ban <nick\|mask>`, `/unban <mask>`, `/kickban <nick> [reason]` (`/kb`) | Moderation |
 | `/invite <nick> [#chan]` | Invite someone |
-| `/whois <nick>`, `/whowas <nick>`, `/who <mask>` | Look someone up |
+| `/whois <nick>` (`/wi`), `/whowas <nick>`, `/who <mask>` | Look someone up |
 | `/names [#chan]` | List members |
 | `/list [args]` | Channel browser (filter, sort by users, double-click to join) |
 | `/find [text]` (`/search`), `/lastlog <text>` | Search the buffer / print matching lines |
@@ -525,11 +527,11 @@ Type `/help` in the app for the list. Anything not recognized as a built-in or s
 | `/raw <line>` (`/quote`) | Send a raw IRC line |
 | `/close`, `/clear` | Close / clear the current buffer |
 | `/buffer <n\|name>` (`/buf`), `/buffer move <n>` | Jump to a buffer / move the current one |
-| `/chanset [#chan] [members\|autoop\|bans]` | Channel settings window |
+| `/chanset [#chan] [members\|autoop\|bans]` (`/cs`, `/channelsettings`) | Channel settings window |
 | `/autoop [list\|add\|del] [#chan]` (`/aop`) | Per-channel auto-op list |
 | `/core` (`/bouncer`), `/detach` | Bouncer core settings / close and leave the core connected |
-| `/copy <text>`, `/openurl <url>` | Copy to clipboard / open a link |
-| `/prefs [page]` | Open Preferences (optionally on `interface`, `notifications`, `networks`, …) |
+| `/copy <text>`, `/openurl <url>` (`/url`) | Copy to clipboard / open a link |
+| `/prefs [page]` (`/preferences`, `/settings`) | Open Preferences (optionally on `interface`, `notifications`, `networks`, …) |
 | `/rb <ruby code>` (`/ruby`) | Evaluate Ruby |
 | `/scripts`, `/script [list\|load\|unload\|reload\|enable\|disable\|install\|edit] [name]` | Script Manager / manage scripts from the input line |
 | `/load <file.rb>`, `/reload` | Load a script file / reload all scripts |
