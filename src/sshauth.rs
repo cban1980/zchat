@@ -17,7 +17,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
-#[cfg(unix)]
 use std::os::unix::net::{UnixListener as AskListener, UnixStream as AskStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -30,12 +29,6 @@ use serde::{Deserialize, Serialize};
 use crate::config::{Config, CoreAuth, CoreLink};
 use crate::platform;
 use crate::util::expand_tilde;
-
-// Windows: std has no Unix sockets, so the askpass channel is a loopback TCP
-// socket. It is just as private in practice: every request must carry the
-// random token, which only reaches ssh (and so the helper) in its environment.
-#[cfg(windows)]
-use std::net::{TcpListener as AskListener, TcpStream as AskStream};
 
 // ---------------------------------------------------------------------------
 // Askpass
@@ -238,7 +231,6 @@ pub fn runtime_dir() -> std::io::Result<PathBuf> {
         .map(PathBuf::from)
         .filter(|p| p.is_dir())
         .unwrap_or_else(std::env::temp_dir);
-    // (Windows: %TEMP% is already inside the user's private profile.)
     let dir = if base == std::env::temp_dir() {
         // Shared /tmp: our own unpredictable directory.
         base.join(format!("zchat-{}-{}", std::process::id(), random_hex(6)))
@@ -282,7 +274,6 @@ pub fn start_server(program: PathBuf, handler: Handler) -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 fn bind_askpass() -> std::io::Result<(AskListener, PathBuf)> {
     let socket = runtime_dir()?.join(format!("askpass-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&socket);
@@ -291,15 +282,6 @@ fn bind_askpass() -> std::io::Result<(AskListener, PathBuf)> {
     Ok((listener, socket))
 }
 
-/// Loopback only; the "socket" handed to the helper is `127.0.0.1:<port>`.
-#[cfg(windows)]
-fn bind_askpass() -> std::io::Result<(AskListener, PathBuf)> {
-    let listener = AskListener::bind(("127.0.0.1", 0))?;
-    let addr = listener.local_addr()?;
-    Ok((listener, PathBuf::from(addr.to_string())))
-}
-
-/// A socket path (Unix) or `127.0.0.1:<port>` (Windows).
 fn connect_askpass(socket: &str) -> std::io::Result<AskStream> {
     AskStream::connect(socket)
 }
@@ -398,19 +380,8 @@ pub fn askpass_main(prompt: &str) -> i32 {
 // Running ssh
 // ---------------------------------------------------------------------------
 
-/// `ssh` (on Windows: the built-in OpenSSH `ssh.exe`, without a console window).
 fn ssh() -> Command {
-    // In the Flatpak ~/.ssh is read-only; the bundled ssh_config stores new
-    // host keys in $XDG_DATA_HOME/ssh/known_hosts, whose folder ssh won't
-    // create itself.
-    if std::env::var_os("FLATPAK_ID").is_some() {
-        if let Some(d) = dirs::data_dir() {
-            let _ = platform::create_private_dir(&d.join("ssh"));
-        }
-    }
-    let mut c = Command::new("ssh");
-    platform::no_console(&mut c);
-    c
+    Command::new("ssh")
 }
 
 /// An `ssh` command for `remote_cmd` on the core host. With an askpass
@@ -674,20 +645,6 @@ impl Session {
     /// terminal. Fails with ssh's explained error.
     pub fn open(link: &CoreLink, tty: bool) -> Result<Session, String> {
         link.validate()?;
-        // Windows' OpenSSH has no ControlMaster: log in once to check, then
-        // every command logs in again (prompts are answered from memory).
-        if cfg!(windows) {
-            let o = run(command(link, "true", None, tty), None);
-            if !o.ok {
-                return Err(o.reason(link.port));
-            }
-            return Ok(Session {
-                link: link.clone(),
-                master: Mutex::new(None),
-                path: PathBuf::new(),
-                tty,
-            });
-        }
         let dir = runtime_dir().map_err(|e| format!("runtime dir: {e}"))?;
         let path = dir.join(format!(
             "ssh-{}-{}",
@@ -772,9 +729,6 @@ impl Session {
 
     /// Whether the master connection is still up.
     pub fn alive(&self) -> bool {
-        if self.path.as_os_str().is_empty() {
-            return true; // no master connection (Windows)
-        }
         let mut m = self.master.lock().unwrap();
         match m.as_mut().map(|c| c.try_wait()) {
             Some(Ok(None)) => true,
@@ -1133,7 +1087,6 @@ mod tests {
         assert_eq!(m.recall(&r, kr).as_deref(), Some("saved"));
     }
 
-    #[cfg(unix)]
     #[test]
     fn askpass_round_trip_over_socket() {
         // A server + the helper's client side, in-process.
@@ -1193,7 +1146,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[cfg(unix)]
     #[test]
     fn generates_a_private_key() {
         use std::os::unix::fs::PermissionsExt;

@@ -1,16 +1,10 @@
-//! Keeping the daemon running, per operating system, without root:
-//!
-//! | OS | `zchat-core install` |
-//! |---|---|
-//! | Linux with a systemd user instance | user unit + lingering |
-//! | macOS | LaunchAgent in `~/Library/LaunchAgents` |
-//! | Linux without systemd, FreeBSD, OpenBSD, NetBSD, DragonFly | `@reboot` crontab entry |
-//! | illumos / Solaris | started now; SMF manifest in packaging/illumos for boot |
-//! | Windows | Task Scheduler task at logon |
+//! Keeping the daemon running without root: `zchat-core install` writes a
+//! systemd user unit and enables lingering, or, without a systemd user
+//! instance, adds an `@reboot` crontab entry.
 //!
 //! Without a service manager the core runs detached and logs to
-//! `<data dir>/core.log`. Packages also ship system services (rc.d, OpenRC,
-//! runit, SMF, systemd templates) under `packaging/`.
+//! `<data dir>/core.log`. Packages also ship a systemd template
+//! (`packaging/systemd`) for running it as a system service.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -26,11 +20,9 @@ pub fn log_path() -> PathBuf {
 }
 
 /// Run `args`, echoing stderr indented; whether it succeeded.
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn run(args: &[&str]) -> bool {
     let mut c = Command::new(args[0]);
     c.args(&args[1..]);
-    crate::platform::no_console(&mut c);
     match c.output() {
         Ok(o) => {
             let err = String::from_utf8_lossy(&o.stderr);
@@ -46,7 +38,6 @@ fn run(args: &[&str]) -> bool {
     }
 }
 
-#[cfg(unix)]
 fn output(args: &[&str]) -> Option<String> {
     let o = Command::new(args[0])
         .args(&args[1..])
@@ -76,7 +67,6 @@ pub fn spawn_detached(exe: &Path) -> std::io::Result<()> {
 }
 
 /// Run `args` silently; whether it succeeded.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn quiet(args: &[&str]) -> bool {
     Command::new(args[0])
         .args(&args[1..])
@@ -91,23 +81,8 @@ fn quiet(args: &[&str]) -> bool {
 /// start one detached. Used by `attach` when nothing answers — so it must
 /// not print: stdout is the protocol channel there.
 pub fn start() {
-    #[cfg(target_os = "linux")]
     if quiet(&["systemctl", "--user", "start", "zchat-core.service"]) {
         return;
-    }
-    #[cfg(target_os = "macos")]
-    if let Some(uid) = uid() {
-        if quiet(&[
-            "launchctl",
-            "kickstart",
-            &format!("gui/{uid}/{LAUNCHD_LABEL}"),
-        ]) || quiet(&[
-            "launchctl",
-            "kickstart",
-            &format!("user/{uid}/{LAUNCHD_LABEL}"),
-        ]) {
-            return;
-        }
     }
     if let Ok(exe) = std::env::current_exe() {
         let _ = spawn_detached(&exe);
@@ -116,7 +91,6 @@ pub fn start() {
 
 /// Where to look when the core does not come up.
 pub fn log_hint() -> String {
-    #[cfg(target_os = "linux")]
     if systemd_user() {
         return "journalctl --user -u zchat-core".into();
     }
@@ -140,9 +114,8 @@ pub fn install() -> Result<()> {
 
 /// `zchat-core start|stop|restart`: through the service manager that
 /// `install` used, else directly. The client's Start/Stop/Restart buttons
-/// run this, so they work on every OS.
+/// run this.
 pub fn control(verb: &str) -> Result<()> {
-    #[cfg(target_os = "linux")]
     if systemd_user()
         && dirs::config_dir().is_some_and(|c| c.join("systemd/user/zchat-core.service").is_file())
     {
@@ -150,20 +123,6 @@ pub fn control(verb: &str) -> Result<()> {
             return Ok(());
         }
         bail!("systemctl --user {verb} zchat-core.service failed");
-    }
-    #[cfg(target_os = "macos")]
-    if let Some(uid) = uid() {
-        for domain in [format!("gui/{uid}"), format!("user/{uid}")] {
-            let svc = format!("{domain}/{LAUNCHD_LABEL}");
-            let ok = match verb {
-                "start" => quiet(&["launchctl", "kickstart", &svc]),
-                "restart" => quiet(&["launchctl", "kickstart", "-k", &svc]),
-                _ => quiet(&["launchctl", "kill", "TERM", &svc]),
-            };
-            if ok {
-                return Ok(());
-            }
-        }
     }
     let exe = std::env::current_exe()?;
     match verb {
@@ -178,7 +137,6 @@ pub fn control(verb: &str) -> Result<()> {
 /// `zchat-core log [N]`: the last `n` lines of the core's log (the user
 /// journal under systemd, else [`log_path`]).
 pub fn print_log(n: usize) -> Result<()> {
-    #[cfg(target_os = "linux")]
     if systemd_user() {
         let lines = n.to_string();
         let st = Command::new("journalctl")
@@ -199,7 +157,6 @@ pub fn print_log(n: usize) -> Result<()> {
 
 // ------------------------------------------------------------- systemd ----
 
-#[cfg(target_os = "linux")]
 pub(crate) const UNIT: &str = "[Unit]
 Description=zchat IRC core (bouncer)
 After=network-online.target
@@ -214,7 +171,6 @@ RestartSec=5
 WantedBy=default.target
 ";
 
-#[cfg(target_os = "linux")]
 fn systemd_user() -> bool {
     output(&["systemctl", "--user", "is-system-running"]).is_some()
         || Command::new("systemctl")
@@ -225,7 +181,6 @@ fn systemd_user() -> bool {
             .is_ok_and(|s| s.success())
 }
 
-#[cfg(target_os = "linux")]
 fn install_systemd(exe: &Path) -> Result<bool> {
     let Some(config) = dirs::config_dir() else {
         return Ok(false);
@@ -265,7 +220,6 @@ fn install_systemd(exe: &Path) -> Result<bool> {
     Ok(true)
 }
 
-#[cfg(target_os = "linux")]
 fn install_for(exe: &Path) -> Result<()> {
     if install_systemd(exe)? {
         return Ok(());
@@ -275,84 +229,11 @@ fn install_for(exe: &Path) -> Result<()> {
     restart_detached(exe)
 }
 
-// -------------------------------------------------------------- launchd ----
-
-#[cfg(target_os = "macos")]
-const LAUNCHD_LABEL: &str = "io.github.cban1980.zchat-core";
-
-#[cfg(target_os = "macos")]
-fn uid() -> Option<String> {
-    output(&["id", "-u"]).map(|s| s.trim().to_string())
-}
-
-#[cfg(target_os = "macos")]
-fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn launchd_plist(exe: &Path, log: &Path) -> String {
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>{LAUNCHD_LABEL}</string>
-  <key>ProgramArguments</key>
-  <array><string>{}</string><string>serve</string></array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
-  <key>ThrottleInterval</key><integer>5</integer>
-  <key>ProcessType</key><string>Background</string>
-  <key>StandardOutPath</key><string>{}</string>
-  <key>StandardErrorPath</key><string>{}</string>
-</dict>
-</plist>
-"#,
-        xml_escape(&exe.to_string_lossy()),
-        xml_escape(&log.to_string_lossy()),
-        xml_escape(&log.to_string_lossy()),
-    )
-}
-
-#[cfg(target_os = "macos")]
-fn install_for(exe: &Path) -> Result<()> {
-    let Some(home) = dirs::home_dir() else {
-        bail!("no home directory");
-    };
-    let dir = home.join("Library/LaunchAgents");
-    std::fs::create_dir_all(&dir)?;
-    crate::platform::create_private_dir(&data_dir())?;
-    let plist = dir.join(format!("{LAUNCHD_LABEL}.plist"));
-    std::fs::write(&plist, launchd_plist(exe, &log_path()))?;
-    println!("wrote {}", plist.display());
-    let uid = uid().unwrap_or_default();
-    let p = plist.to_string_lossy();
-    // A GUI login has the gui/<uid> domain; an ssh-only login has user/<uid>.
-    for domain in [format!("gui/{uid}"), format!("user/{uid}")] {
-        let _ = output(&["launchctl", "bootout", &domain, &p]);
-        if run(&["launchctl", "bootstrap", &domain, &p]) {
-            println!("LaunchAgent loaded in {domain} (launchctl print {domain}/{LAUNCHD_LABEL})");
-            println!("note: LaunchAgents stop when you log out; on a Mac nobody logs into, use `brew services` (LaunchDaemon) instead");
-            return Ok(());
-        }
-    }
-    println!("could not load the LaunchAgent; starting the core in the background");
-    restart_detached(exe)
-}
-
 // ----------------------------------------------------------------- cron ----
 
-/// A crontab `@reboot` entry: the non-root way to start at boot on the BSDs
-/// and on Linux without systemd.
-#[cfg(all(unix, not(target_os = "macos")))]
+/// A crontab `@reboot` entry: the non-root way to start at boot without
+/// systemd.
 fn install_cron(exe: &Path) -> Result<()> {
-    if cfg!(any(target_os = "illumos", target_os = "solaris")) {
-        println!("cron here has no @reboot: for start at boot, import packaging/illumos/zchat-core.xml (SMF)");
-        return Ok(());
-    }
     use crate::config::shell_quote;
     const MARK: &str = "# zchat-core";
     let entry = format!(
@@ -391,12 +272,6 @@ fn install_cron(exe: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(unix, not(target_os = "linux"), not(target_os = "macos")))]
-fn install_for(exe: &Path) -> Result<()> {
-    install_cron(exe)?;
-    restart_detached(exe)
-}
-
 /// Stop a running core (so an updated binary takes over), then start it
 /// detached.
 fn restart_detached(exe: &Path) -> Result<()> {
@@ -415,7 +290,6 @@ fn stop_running() {
     if !ipc::is_running_blocking() {
         return;
     }
-    #[cfg(unix)]
     let _ = Command::new("pkill")
         .args([
             "-TERM",
@@ -423,16 +297,6 @@ fn stop_running() {
             &crate::platform::user_name(),
             "-f",
             "zchat-core serve",
-        ])
-        .status();
-    #[cfg(windows)]
-    let _ = Command::new("taskkill")
-        .args([
-            "/F",
-            "/IM",
-            "zchat-core.exe",
-            "/FI",
-            &format!("PID ne {}", std::process::id()),
         ])
         .status();
     for _ in 0..25 {
@@ -443,44 +307,10 @@ fn stop_running() {
     }
 }
 
-// -------------------------------------------------------------- Windows ----
-
-#[cfg(windows)]
-fn install_for(exe: &Path) -> Result<()> {
-    let tr = format!("\"{}\" serve", exe.display());
-    if run(&[
-        "schtasks",
-        "/Create",
-        "/F",
-        "/SC",
-        "ONLOGON",
-        "/TN",
-        "zchat-core",
-        "/TR",
-        &tr,
-    ]) {
-        println!("added the scheduled task \"zchat-core\" (starts at logon)");
-    } else {
-        println!("WARNING: could not add a scheduled task; the core will not start at logon");
-    }
-    restart_detached(exe)
-}
-
 #[cfg(test)]
 mod tests {
-    #[cfg(target_os = "linux")]
     #[test]
     fn unit_quotes_the_binary_path() {
         assert!(super::UNIT.contains("ExecStart=\"{exe}\" serve"));
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn plist_escapes_paths() {
-        let p = super::launchd_plist(
-            std::path::Path::new("/a&b/zchat-core"),
-            std::path::Path::new("/l"),
-        );
-        assert!(p.contains("<string>/a&amp;b/zchat-core</string>"));
     }
 }

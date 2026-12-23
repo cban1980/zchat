@@ -203,6 +203,16 @@ pub fn strip(input: &str) -> String {
 const PREFIXES: [&str; 6] = ["https://", "http://", "ftp://", "ircs://", "irc://", "www."];
 
 /// Find URLs (http, https, ftp, irc, ircs, and `www.`-prefixed). Returns byte ranges.
+/// The link in `text` that covers character `at` (the chat view's link
+/// tag spans the link's text; this picks the right one should two touch).
+pub fn url_at_char(text: &str, at: usize) -> Option<String> {
+    let at_byte = text.char_indices().nth(at).map_or(text.len(), |(b, _)| b);
+    find_urls(text)
+        .into_iter()
+        .find(|&(s, e)| s <= at_byte && at_byte < e)
+        .map(|(s, e)| text[s..e].to_string())
+}
+
 pub fn find_urls(text: &str) -> Vec<(usize, usize)> {
     let lower = text.to_ascii_lowercase();
     let mut res = Vec::new();
@@ -430,6 +440,22 @@ mod tests {
         assert_eq!(u.len(), 3);
         assert_eq!(&t[u[1].0..u[1].1], "ircs://c:6697/#d");
         assert_eq!(&t[u[2].0..u[2].1], "HTTP://X.ORG");
+    }
+
+    #[test]
+    fn url_at_char_picks_the_link_under_the_pointer() {
+        let t = "https://a.example/x";
+        assert_eq!(url_at_char(t, 0).as_deref(), Some(t));
+        assert_eq!(url_at_char(t, 18).as_deref(), Some(t));
+        assert_eq!(url_at_char(t, 19), None);
+        // Non-ASCII before the pointer: offsets are characters, not bytes.
+        let t = "https://räksmörgås.example/å";
+        assert_eq!(url_at_char(t, 27).as_deref(), Some(t));
+        // Two links that touch (one tagged range): each half finds its own.
+        let t = "https://a.example/ https://b.example/";
+        assert_eq!(url_at_char(t, 2).as_deref(), Some("https://a.example/"));
+        assert_eq!(url_at_char(t, 25).as_deref(), Some("https://b.example/"));
+        assert_eq!(url_at_char(t, 18), None);
     }
 
     #[test]

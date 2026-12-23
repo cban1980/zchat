@@ -1,7 +1,0 @@
-zchat is an XChat/HexChat-style IRC client written in Rust with a GTK4 and
-libadwaita UI and embedded Ruby scripting.
-
-zchat-core is its headless bouncer: it stays connected to your networks and
-keeps backlog while the client is closed (Quassel-style). The client attaches
-to it over SSH, so nothing has to be exposed to the internet. Build without
-the GUI option to get only the core on servers.

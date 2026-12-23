@@ -70,13 +70,6 @@ pub(super) fn key(
                 relative(state, if keyval == gdk::Key::Left { -1 } else { 1 });
                 return stop;
             }
-            // Alt+M: scroll to the read marker.
-            gdk::Key::m | gdk::Key::M => {
-                if !super::activity::scroll_to_marker(state) {
-                    super::window::toast(state, "No unread marker in this buffer");
-                }
-                return stop;
-            }
             _ => {}
         }
     }
@@ -107,14 +100,18 @@ fn scroll_page(state: &Shared, up: bool) {
     } else {
         adj.value() + step
     };
-    adj.set_value(v.clamp(adj.lower(), adj.upper() - adj.page_size()));
+    let end = adj.upper() - adj.page_size();
+    if !up && v >= end - 4.0 {
+        // Paging down to the end resumes following the newest line.
+        state.borrow().w.follow.set(true);
+    }
+    adj.set_value(v.clamp(adj.lower(), end));
 }
 
 fn scroll_edge(state: &Shared, top: bool) {
     let adj = state.borrow().w.scroller.vadjustment();
-    if top {
-        state.borrow().w.follow.set(false);
-    }
+    // Home stops following; End resumes it.
+    state.borrow().w.follow.set(!top);
     adj.set_value(if top {
         adj.lower()
     } else {

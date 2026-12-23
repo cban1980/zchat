@@ -221,7 +221,7 @@ pub fn build(
     state.borrow().w.entry.grab_focus();
 }
 
-/// Track the window: size (restored at startup), focus (read markers) and
+/// Track the window: size (restored at startup) and
 /// visibility (tray menu).
 fn wire_window_state(state: &Shared) {
     let (window, i) = {
@@ -238,12 +238,6 @@ fn wire_window_state(state: &Shared) {
     window.connect_visible_notify(move |_| {
         if let Some(s) = weak.upgrade() {
             update_tray(&s);
-        }
-    });
-    let weak = Rc::downgrade(state);
-    window.connect_is_active_notify(move |w| {
-        if let Some(s) = weak.upgrade() {
-            crate::ui::activity::window_focus_changed(&s, w.is_active());
         }
     });
     let save_size = {
@@ -583,7 +577,7 @@ fn start_auto_away_timer(state: &Shared) {
 /// while the view follows, it moves to the new end.
 ///
 /// Only the user stops it: scrolling up with the wheel/touchpad, grabbing
-/// the scrollbar, or PageUp/Home, the read marker or search (which clear it
+/// the scrollbar, or PageUp/Home, or search (which clear it
 /// before moving the view). GTK moves the view by itself while measuring (to
 /// keep the visible line in place): while following, that is undone at once.
 /// Reaching the bottom resumes following.
@@ -612,13 +606,18 @@ fn follow_bottom(scroller: &gtk::ScrolledWindow) -> Rc<std::cell::Cell<bool>> {
         });
     }
     {
-        // Wheel / touchpad: scrolling up stops following.
+        // Wheel / touchpad: scrolling up stops following, scrolling down at
+        // the end resumes it (the view doesn't move then, so value_changed
+        // can't tell). A buffer too short to scroll keeps following.
         let f = follow.clone();
+        let a = adj.clone();
         let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
         wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
         wheel.connect_scroll(move |_, _, dy| {
-            if dy < 0.0 {
+            if dy < 0.0 && a.upper() > a.page_size() + 4.0 {
                 f.set(false);
+            } else if dy > 0.0 && at_bottom(&a) {
+                f.set(true);
             }
             glib::Propagation::Proceed
         });
@@ -627,9 +626,18 @@ fn follow_bottom(scroller: &gtk::ScrolledWindow) -> Rc<std::cell::Cell<bool>> {
     {
         // Grabbing the scrollbar: the user takes over until back at the end.
         let f = follow.clone();
+        let a = adj.clone();
         let grab = gtk::GestureClick::new();
         grab.set_propagation_phase(gtk::PropagationPhase::Capture);
-        grab.connect_pressed(move |_, _, _, _| f.set(false));
+        grab.connect_pressed({
+            let f = f.clone();
+            move |_, _, _, _| f.set(false)
+        });
+        grab.connect_released(move |_, _, _, _| {
+            if at_bottom(&a) {
+                f.set(true);
+            }
+        });
         scroller.vscrollbar().add_controller(grab);
     }
     follow

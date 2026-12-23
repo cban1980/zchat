@@ -1,3 +1,0 @@
-@rcscript ${RCDIR}/zchat_core
-@bin bin/zchat-core
-!%%no_gui%%

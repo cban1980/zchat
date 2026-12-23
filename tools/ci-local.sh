@@ -46,7 +46,7 @@ run() { # job
             cargo "+$msrv" check --locked --all-targets
             cargo "+$msrv" check --locked --all-targets --no-default-features' ;;
     scripts)
-        git ls-files -z '*.sh' ':!packaging/netbsd/**' \
+        git ls-files -z '*.sh' \
             | xargs -0 docker run --rm -v "$PWD:/mnt:ro" -w /mnt "$SHELLCHECK" -S warning
         git ls-files -z '*.py' \
             | xargs -0 docker run --rm -v "$PWD:/mnt:ro" -w /mnt "$RUFF" check --no-cache --isolated --select E9,F,B

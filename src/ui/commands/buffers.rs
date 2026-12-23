@@ -251,7 +251,6 @@ pub(super) fn clear(r: &Run) {
     let net = ctx.net;
     let cur = ctx.buffer.clone();
     if let Some(b) = state.borrow_mut().buffer_mut(net, &cur) {
-        crate::ui::activity::remove_marker(b);
         b.text.set_text("");
         b.last_day.clear();
     }

@@ -470,10 +470,7 @@ type Stamp = (std::time::SystemTime, u64, u32);
 
 fn stamp(path: &Path) -> Option<Stamp> {
     let m = std::fs::metadata(path).ok()?;
-    #[cfg(unix)]
     let mode = std::os::unix::fs::PermissionsExt::mode(&m.permissions());
-    #[cfg(not(unix))]
-    let mode = 0;
     Some((m.modified().ok()?, m.len(), mode))
 }
 
@@ -504,7 +501,6 @@ pub fn script_name(path: &Path) -> String {
 
 /// Refuse to run code others could have written: the script and its
 /// directory must be owned by us (or root) and not group/world-writable.
-#[cfg(unix)]
 fn check_trusted(path: &Path) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt;
     extern "C" {
@@ -529,11 +525,6 @@ fn check_trusted(path: &Path) -> Result<(), String> {
             ));
         }
     }
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn check_trusted(_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
@@ -983,7 +974,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    #[cfg(unix)]
     #[test]
     fn refuses_writable_scripts() {
         use std::os::unix::fs::PermissionsExt;

@@ -15,7 +15,6 @@ default = ["gui"]
 # The desktop client. Without it only the headless `zchat-core` bouncer
 # builds (no GTK/Ruby needed — it can be a static musl binary).
 gui = ["dep:gtk", "dep:adw", "dep:magnus", "dep:ksni", "dep:getrandom"]
-# (ksni is only a dependency on Linux/BSD, see the target section below.)
 
 [lib]
 name = "zchat"
@@ -61,17 +60,10 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 # OS randomness for the askpass token (already used by ring); client only.
 getrandom = { version = "0.2", optional = true }
 
-# Tray (StatusNotifierItem over D-Bus, pure Rust): Linux and the BSDs only.
-[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+# Tray (StatusNotifierItem over D-Bus, pure Rust).
 ksni = { version = "0.3", features = ["blocking"], optional = true }
-
-# Unix: geteuid() for the core socket's peer check.
-[target.'cfg(unix)'.dependencies]
+# geteuid() for the core socket's peer check.
 libc = "0.2"
-
-# Windows: owner-only security descriptor for the core's named pipe.
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization"] }
 
 [profile.release]
 lto = "thin"

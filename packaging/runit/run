@@ -1,9 +1,0 @@
-#!/bin/sh
-# runit service for zchat-core (Void Linux, Artix-runit, antiX).
-# Set the user in ./conf:  ZCHAT_CORE_USER=alice
-[ -r ./conf ] && . ./conf
-[ -n "$ZCHAT_CORE_USER" ] || { echo "zchat-core: set ZCHAT_CORE_USER in $(pwd)/conf" >&2; exec sv down .; }
-HOME="$(getent passwd "$ZCHAT_CORE_USER" | cut -d: -f6)"
-export HOME
-exec 2>&1
-exec chpst -u "$ZCHAT_CORE_USER" /usr/bin/zchat-core serve

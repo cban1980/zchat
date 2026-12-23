@@ -1,3 +1,0 @@
-#!/bin/sh
-# The runtime's broadwayd, sharing the caller's runtime dir.
-exec flatpak run --command=gtk4-broadwayd --filesystem="$XDG_RUNTIME_DIR" --env=XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" io.github.cban1980.zchat "$@"

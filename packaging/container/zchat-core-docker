@@ -1,9 +1,0 @@
-#!/bin/sh
-# Host-side shim so the zchat client can reach a core running in a container
-# with its normal SSH transport. Install on the server as the path the client
-# runs (default ~/.local/bin/zchat-core):
-#   install -m755 zchat-core-docker ~/.local/bin/zchat-core
-# Then in zchat: Bouncer Core → host/user/key → Test Connection
-# (don't run "Set up core on server…": it would replace this shim).
-# The ssh user must be allowed to run docker (or use podman rootless).
-exec ${ZCHAT_CONTAINER_ENGINE:-docker} exec -i "${ZCHAT_CONTAINER:-zchat-core}" zchat-core "$@"

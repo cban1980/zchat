@@ -1,2 +1,0 @@
-# User account the bouncer runs as (its config: ~USER/.config/zchat-core).
-ZCHAT_CORE_USER=""

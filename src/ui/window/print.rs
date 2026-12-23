@@ -93,7 +93,8 @@ fn print_ex(
         let is_current = st.current == k;
         let colors = theme::colors();
         let adj = st.w.scroller.vadjustment();
-        let following = st.w.follow.get();
+        let follow = st.w.follow.clone();
+        let following = follow.get();
         let view = st.w.view.clone();
         let State {
             buffers, config, ..
@@ -135,17 +136,6 @@ fn print_ex(
                 );
             }
             b.last_day = day;
-        }
-
-        // Read marker: before the first line you haven't seen.
-        if iface.show_read_marker
-            && b.marker_pending
-            && unseen
-            && hide.is_none()
-            && b.kind != BufKind::Status
-        {
-            crate::ui::activity::place_marker(b);
-            b.marker_pending = false;
         }
 
         let mut iter = text.end_iter();
@@ -252,8 +242,11 @@ fn print_ex(
         }
         text.delete_mark(&line_start);
 
+        // Trim in batches: let the buffer grow 10% past the limit, then cut
+        // back to it, instead of deleting a line (and re-laying out the
+        // top) for every new one.
         let max = a.max_scrollback_lines.max(100);
-        if text.line_count() > max {
+        if text.line_count() > max + (max / 10).max(50) {
             let mut start = text.start_iter();
             if let Some(mut cut) = text.iter_at_line(text.line_count() - max) {
                 text.delete(&mut start, &mut cut);
@@ -268,6 +261,9 @@ fn print_ex(
 
         text.move_mark(&b.end_mark, &text.end_iter());
         if is_current && at_bottom {
+            // At the end when the line came: keep following it (also heals a
+            // `follow` cleared by a scroll that never moved the view).
+            follow.set(true);
             view.scroll_to_mark(&b.end_mark, 0.0, true, 0.0, 1.0);
         }
         if unseen && hide.is_none() && level != NotifyLevel::Mute {
@@ -387,9 +383,10 @@ fn insert_formatted(
                 }));
             }
         }
-        if let Some(url) = &span.url {
+        if span.url.is_some() {
             let link = colors.link.clone();
-            tags.push(lazy_tag(text, &format!("url:{url}"), |t| {
+            // One tag for all links; the link is the tagged text (url_at).
+            tags.push(lazy_tag(text, "url", |t| {
                 set_fg(t, &link);
                 t.set_underline(gtk::pango::Underline::Single);
             }));
@@ -458,10 +455,24 @@ pub(in crate::ui) fn ev_line_ex(
 
 pub(in crate::ui) fn url_at(view: &gtk::TextView, x: f64, y: f64) -> Option<String> {
     let iter = iter_at(view, x, y)?;
-    iter.tags().iter().find_map(|t| {
-        t.name()
-            .and_then(|n| n.strip_prefix("url:").map(String::from))
-    })
+    url_around(&iter)
+}
+
+/// The link at `iter`: the text the shared "url" tag covers there. Should
+/// two links ever touch, the one containing `iter` is picked.
+pub(in crate::ui) fn url_around(iter: &gtk::TextIter) -> Option<String> {
+    let tag = iter.buffer().tag_table().lookup("url")?;
+    if !iter.has_tag(&tag) {
+        return None;
+    }
+    let mut start = *iter;
+    if !start.starts_tag(Some(&tag)) {
+        start.backward_to_tag_toggle(Some(&tag));
+    }
+    let mut end = *iter;
+    end.forward_to_tag_toggle(Some(&tag));
+    let text = start.text(&end).to_string();
+    crate::format::url_at_char(&text, (iter.offset() - start.offset()).max(0) as usize)
 }
 
 pub(in crate::ui) fn iter_at(view: &gtk::TextView, x: f64, y: f64) -> Option<gtk::TextIter> {

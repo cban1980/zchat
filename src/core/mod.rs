@@ -8,7 +8,7 @@
 //!
 //! * [`proto`]  — the line-delimited JSON protocol.
 //! * [`server`] — the daemon (`zchat-core serve`) and its helper commands.
-//! * [`ipc`]    — the daemon's local endpoint (Unix socket / Windows named pipe).
+//! * [`ipc`]    — the daemon's local endpoint (a Unix socket).
 //! * [`service`] — keeping the daemon running per OS (`zchat-core install`).
 //! * [`link`]   — the client side, used by the GUI in place of the local IRC core.
 //! * [`state`]  — per-network state the core tracks for (re)attaching clients.

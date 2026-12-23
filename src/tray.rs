@@ -1,16 +1,10 @@
 //! System tray / desktop-bar indicator (StatusNotifierItem via `ksni`) plus a
 //! waybar-style JSON status file.
 //!
-//! SNI is a D-Bus protocol: Linux and the BSDs. On macOS and Windows there
-//! is no tray yet ([`TrayHandle::spawn`] returns `None`, so closing the
-//! window quits instead of hiding it).
-//!
 //! The tray runs on its own thread; clicks are delivered to the GTK side as
 //! [`TrayAction`]s through an `async_channel`.
 
-#[cfg(all(unix, not(target_os = "macos")))]
 use ksni::blocking::TrayMethods;
-#[cfg(all(unix, not(target_os = "macos")))]
 use ksni::menu::{MenuItem, StandardItem, SubMenu};
 use std::sync::mpsc;
 
@@ -57,20 +51,17 @@ impl TrayState {
     }
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
 struct ZTray {
     state: TrayState,
     tx: async_channel::Sender<TrayAction>,
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
 impl ZTray {
     fn send(&self, a: TrayAction) {
         let _ = self.tx.send_blocking(a);
     }
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
 impl ksni::Tray for ZTray {
     fn id(&self) -> String {
         "zchat".into()
@@ -190,16 +181,8 @@ pub struct TrayHandle {
 }
 
 impl TrayHandle {
-    /// No tray on macOS/Windows yet.
-    #[cfg(not(all(unix, not(target_os = "macos"))))]
-    pub fn spawn(_actions: async_channel::Sender<TrayAction>) -> Option<TrayHandle> {
-        log::info!("tray: not supported on this platform yet");
-        None
-    }
-
     /// Spawn the tray service on its own thread. Returns `None` (and logs) if
     /// no StatusNotifierWatcher/host is available. Never panics.
-    #[cfg(all(unix, not(target_os = "macos")))]
     pub fn spawn(actions: async_channel::Sender<TrayAction>) -> Option<TrayHandle> {
         let (state_tx, state_rx) = mpsc::channel::<TrayState>();
         let (ready_tx, ready_rx) = mpsc::channel::<bool>();
@@ -210,11 +193,7 @@ impl TrayHandle {
                     state: TrayState::default(),
                     tx: actions,
                 };
-                // A Flatpak may not own the spec's StatusNotifierItem-PID-ID
-                // name (finish-args can't express that pattern); hosts
-                // accept the unique name instead.
-                let sandboxed = std::env::var_os("FLATPAK_ID").is_some();
-                let handle = match tray.disable_dbus_name(sandboxed).spawn() {
+                let handle = match tray.spawn() {
                     Ok(h) => h,
                     Err(e) => {
                         log::warn!("tray: StatusNotifierItem unavailable: {e}");

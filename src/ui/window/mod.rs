@@ -91,10 +91,6 @@ pub(super) struct Buffer {
     pub last_day: String,
     /// False after we were kicked / disconnected but kept the buffer open.
     pub joined: bool,
-    /// The "new messages" line (start/end marks), if shown.
-    pub marker: Option<(gtk::TextMark, gtk::TextMark)>,
-    /// Left unseen: the next line printed gets a read marker before it.
-    pub marker_pending: bool,
     /// lowercase nick -> unix time they last spoke (smart filter).
     pub spoke: HashMap<String, i64>,
     /// Lines sent from this buffer (Up/Down), and unsent input.
@@ -170,7 +166,7 @@ pub(super) struct State {
     pub last_input: Instant,
     /// Context of the open right-click menu.
     pub menu_ctx: Option<super::menus::MenuCtx>,
-    /// Read markers, smart filter, netsplits, away nicks, highlight regexes.
+    /// Smart filter, netsplits, away nicks, highlight regexes.
     pub act: super::activity::Activity,
     /// The open channel list (/list) and the chat search bar.
     pub chanlist: Option<super::chanlist::Handle>,

@@ -212,7 +212,7 @@ fn find_core_binary(arch: &str) -> Option<PathBuf> {
     let mut cands = vec![PathBuf::from("/usr/lib/zchat").join(&name)];
     if let Some(dir) = dir {
         cands.push(dir.join(&name));
-        // <prefix>/bin/zchat → <prefix>/lib/zchat (/usr/local, ~/.local, Flatpak /app),
+        // <prefix>/bin/zchat → <prefix>/lib/zchat (/usr/local, ~/.local),
         // and target/<profile>/zchat → target/<triple>/<profile>/zchat-core.
         if let Some(up) = dir.parent() {
             cands.push(up.join("lib/zchat").join(&name));
@@ -404,9 +404,9 @@ fn upload(sess: &Session, arch: &str, log: &Logger) -> bool {
 }
 
 /// Get a core to the configured path on the server. Linux servers get the
-/// static (musl) build uploaded. Other systems (BSDs, macOS, illumos) can't
-/// run those: use the one their package manager installed, linked to the
-/// configured path so attaching works unchanged.
+/// static (musl) build uploaded. Other systems can't run those: use a
+/// zchat-core built there, linked to the configured path so attaching works
+/// unchanged.
 fn put_core(sess: &Session, info: &RemoteInfo, log: &Logger) -> bool {
     if info.os.is_empty() || info.os == "Linux" {
         return upload(sess, &info.arch, log);
@@ -418,9 +418,8 @@ fn put_core(sess: &Session, info: &RemoteInfo, log: &Logger) -> bool {
             return true;
         }
         log.err(format!(
-            "The server runs {}, and zchat only carries Linux builds of zchat-core. Install it there first, then run this again: {}",
-            info.os,
-            package_hint(&info.os)
+            "The server runs {}, and zchat only carries Linux builds of zchat-core. Build it there first (cargo build --release --no-default-features --bin zchat-core) and put it on the PATH, then run this again.",
+            info.os
         ));
         return false;
     };
@@ -433,19 +432,6 @@ fn put_core(sess: &Session, info: &RemoteInfo, log: &Logger) -> bool {
     let o = sess.run(&cmd, None);
     log.output(&o);
     o.ok
-}
-
-/// How to install zchat-core on a server that isn't Linux (`uname -s`).
-fn package_hint(os: &str) -> &'static str {
-    match os {
-        "FreeBSD" => "pkg install zchat-core (or the net-im/zchat port without GUI)",
-        "OpenBSD" => "pkg_add zchat (no_gui flavor) or build net/zchat from packaging/openbsd",
-        "NetBSD" => "pkgin install zchat (pkgsrc chat/zchat without the gui option)",
-        "DragonFly" => "pkg install zchat-core (DPorts)",
-        "Darwin" => "brew install zchat-core (formula in packaging/macos)",
-        "SunOS" => "build it with cargo build --release --no-default-features --bin zchat-core",
-        _ => "build it there with cargo build --release --no-default-features --bin zchat-core and put it on the PATH",
-    }
 }
 
 /// Install + (re)start the systemd user service. Returns success and, when

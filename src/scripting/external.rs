@@ -87,15 +87,10 @@ fn runtime_dir() -> Result<PathBuf, String> {
     let err = |e: std::io::Error| format!("{}: {e}", d.display());
     let mut b = std::fs::DirBuilder::new();
     b.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-        b.mode(0o700);
-        b.create(&d).map_err(err)?;
-        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).map_err(err)?;
-    }
-    #[cfg(not(unix))]
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    b.mode(0o700);
     b.create(&d).map_err(err)?;
+    std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).map_err(err)?;
     Ok(d)
 }
 
@@ -104,11 +99,8 @@ fn write_private(path: &std::path::Path, body: &str) -> Result<(), String> {
     let _ = std::fs::remove_file(path);
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.mode(0o600);
-    }
+    use std::os::unix::fs::OpenOptionsExt;
+    o.mode(0o600);
     o.open(path)
         .and_then(|mut f| f.write_all(body.as_bytes()))
         .map_err(|e| format!("{}: {e}", path.display()))

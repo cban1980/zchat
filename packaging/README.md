@@ -35,7 +35,7 @@ For a server whose `uname -m` maps to `<arch>`, the first existing file wins:
 2. `/usr/lib/zchat/zchat-core-<arch>`
 3. `<dir of zchat>/zchat-core-<arch>`
 4. `<prefix>/lib/zchat/zchat-core-<arch>`, where zchat is `<prefix>/bin/zchat`
-   (covers `/usr/local`, `~/.local`, Flatpak's `/app`)
+   (covers `/usr/local`, `~/.local`)
 5. `target/<triple>/{release,debug}/zchat-core` (running from a source tree)
 6. host arch only: `/usr/lib/zchat/zchat-core`, `zchat-core-static` or
    `zchat-core` next to the executable
@@ -64,7 +64,7 @@ with binfmt runs them directly (`target/cores/zchat-core-aarch64 version`).
 version plus the git commit (`0.2.6 (1a2b3c4)`). Builds without `.git` can
 set `ZCHAT_GIT_HASH`.
 
-## Generic Linux (Makefile, tarball)
+## Generic Linux (Makefile)
 
 ```sh
 make                              # client + all cores (CORE_ARCHES="x86_64 aarch64 armv7")
@@ -74,7 +74,7 @@ sudo make install                 # PREFIX=/usr/local
 make PREFIX=~/.local install      # per user
 make DESTDIR=pkgdir PREFIX=/usr install   # for distro packages
 make uninstall
-make dist                         # target/dist/zchat-<ver>-linux-<arch>.tar.gz
+make dist                         # target/dist/zchat-<ver>-linux-<arch>.tar.gz (unpack, ./install.sh)
 ```
 
 Installs `bin/zchat`, `lib/zchat/zchat-core-<arch>`, a `bin/zchat-core`
@@ -82,16 +82,6 @@ symlink to the host one, the desktop file, AppStream metainfo, scalable and
 symbolic icons, README, LICENSE and the example scripts in
 `share/zchat/scripts/`. Variables: `PREFIX`, `DESTDIR`, `BINDIR`, `LIBDIR`,
 `DATADIR`, `CARGO_FLAGS` (default `--locked`), `CORE_ARCHES`, `TARGET_DIR`.
-
-The release tarball is the same tree plus `install.sh`:
-
-```sh
-tar xf zchat-0.2.6-linux-x86_64.tar.gz && cd zchat-0.2.6-linux-x86_64
-./install.sh                 # ~/.local (as root: /usr/local); --prefix DIR; --uninstall
-```
-
-It needs gtk4, libadwaita ≥ 1.6, the Ruby it was built against (3.4 on the
-release builds, which are made on Arch) and openssh.
 
 ## Arch Linux
 
@@ -107,44 +97,6 @@ Builds the client and `zchat-core` from the release tag, runs `cargo test`
 in `check()`, and installs the seven static cores from the release's
 `zchat-cores` tarball into `/usr/lib/zchat/`, plus `zchat-core@.service`,
 desktop file, metainfo and icons. Rebuild after a `ruby` soname bump.
-
-## Flatpak
-
-`packaging/flatpak/io.github.cban1980.zchat.yml` — GNOME 51 runtime, Rust
-and LLVM (libclang for the Ruby bindings) SDK extensions; Ruby 3.4 and the
-OpenSSH client are built as modules.
-
-```sh
-# 1. vendored crates for the offline build (re-run when Cargo.lock changes)
-curl -LO https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/master/cargo/flatpak-cargo-generator.py
-python3 flatpak-cargo-generator.py Cargo.lock -o packaging/flatpak/cargo-sources.json
-# 2. cores to bundle (built outside the sandbox)
-make cores
-# 3. build and install for this user
-flatpak install --user flathub org.gnome.Sdk//51 org.freedesktop.Sdk.Extension.rust-stable//26.08 org.freedesktop.Sdk.Extension.llvm22//26.08
-flatpak-builder --user --install --force-clean build-flatpak packaging/flatpak/io.github.cban1980.zchat.yml
-flatpak run io.github.cban1980.zchat
-```
-
-(`flatpak-cargo-generator.py` needs Python's `aiohttp` and `tomlkit`.)
-`cargo-sources.json` is git-ignored because it goes stale with every
-`Cargo.lock` change; commit it in the Flathub repo instead. For Flathub,
-replace the `dir` sources with a `git` source (tag + commit) and the cores
-with `file` sources of the release's `zchat-core-<arch>` assets (+ sha256).
-
-**SSH and the sandbox.** The bouncer link runs `ssh`. The manifest bundles
-the OpenSSH client and grants `~/.ssh` (read-write, so new hosts can be added
-to `known_hosts`) and the ssh-agent socket — the sandbox otherwise stays
-intact. The alternative, a `/app/bin/ssh` wrapper calling `flatpak-spawn
---host ssh`, uses your host's ssh and its config exactly, but needs
-`--talk-name=org.freedesktop.Flatpak`, which allows running any host command
-and so defeats the sandbox. It is included, commented out, in the manifest.
-
-Other notes: the tray uses `--talk-name=org.kde.StatusNotifierWatcher` and
-`--own-name=org.kde.*`; the waybar status file is shared through
-`xdg-run/zchat`; config and logs live in `~/.var/app/io.github.cban1980.zchat/`
-(copy `~/.config/zchat` there to reuse a native setup); Ruby scripts can only
-use gems bundled in the Flatpak.
 
 ## Desktop integration files
 
@@ -169,9 +121,8 @@ Add a `<release>` entry to the metainfo for every release.
 `.github/workflows/release.yml` runs on `v*` tags (and manually, without
 publishing): static cores for all seven server architectures (x86_64, aarch64,
 armv7, riscv64, ppc64le, loongarch64, s390x; run in qemu where possible), the
-cores tarball the distro packages bundle, the Linux x86_64 tarball, the Arch,
-Debian, Fedora, openSUSE, Alpine and Void packages, the AppImage and the
-Flatpak, `SHA256SUMS`, and a GitHub Release with all of them. To add a
+cores tarball the packages bundle, the Arch, Debian, Fedora and openSUSE
+packages, `SHA256SUMS`, and a GitHub Release with all of them. To add a
 platform, add a job uploading an artifact named `dist-<name>` and list it in
 the `release` job's `needs`. Dependabot (`.github/dependabot.yml`) proposes
 weekly updates of the pinned actions and of the Cargo dependencies.
@@ -183,16 +134,14 @@ when Actions is unavailable (billing, outage) or to rehearse a release:
 
 ```sh
 tools/release/build.sh v0.2.6                 # everything, then verify
-tools/release/build.sh 0.2.6 deb apk          # some targets (cores are built first)
+tools/release/build.sh 0.2.6 deb arch         # some targets (cores are built first)
 tools/release/build.sh --dry-run 0.2.6        # print the commands only
-tools/release/build.sh --reuse-cores 0.2.6 flatpak   # keep OUT/0.2.6/work/cores
+tools/release/build.sh --reuse-cores 0.2.6 suse      # keep OUT/0.2.6/work/cores
 ```
 
-Targets: `cores tarball arch deb fedora suse apk void appimage flatpak`.
-Options: `--out DIR` (default `target/release-local`), `--cache DIR` (default
-`~/.cache/zchat-release`: the cores' cargo target dir, a void-packages clone,
-flatpak-builder state and the generated `cargo-sources.json`), `--jobs N`,
-`--no-tests`, `--no-verify`.
+Targets: `cores arch deb fedora suse`. Options: `--out DIR` (default
+`target/release-local`), `--cache DIR` (default `~/.cache/zchat-release`: the
+cores' cargo target dir), `--jobs N`, `--no-tests`, `--no-verify`.
 
 What it does, in `OUT/<version>/`:
 
@@ -207,11 +156,10 @@ What it does, in `OUT/<version>/`:
 3. every other target, in parallel, in its pinned container
    (`tools/release/targets/<target>.sh`, mounting `work/` read-only).
    The distro recipes get the cores tarball and the tag's source exactly as
-   they would from the release (the Arch, Alpine, Void and rpm recipes are
+   they would from the release (the Arch and rpm recipes are
    patched in the container to use the local files instead of GitHub URLs,
    like in `release.yml`).
-4. `dist/`: everything a release uploads (packages, tarballs, the cores
-   tarball, `zchat-core-<ver>-linux-<arch>`) plus `SHA256SUMS`.
+4. `dist/`: everything a release uploads (packages, the cores tarball, `zchat-core-<ver>-linux-<arch>`) plus `SHA256SUMS`.
 5. verification (`tools/release/verify.sh`), per package: install it in a clean
    container of its distribution, check that the seven cores are in
    `/usr/lib/zchat`, run the offscreen GUI scenarios of `tools/smoke/smoke.py`
@@ -227,53 +175,10 @@ tags or publishes: attach `dist/*` to the release by hand (`gh release create`
 All container images are pinned by digest in **`tools/release/images.env`**
 (the one place for the local side). `.github/workflows/release.yml` repeats
 them, since a workflow cannot source that file; `tools/release/check-drift.sh`
-fails when the two differ (it also compares the flatpak generator pin and the
-core architectures). Bump an image in both, run `check-drift.sh`, and run
+fails when the two differ (it also compares the core architectures; the
+Alpine image is only the local tests' throwaway ssh server). Bump an image in both, run `check-drift.sh`, and run
 `actionlint` on the workflow. Differences that remain on purpose: the local
-Arch/rpm builds use a tag clone instead of the workflow's checkout, and
-void-packages is cloned unpinned in both.
-
----
-
-# Other distributions and operating systems
-
-Everything above is the Linux packaging (static cores, Makefile/tarball, Arch, Flatpak, releases). This part covers the rest.
-
-Two programs come out of one source tree:
-
-- **zchat** — the GTK4/libadwaita client with embedded Ruby (`cargo build --release`).
-- **zchat-core** — the headless bouncer (`cargo build --release --no-default-features --bin zchat-core`): no GTK, no Ruby, only a C compiler for *ring*.
-
-Most recipes build both and split them into two packages, so servers can install `zchat-core` alone.
-
-General build requirements: Rust ≥ 1.85, a C compiler; for the client also GTK ≥ 4.12, libadwaita ≥ 1.6, Ruby (MRI 3.3–4.0) with headers, libclang (bindgen for rb-sys), pkg-config. zchat links the libruby it was built against: rebuild on Ruby minor-version bumps. Where Ruby is installed under a versioned name (`ruby34` on the BSDs, keg-only on Homebrew) the recipes point `RUBY=` at it; `LIBCLANG_PATH=` likewise for libclang.
-
-Status legend: **verified** = built (and where noted installed/run) here; **untested** = written to the platform's conventions but never run on it. Only the Linux packages are built and tested for releases (`.github/workflows/release.yml`, or locally `tools/release/build.sh`): Arch, Debian, Fedora and openSUSE. The other recipes are kept but not built anywhere, so they may lag behind.
-
-| Directory | Platform | Status |
-|---|---|---|
-| `debian/` → `Cargo.toml` `[package.metadata.deb]` | Debian, Ubuntu, Mint, Crostini | **verified** (Debian 13, rustc 1.85, Ruby 3.3: both .debs built, installed, GUI smoke-tested) |
-| `rpm/` | Fedora, openSUSE, RHEL/EPEL | **verified** (Fedora 45 and openSUSE Tumbleweed, Ruby 4.0: built, installed, GUI smoke-tested); EPEL untested |
-| `alpine/` | Alpine | **verified** (Alpine 3.25, Ruby 4.0: `abuild -r`, installed, GUI smoke-tested) |
-| `gentoo/` | Gentoo | untested |
-| `void/` | Void Linux | **verified** (`xbps-src pkg`, installed, GUI smoke-tested) |
-| `nix/` + `/flake.nix` | Nix, NixOS | untested |
-| `appimage/` | any glibc Linux | **verified** (built on Debian 13, GUI smoke-tested on Fedora 45) |
-| `flatpak/` | any Linux with Flatpak | **verified** (GNOME 51 runtime: bundle built, installed, GUI smoke-tested in the sandbox) |
-| `snap/` | Ubuntu Snap | untested |
-| `container/` | Docker, Podman | **verified** (image built, core running, `docker exec … status` / `attach`) |
-| `systemd/`, `openrc/`, `runit/` | system services for the core | untested (OpenRC/runit) / systemd unit syntax only |
-| `freebsd/` | FreeBSD port (DragonFly DPorts follows) | untested; core cross-checks clean for x86_64-unknown-freebsd |
-| `openbsd/` | OpenBSD port | untested |
-| `netbsd/` | NetBSD pkgsrc (also pkgsrc on illumos/macOS) | untested; core cross-checks clean |
-| `illumos/` | OmniOS, OpenIndiana, SmartOS, Solaris 11 (SMF) | untested; core cross-checks clean for x86_64-unknown-illumos |
-| `macos/` | Homebrew formulas, `.app` bundle, LaunchAgent | untested; core cross-compiles for x86_64/aarch64-apple-darwin |
-| `windows/` | MSYS2 build, Inno Setup, Scoop, winget | core **verified** for x86_64-pc-windows-gnu (serve/status/attach under Wine); GUI and installers untested |
-| `bsd/gen-crates.sh` | regenerates the BSD crate lists from Cargo.lock | verified |
-
-Static cores for more Linux architectures (named `zchat-core-<uname -m>`, see "Where the client looks for cores"): riscv64, ppc64le, loongarch64 (musl) and s390x (glibc 2.17) build with `cargo zigbuild` and were run under qemu-user (**verified**); they are built with the rest by `tools/release/cores.sh` and the `cores` job in release.yml.
-
----
+Arch/rpm builds use a tag clone instead of the workflow's checkout.
 
 ## Debian / Ubuntu (.deb)
 
@@ -300,137 +205,3 @@ rpmbuild -ba packaging/rpm/zchat.spec # --without gui: only zchat-core; --withou
 ```
 
 The vendored tarball makes the build work offline (COPR, OBS, mock). Packages: `zchat` (with the cores in `/usr/lib/zchat/`), `zchat-core` (with `zchat-core@.service`).
-
-## Alpine
-
-```sh
-cp packaging/alpine/* ~/aports/testing/zchat/ && cd ~/aports/testing/zchat
-abuild checksum && abuild -r
-```
-
-The client package includes the cores from the release's `zchat-cores` tarball (a source in the APKBUILD; while the repo is private, put the file next to the APKBUILD). Subpackages: `zchat`, `zchat-core`, `zchat-core-openrc` (`/etc/init.d/zchat-core`, set `ZCHAT_CORE_USER` in `/etc/conf.d/zchat-core`; symlink `zchat-core.<user>` for more users).
-
-## Gentoo
-
-`packaging/gentoo/net-irc/zchat/zchat-<ver>.ebuild` builds a release from three release files: the source tarball, `zchat-<ver>-crates.tar.xz` (the crates, vendored with `tools/release/gentoo-crates.sh <ver>`) and the `zchat-cores` tarball, whose cores it installs in `/usr/lib/zchat`. While the repo is private, Portage can't fetch them (`RESTRICT=fetch`): download them into `$(portageq distdir)` with `gh release download`, as `emerge` prints. Copy `packaging/gentoo/net-irc` into a local overlay, run `ebuild zchat-<ver>.ebuild manifest`, then `emerge net-irc/zchat`. `USE=-gui` builds only the core. OpenRC service included. `zchat-9999.ebuild` is a live ebuild (git master; it needs `CRATES`, e.g. from `pycargoebuild`).
-
-## Void Linux
-
-Copy `packaging/void/srcpkgs/zchat` (and the `zchat-core` symlink) into `void-packages/srcpkgs/`, run `xgensum -i zchat`, then `./xbps-src pkg zchat`. The client package includes the cores from the release's `zchat-cores` tarball (a distfile; while the repo is private, put it in `hostdir/sources/zchat-<ver>/`). The `zchat-core` subpackage installs a runit service (`/etc/sv/zchat-core`, user in `conf`).
-
-## Nix / NixOS
-
-```sh
-nix build .#zchat        # client (+ core)
-nix build .#zchat-core   # core only
-nix run .
-```
-
-NixOS bouncer host:
-
-```nix
-{ inputs.zchat.url = "github:cban1980/zchat";
-  # in your configuration:
-  imports = [ inputs.zchat.nixosModules.zchat-core ];
-  services.zchat-core.users = [ "alice" ]; }
-```
-
-## AppImage
-
-On the oldest distro you want to support with libadwaita ≥ 1.6 (Debian 13 is used in CI):
-
-```sh
-packaging/appimage/build-appimage.sh     # → target/appimage/zchat-<arch>.AppImage
-```
-
-Uses linuxdeploy + linuxdeploy-plugin-gtk (GTK 4), bundles libruby and the Ruby standard library (an AppRun hook sets `RUBYLIB`). The plugin's hook is patched so it neither forces X11 nor overrides zchat's theme (set `APPIMAGE_GTK_THEME` to force one). Static cores in `target/cores/` (`make cores`, or the release's `zchat-core-<ver>-linux-<arch>` files renamed to `zchat-core-<arch>`) are bundled in `usr/lib/zchat` for "Set up core on server…".
-
-## Snap
-
-`packaging/snap/snapcraft.yaml` (strict, gnome extension). Needs a GNOME SDK snap with libadwaita ≥ 1.6 — check `snapcraft extensions`. Untested.
-
-## Containers (core only)
-
-```sh
-docker build -f packaging/container/Containerfile -t zchat-core .
-docker compose -f packaging/container/compose.yaml up -d
-docker exec zchat-core zchat-core status
-docker exec -i zchat-core zchat-core import-config < ~/.config/zchat/config.toml && docker restart zchat-core
-```
-
-A static musl core on Alpine (~25 MB image), non-root (uid 1000), state in the `/data` volume, read-only root filesystem, no ports (outgoing IRC only). To attach from zchat over SSH, put `packaging/container/zchat-core-docker` on the server as `~/.local/bin/zchat-core` (the path zchat runs); it forwards to `docker exec -i zchat-core zchat-core …`. Use the client's **Test Connection**, not "Set up core" (that would replace the shim). The SSH user needs docker access (or use rootless Podman with `ZCHAT_CONTAINER_ENGINE=podman`).
-
-## WSL and ChromeOS
-
-Both are Linux: use the Debian/Ubuntu or Fedora packages, the AppImage or Flatpak.
-
-- **WSL 2**: WSLg runs the GTK client (Wayland). The tray needs an SNI host, which WSLg lacks: it stays off. A core in WSL only keeps running with systemd enabled (`[boot] systemd=true` in `/etc/wsl.conf`) and the distro running; a real server is the better bouncer host.
-- **ChromeOS (Crostini)**: the default container is Debian 12, whose libadwaita is too old — upgrade the container to Debian 13 or use the Flatpak.
-
-## FreeBSD (and DragonFly BSD)
-
-Port in `packaging/freebsd/net-im/zchat` (copy to `/usr/ports/net-im/zchat`):
-
-```sh
-make makesum                    # fill distinfo
-make install                    # GUI option on: client + core
-make config                     # turn GUI off for a server: core only
-sysrc zchat_core_enable=YES zchat_core_runas=alice && service zchat_core start
-```
-
-Uses `USES=cargo`, `Makefile.crates` (regenerate with `packaging/bsd/gen-crates.sh` or `make cargo-crates`). The rc.d script runs the core under daemon(8) as `zchat_core_runas`, logging to syslog. DragonFly's DPorts are generated from FreeBSD ports, so the same port applies (Rust is tier 3 there; untested).
-
-## OpenBSD
-
-Port in `packaging/openbsd/net/zchat` (copy to `/usr/ports/net/zchat`, or `mystuff/`):
-
-```sh
-make makesum && make install           # client + core
-env FLAVOR=no_gui make install         # core only
-rcctl enable zchat_core && rcctl set zchat_core user alice && rcctl start zchat_core
-```
-
-Rust on OpenBSD comes from ports (`lang/rust`) and links dynamically (static binaries are not supported). WANTLIB is a best guess: run `make port-lib-depends-check`.
-
-## NetBSD (pkgsrc)
-
-`packaging/netbsd/chat/zchat` → `/usr/pkgsrc/chat/zchat`; `make distinfo && make install`. `PKG_OPTIONS.zchat=-gui` for core only. rc.d script: `zchat_core=YES`, `zchat_core_runas=alice`. pkgsrc also runs on illumos (SmartOS/OmniOS) and macOS, so this recipe covers the core there too. Whether pkgsrc's `x11/libadwaita` is new enough was not checked.
-
-## illumos (OmniOS, OpenIndiana, SmartOS) and Solaris 11
-
-No GTK4/libadwaita packages: core only. Build with Rust from the OS (`ooce/developer/rust` on OmniOS, pkgsrc on SmartOS, rustup on OpenIndiana/Solaris):
-
-```sh
-cargo build --release --no-default-features --bin zchat-core
-```
-
-`zchat-core install` starts it but cannot add a boot entry (illumos cron has no `@reboot`); import `packaging/illumos/zchat-core.xml` (SMF, one instance per user — instructions inside).
-
-## macOS (Apple Silicon and Intel)
-
-Homebrew (builds natively, so each architecture gets its own bottle):
-
-```sh
-brew install --HEAD packaging/macos/zchat.rb        # client + core
-brew install --HEAD packaging/macos/zchat-core.rb   # core only (no GTK)
-brew services start zchat-core                      # bouncer as a LaunchAgent/Daemon
-```
-
-`packaging/macos/make-app.sh` builds `zchat.app` (uses Homebrew's GTK/Ruby, not self-contained) and a universal2 `zchat-core-macos-universal` with `lipo`. Per-user installs without Homebrew: `zchat-core install` writes `~/Library/LaunchAgents/io.github.cban1980.zchat-core.plist` (template also in `macos/`). No tray icon on macOS yet.
-
-## Windows (x64 and ARM64)
-
-Build in MSYS2 — **UCRT64** for x64, **CLANGARM64** for Windows on ARM (GTK and Ruby are MinGW builds; MSVC can't embed Ruby):
-
-```sh
-pacman -S --needed $MINGW_PACKAGE_PREFIX-{rust,gtk4,libadwaita,ruby,clang,pkgconf,ntldd,librsvg,imagemagick} git zip
-packaging/windows/build-msys2.sh                 # → target/windows/zchat/ and a .zip
-iscc /DArch=x64 packaging\windows\zchat.iss      # per-user installer (no admin)
-```
-
-The bundle carries the GTK DLLs, gdk-pixbuf loaders, compiled schemas, Adwaita icons and the Ruby standard library next to `bin/`. `scoop/zchat.json` and `winget/` manifests point at release assets (hashes to fill in on release). The client uses Windows' built-in OpenSSH (`ssh.exe`) to reach a core; "Set up core" needs a Unix server. A core on Windows listens on a per-user named pipe (owner-only DACL) and `zchat-core install` adds a logon task; serve/status/attach were run under Wine, `install` was not. No tray yet.
-
-## Not supported
-
-- **Haiku**: no GTK 4; tokio/mio do not support Haiku.
-- **Phones** (Android, iOS): not supported.

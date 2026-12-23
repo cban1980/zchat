@@ -1352,16 +1352,9 @@ impl CoreLink {
     }
 }
 
-/// "Monospace" is a fontconfig alias; Pango on macOS (CoreText) and
-/// Windows (DirectWrite) does not resolve it reliably.
+/// "Monospace" is fontconfig's alias for the system's monospace font.
 fn default_chat_font() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "Menlo 12"
-    } else if cfg!(windows) {
-        "Consolas 10"
-    } else {
-        "Monospace 11"
-    }
+    "Monospace 11"
 }
 
 /// Quote for a POSIX shell.

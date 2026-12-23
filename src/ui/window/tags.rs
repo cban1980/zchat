@@ -65,15 +65,6 @@ pub(in crate::ui) fn make_tags(buf: &gtk::TextBuffer, colors: &Colors) {
             .pixels_below_lines(10)
             .build(),
     );
-    table.add(
-        &gtk::TextTag::builder()
-            .name("readmarker")
-            .justification(gtk::Justification::Center)
-            .indent(0)
-            .scale(0.8)
-            .weight(700)
-            .build(),
-    );
     apply_tag_colors(buf, colors);
 }
 
@@ -126,9 +117,6 @@ pub(in crate::ui) fn apply_tag_colors(buf: &gtk::TextBuffer, c: &Colors) {
     if let Some(t) = get("daysep") {
         set_fg(&t, &c.timestamp);
     }
-    if let Some(t) = get("readmarker") {
-        set_fg(&t, &c.error);
-    }
     if let Some(t) = get("highlight") {
         set_bg(&t, &c.highlight_background);
         set_fg(&t, &c.highlight_foreground);
@@ -152,7 +140,7 @@ pub(in crate::ui) fn apply_tag_colors(buf: &gtk::TextBuffer, c: &Colors) {
                 Some(col) => set_fg(tag, col),
                 None => tag.set_property("foreground-set", false),
             }
-        } else if name.starts_with("url:") {
+        } else if name == "url" {
             set_fg(tag, &link);
         }
     });
@@ -173,14 +161,16 @@ pub(in crate::ui) fn lazy_tag(
     t
 }
 
-/// Remove per-link/nick/color tags that no longer cover any text.
+/// Remove per-nick/color tags that no longer cover any text. (Links share
+/// one "url" tag: GTK looks tags up in a list, so a tag per link made every
+/// insert slower as the scrollback filled.)
 /// Returns the number of tags left.
 pub(in crate::ui) fn prune_tags(text: &gtk::TextBuffer) -> i32 {
     let table = text.tag_table();
     let mut dead = Vec::new();
     table.foreach(|t| {
         let dynamic = t.name().is_some_and(|n| {
-            ["url:", "who:", "fg:", "bg:", "sf:"]
+            ["who:", "fg:", "bg:", "sf:"]
                 .iter()
                 .any(|p| n.starts_with(p))
         });

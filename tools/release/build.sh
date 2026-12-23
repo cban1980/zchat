@@ -6,19 +6,18 @@
 #
 #   tools/release/build.sh [options] VERSION|TAG [target...]
 #
-# targets (default: all):  cores tarball arch deb fedora suse apk void appimage flatpak
+# targets (default: all):  cores arch deb fedora suse
 # (extra: source = just the git archive of the tag, as dist/zchat-<ver>-source.tar.gz)
-# (tarball is the generic .tar.gz; every target needs the cores, built first
-# unless --reuse-cores)
+# (every package includes the cores, built first unless --reuse-cores)
 #
 # options:
 #   --dry-run       print the commands instead of running them
 #   --out DIR       output root (default: target/release-local)
-#   --cache DIR     persistent caches: cargo target for the cores, void-packages,
-#                   flatpak-builder (default: $XDG_CACHE_HOME/zchat-release)
+#   --cache DIR     persistent cache: cargo target for the cores
+#                   (default: $XDG_CACHE_HOME/zchat-release)
 #   --jobs N        package builds in parallel (default 3)
 #   --reuse-cores   keep the cores already in OUT/VERSION/work/cores
-#   --no-tests      skip `cargo test` in the tarball build
+#   --no-tests      skip the package builds' tests
 #   --no-verify     do not install and test the packages afterwards
 #
 # environment: ZIG_DIR (directory with the zig binary, for the cores).
@@ -51,7 +50,7 @@ while [ $# -gt 0 ]; do
 done
 [ $# -ge 1 ] || { echo "usage: build.sh [options] VERSION|TAG [target...]" >&2; exit 2; }
 TAG=v${1#v}; VER=${TAG#v}; shift
-ALL="cores tarball arch deb fedora suse apk void appimage flatpak"
+ALL="cores arch deb fedora suse"
 TARGETS=${*:-$ALL}
 for t in $TARGETS; do case " $ALL source " in *" $t "*) ;; *) echo "build.sh: unknown target $t (have: $ALL)" >&2; exit 2 ;; esac; done
 want() { case " $TARGETS " in *" $1 "*) return 0 ;; esac; return 1; }
@@ -88,23 +87,7 @@ run_cores() {
 run_deb() { inner deb deb.sh "$IMG_DEBIAN" sh; }
 run_fedora() { inner fedora rpm.sh "$IMG_FEDORA" sh -e DIST_TAG=; }
 run_suse() { inner suse rpm.sh "$IMG_TUMBLEWEED" bash -e DIST_TAG=.suse; }
-run_apk() { inner apk apk.sh "$IMG_ALPINE" sh; }
 run_arch() { inner arch arch.sh "$IMG_ARCH" bash; }
-run_appimage() { inner appimage appimage.sh "$IMG_DEBIAN" sh; }
-run_tarball() { inner tarball tarball.sh "$IMG_ARCH" bash; }
-run_void() {
-  # A throwaway copy of a void-packages clone (xbps-src writes into it).
-  if [ ! -d "$CACHE/void-packages/.git" ]; then
-    x mkdir -p "$CACHE" && x git clone -q --depth 1 https://github.com/void-linux/void-packages.git "$CACHE/void-packages"
-  fi
-  x rm -rf "$B/void-vp" && x cp -a "$CACHE/void-packages" "$B/void-vp"
-  inner void void.sh "$IMG_VOID" sh -v "$B/void-vp:/vp"
-}
-run_flatpak() {
-  x mkdir -p "$CACHE/flatpak"
-  inner flatpak flatpak.sh "$IMG_FLATPAK" bash --privileged -v "$CACHE/flatpak:/cache" \
-    -e "FLATPAK_CARGO_GEN_COMMIT=$FLATPAK_CARGO_GEN_COMMIT" -e "FLATPAK_CARGO_GEN_SHA256=$FLATPAK_CARGO_GEN_SHA256"
-}
 
 # The source: git archive of the tag (what the distro recipes build), the same
 # as a tarball, and a bare clone of the tag for the recipes that want git.
@@ -167,8 +150,6 @@ collect() {
     case $t in
       cores) ;;
       source) x cp "$W/zchat-$VER.tar.gz" "$B/dist/zchat-$VER-source.tar.gz" ;;
-      void) x cp "$B"/pkg/void/*.xbps "$B/dist/" ;;
-      tarball) x cp "$B"/pkg/tarball/*.tar.gz "$B/dist/" ;;
       *) x cp "$B/pkg/$t"/* "$B/dist/" ;;
     esac
   done

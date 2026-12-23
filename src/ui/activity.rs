@@ -1,6 +1,5 @@
 //! Activity bookkeeping that modern clients have and HexChat lacked:
 //!
-//! * the **read marker** — a "new messages" line where you left a buffer,
 //! * per-buffer **notification levels** (all / highlights only / muted),
 //! * the **smart filter** — joins, parts and quits of people who haven't
 //!   spoken recently are hidden (and a join is shown again if they talk),
@@ -12,7 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 use gtk::glib;
 use gtk::prelude::*;
 
-use super::window::{print, BufKind, Buffer, Part, Shared, State, GLOBAL, STATUS};
+use super::window::{print, BufKind, Part, Shared, State, GLOBAL, STATUS};
 use crate::config::Behavior;
 use crate::event::NetId;
 use crate::interface::{Interface, NotifyLevel};
@@ -99,70 +98,6 @@ pub(super) fn may_open_query(state: &Shared, net: NetId, from: &str) -> bool {
     }
     q.push_back(now);
     true
-}
-
-// =========================================================================
-// Read marker
-// =========================================================================
-
-/// Put the "new messages" line at the end of `b`'s text (moving it if it
-/// was elsewhere). Called right before the first unseen line is printed.
-pub(super) fn place_marker(b: &mut Buffer) {
-    let text = b.text.clone();
-    remove_marker(b);
-    let mut iter = text.end_iter();
-    let start = text.create_mark(None, &iter, true);
-    if text.char_count() > 0 {
-        super::window::newline(&text, &mut iter);
-    }
-    text.insert_with_tags_by_name(
-        &mut iter,
-        "──────────  new messages  ──────────",
-        &["readmarker"],
-    );
-    let end = text.create_mark(None, &text.end_iter(), true);
-    b.marker = Some((start, end));
-}
-
-pub(super) fn remove_marker(b: &mut Buffer) {
-    if let Some((s, e)) = b.marker.take() {
-        let text = &b.text;
-        if !s.is_deleted() && !e.is_deleted() {
-            let (mut a, mut z) = (text.iter_at_mark(&s), text.iter_at_mark(&e));
-            if a.offset() < z.offset() {
-                text.delete(&mut a, &mut z);
-            }
-        }
-        if !s.is_deleted() {
-            text.delete_mark(&s);
-        }
-        if !e.is_deleted() {
-            text.delete_mark(&e);
-        }
-    }
-}
-
-/// Scroll the view to the read marker of the current buffer, if it has one.
-pub(super) fn scroll_to_marker(state: &Shared) -> bool {
-    let st = state.borrow();
-    let Some((s, _)) = st.cur().and_then(|b| b.marker.clone()) else {
-        return false;
-    };
-    st.w.follow.set(false);
-    st.w.view.scroll_to_mark(&s, 0.0, true, 0.0, 0.3);
-    true
-}
-
-/// The window lost or got focus: lines arriving while it's in the
-/// background go below a read marker in the current buffer too.
-pub(super) fn window_focus_changed(state: &Shared, active: bool) {
-    let Ok(mut st) = state.try_borrow_mut() else {
-        return;
-    };
-    let cur = st.current.clone();
-    if let Some(b) = st.buffers.get_mut(&cur) {
-        b.marker_pending = !active;
-    }
 }
 
 // =========================================================================

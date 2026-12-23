@@ -86,12 +86,6 @@ fn chat_view_group(cfg: &Cfg) -> adw::PreferencesGroup {
     ));
     chat.add(&switch_row(
         cfg,
-        "Read marker",
-        Some("A “new messages” line where you left each buffer (Alt+M jumps to it)"),
-        g!(interface.show_read_marker),
-    ));
-    chat.add(&switch_row(
-        cfg,
         "Render mIRC formatting",
         Some("Show bold, colors, italics and underline; otherwise strip them"),
         g!(appearance.render_mirc_formatting),

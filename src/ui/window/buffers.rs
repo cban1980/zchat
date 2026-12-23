@@ -168,8 +168,6 @@ pub(in crate::ui) fn ensure_buffer(state: &Shared, net: NetId, name: &str, kind:
             highlights: 0,
             last_day: String::new(),
             joined: kind == BufKind::Channel,
-            marker: None,
-            marker_pending: false,
             spoke: HashMap::new(),
             history: Vec::new(),
             draft: String::new(),
@@ -278,7 +276,6 @@ pub(in crate::ui) fn switch_to_key(state: &Shared, k: &str) {
         let input = st.w.entry.text().to_string();
         if old != k {
             if let Some(ob) = st.buffers.get_mut(&old) {
-                ob.marker_pending = true;
                 if keep_drafts {
                     ob.draft = input;
                 }
@@ -290,7 +287,6 @@ pub(in crate::ui) fn switch_to_key(state: &Shared, k: &str) {
         b.unread = 0;
         b.highlights = 0;
         b.low = 0;
-        b.marker_pending = false;
         update_badge(b);
         let draft = (old != k && keep_drafts).then(|| std::mem::take(&mut b.draft));
         let text = b.text.clone();
@@ -473,7 +469,7 @@ pub(in crate::ui) fn refresh_theme(state: &Shared) {
     crate::ui::layout::update_status(state);
 }
 
-/// Clear every buffer's activity (unread, highlights, low) and read marker.
+/// Clear every buffer's activity (unread, highlights, low).
 pub(in crate::ui) fn mark_all_read(state: &Shared) {
     {
         let mut st = state.borrow_mut();
@@ -481,7 +477,6 @@ pub(in crate::ui) fn mark_all_read(state: &Shared) {
             b.unread = 0;
             b.highlights = 0;
             b.low = 0;
-            crate::ui::activity::remove_marker(b);
             update_badge(b);
         }
     }

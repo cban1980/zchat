@@ -134,7 +134,7 @@ SCENARIOS = {
         ("/buffer #test", None, 0.5),
         ("rb:1500.times { |i| Zchat.print(\"line #{i} \" + 'word ' * (i % 37), buffer: '#test') }; :ok", None, 1.0),
         ("/buffer #beta", None, 0.8),
-        # New lines from the server while away (they get an unread marker).
+        # New lines from the server while away.
         ("inject::alice!a@h PRIVMSG #test :while you were away 0 " + "word " * 0, None, 0.0),
         ("inject::alice!a@h PRIVMSG #test :while you were away 1 " + "word " * 1, None, 0.0),
         ("inject::alice!a@h PRIVMSG #test :while you were away 2 " + "word " * 2, None, 0.0),

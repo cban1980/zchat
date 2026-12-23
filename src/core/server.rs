@@ -1175,40 +1175,20 @@ pub async fn serve() -> Result<()> {
     Ok(())
 }
 
-/// SIGTERM/SIGINT (Unix) or Ctrl-C / console close / shutdown (Windows).
-/// `false` if no handler could be installed.
+/// SIGTERM/SIGINT. `false` if no handler could be installed.
 async fn shutdown_signal() -> bool {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{signal, SignalKind};
-        let (Ok(mut term), Ok(mut int)) = (
-            signal(SignalKind::terminate()),
-            signal(SignalKind::interrupt()),
-        ) else {
-            return false;
-        };
-        tokio::select! {
-            _ = term.recv() => {}
-            _ = int.recv() => {}
-        }
-        true
+    use tokio::signal::unix::{signal, SignalKind};
+    let (Ok(mut term), Ok(mut int)) = (
+        signal(SignalKind::terminate()),
+        signal(SignalKind::interrupt()),
+    ) else {
+        return false;
+    };
+    tokio::select! {
+        _ = term.recv() => {}
+        _ = int.recv() => {}
     }
-    #[cfg(windows)]
-    {
-        use tokio::signal::windows::{ctrl_break, ctrl_close, ctrl_shutdown};
-        let (Ok(mut brk), Ok(mut close), Ok(mut shut)) =
-            (ctrl_break(), ctrl_close(), ctrl_shutdown())
-        else {
-            return false;
-        };
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {}
-            _ = brk.recv() => {}
-            _ = close.recv() => {}
-            _ = shut.recv() => {}
-        }
-        true
-    }
+    true
 }
 
 async fn client_task<S: super::ipc::Conn>(id: u64, stream: S, actor: mpsc::UnboundedSender<Msg>) {
@@ -1447,7 +1427,6 @@ mod tests {
         assert!(parse_command("/msg nobody").is_none());
     }
 
-    #[cfg(unix)]
     #[test]
     fn config_and_state_files_are_private() {
         use std::os::unix::fs::PermissionsExt;

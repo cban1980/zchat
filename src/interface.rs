@@ -1,5 +1,5 @@
 //! `[interface]` settings: how the client looks and behaves on screen —
-//! chat view density and zoom, event filtering, read markers, input
+//! chat view density and zoom, event filtering, input
 //! helpers, notifications, the window, per-buffer preferences and command
 //! aliases. Only the desktop client uses these; the core ignores them.
 
@@ -80,8 +80,6 @@ pub struct Interface {
     pub emoji_size_percent: u32,
     /// Right-align nicks in the nick column (off: left-aligned).
     pub nick_align_right: bool,
-    /// A "new messages" line where you left off in each buffer.
-    pub show_read_marker: bool,
 
     // ---- events ----
     /// Hide joins, parts and quits of people who haven't spoken recently.
@@ -136,7 +134,6 @@ impl Default for Interface {
             zoom_percent: 100,
             emoji_size_percent: 120,
             nick_align_right: true,
-            show_read_marker: true,
             smart_filter: false,
             smart_filter_minutes: 10,
             collapse_netsplits: true,
