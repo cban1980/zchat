@@ -200,6 +200,88 @@ class TestCoreBasics(CoreTestBase):
         self.net.wait_sent(r"^PRIVMSG NickServ :identify sekrit$")
         self.net.wait_sent(r"^PRIVMSG ChanServ :hi$")
 
+class TestBouncerClients(CoreTestBase):
+    def test_two_clients_both_get_events_and_backlog_survives_one_leaving(self):
+        self.start_and_join()
+        a = self.attach()
+        a.welcome()
+        b = self.attach()
+        b.welcome()
+        a.backlog_done()
+        b.backlog_done()
+        self.net.user_msg("alice", "#test", "to everyone")
+        for c in (a, b):
+            c.wait_event("Privmsg", lambda p: p["text"] == "to everyone")
+        a.close()
+        self.clients.remove(a)
+        self.net.user_msg("alice", "#test", "after a left")
+        b.wait_event("Privmsg", lambda p: p["text"] == "after a left")
+        # A third client attaching later replays both from the backlog.
+        d = self.attach(backlog=100)
+        d.backlog_done()
+        texts = [ev["Privmsg"]["text"] for _, ev in d.events("Privmsg", t="Backlog")]
+        self.assertEqual([t for t in texts if t in ("to everyone", "after a left")],
+                         ["to everyone", "after a left"])
+
+    def test_reattach_snapshot_has_channels_with_members(self):
+        self.start_and_join()
+        a = self.attach()
+        a.welcome()
+        a.close()
+        self.clients.remove(a)
+        b = self.attach()
+        w = b.welcome()
+        self.assertEqual(len(w["nets"]), 1)
+        # The snapshot is rebuilt from live state, not from the first attach.
+        self.net.user_join("dave", "#test")
+        b.backlog_done()
+        b.wait_event("Join", timeout=5)
+
+    def test_disconnect_sticks_across_core_restart(self):
+        self.net_extra = {"autoconnect": False}
+        self.setUp_again()
+        self.core.start()
+        c = self.attach()
+        w = c.welcome()
+        params = {"network": w["networks"][0], "server_index": 0, "nick": "zq", "alt_nicks": [],
+                  "username": "zqu", "realname": "Zed Q", "quit_message": "bye"}
+        c.cmd(7, {"Connect": params})
+        self.net.wait_registered()
+        m = self.net.mark()
+        c.cmd(7, "Disconnect")
+        self.net.wait_sent(r"^QUIT", since=m)
+        c.close()
+        self.clients.remove(c)
+        self.core.stop()
+        m = self.net.mark()
+        self.core.start()
+        d = self.attach()
+        d.welcome()
+        self.net.assert_not_sent(r"^NICK", within=2.0, since=m)
+
+    def test_core_sync_removing_the_network_keeps_the_live_connection(self):
+        self.start_and_join()
+        c = self.attach()
+        nid = c.welcome()["nets"][0]["id"]
+        ident = {"nick": "zq", "alt_nicks": [], "username": "zqu", "realname": "Zed Q",
+                 "quit_message": "q", "part_message": "p", "away_message": "a"}
+        m = self.net.mark()
+        c.cmd(0, {"CoreSync": {"identity": ident, "networks": [], "behavior": None}})
+        wait_until(lambda: "[[networks]]" not in self.core.config_path.read_text(),
+                   what="config rewritten without networks")
+        # The running session is not killed, and still works.
+        c.cmd(nid, {"Privmsg": {"target": "#test", "text": "still here"}})
+        self.net.wait_sent(r"^PRIVMSG #test :still here$", since=m)
+        # But a restart does not bring it back.
+        c.close()
+        self.clients.remove(c)
+        self.core.stop()
+        m = self.net.mark()
+        self.core.start()
+        time.sleep(1.5)
+        self.net.assert_not_sent(r"^NICK", within=1.0, since=m)
+
+
 class TestAwayOnDetach(CoreTestBase):
     def test_away_cycle(self):
         self.start_and_join()

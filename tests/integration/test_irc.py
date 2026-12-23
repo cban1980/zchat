@@ -49,11 +49,12 @@ class IrcBase(unittest.TestCase):
         kw.setdefault("channels", CHANS)
         return self.irc.add_network(name, list(listen), **kw)
 
-    def run_core(self, networks, identity=IDENT, behavior=None):
+    def run_core(self, networks, identity=IDENT, behavior=None, identd_port=0):
         behavior = behavior or {"away_on_detach": False}
         self.irc.start()
         nets = [n(self) if callable(n) else n for n in networks]
-        self.core = CoreProcess(self.sb, config_toml(identity=identity, behavior=behavior, networks=nets))
+        self.core = CoreProcess(self.sb, config_toml(identity=identity, behavior=behavior, networks=nets,
+                                                     identd_port=identd_port))
         self.core.start()
         return self.core
 
@@ -445,6 +446,137 @@ class TestChannelInfo(IrcBase):
             c.cmd(nid, {"Privmsg": {"target": "#test", "text": f"flood {i}"}})
         self.net.wait_sent(r"^PRIVMSG #test :flood 7$", timeout=10)
         self.assertGreater(time.time() - t0, 1.0, "8 lines with burst 3 / 300 ms went out too fast")
+
+
+def free_port() -> int:
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+def port_open(port: int) -> bool:
+    with socket.socket() as s:
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def ident_query(port: int, ours: int, theirs: int, timeout=5.0) -> str:
+    """Ask the identd on localhost, as the IRC server would."""
+    with socket.create_connection(("127.0.0.1", port), timeout=timeout) as s:
+        s.sendall(f"{ours}, {theirs}\r\n".encode())
+        buf = b""
+        while not buf.endswith(b"\n"):
+            d = s.recv(512)
+            if not d:
+                break
+            buf += d
+    return buf.decode().strip()
+
+
+class TestIdentd(IrcBase):
+    def test_answers_for_the_cores_connection_then_forgets_it(self):
+        self.net = self.network()
+        port = free_port()
+        self.run_core([lambda t: fake_network("alpha", self.net.ports[0], autojoin=["#test"])],
+                      identd_port=port)
+        conn = self.net.wait_registered()
+        ours, theirs = conn.addr[1], self.net.ports[0]
+        # The identd comes up a moment after the core: retry the connect only.
+        wait_until(lambda: port_open(port), what="identd listening")
+        self.assertEqual(ident_query(port, ours, theirs), f"{ours}, {theirs} : USERID : UNIX : zqu")
+        # Other ports, and nonsense, are not answered with a user.
+        self.assertIn("NO-USER", ident_query(port, ours + 1, theirs))
+        self.assertIn("NO-USER", ident_query(port, ours, theirs + 1))
+        self.assertIn("INVALID-PORT", ident_query(port, 0, theirs))
+        # Once the connection is gone, so is the answer.
+        c = self.attach()
+        nid = c.welcome()["nets"][0]["id"]
+        c.cmd(nid, "Disconnect")
+        wait_until(lambda: "NO-USER" in ident_query(port, ours, theirs), what="connection forgotten")
+
+    def test_each_failover_connection_is_registered_by_its_own_ports(self):
+        self.net = self.network()
+        port = free_port()
+        self.run_core([lambda t: fake_network("alpha", self.net.ports[0], auto_reconnect=True,
+                                              reconnect_delay_secs=1)], identd_port=port)
+        first = self.net.wait_registered()
+        ours1 = first.addr[1]
+        wait_until(lambda: port_open(port), what="identd listening")
+        m = self.net.mark()
+        self.net.drop_clients()
+        self.net.wait_sent(r"^NICK zq", since=m, timeout=15)
+        wait_until(lambda: [c for c in self.net.registered_clients() if c.addr[1] != ours1],
+                   what="second connection")
+        ours2 = [c for c in self.net.registered_clients() if c.addr[1] != ours1][0].addr[1]
+        wait_until(lambda: "USERID" in ident_query(port, ours2, self.net.ports[0]), what="new connection known")
+        self.assertIn("NO-USER", ident_query(port, ours1, self.net.ports[0]))
+
+
+class TestFailover(IrcBase):
+    def test_dead_server_then_next_in_list(self):
+        self.net = self.network()
+        dead = free_port()
+        def cfg(t):
+            n = fake_network("alpha", self.net.ports[0], autojoin=["#test"], auto_reconnect=True,
+                             reconnect_delay_secs=1)
+            n["servers"] = [{"host": "127.0.0.1", "port": dead, "tls": False},
+                            {"host": "127.0.0.1", "port": self.net.ports[0], "tls": False}]
+            return n
+        self.run_core([cfg])
+        self.net.wait_registered()
+        self.net.wait_sent(r"^JOIN #test", timeout=10)
+
+    def test_lost_connection_moves_to_the_other_server(self):
+        a = self.irc.add_network("alpha", [("127.0.0.1", 0, False)], channels=CHANS)
+        b = self.irc.add_network("beta", [("127.0.0.1", 0, False)], channels=CHANS)
+        def cfg(t):
+            n = fake_network("multi", a.ports[0], autojoin=["#test"], auto_reconnect=True,
+                             reconnect_delay_secs=1)
+            n["servers"] = [{"host": "127.0.0.1", "port": a.ports[0], "tls": False},
+                            {"host": "127.0.0.1", "port": b.ports[0], "tls": False}]
+            return n
+        self.run_core([cfg])
+        a.wait_registered()
+        a.drop_clients()
+        b.wait_registered(timeout=15)
+        b.wait_sent(r"^JOIN #test", timeout=10)
+
+    def test_gives_up_after_max_attempts(self):
+        self.net = self.network()
+        dead = free_port()
+        def cfg(t):
+            n = fake_network("alpha", dead, auto_reconnect=True, reconnect_delay_secs=1,
+                             reconnect_max_attempts=2)
+            return n
+        self.run_core([cfg])
+        c = self.attach()
+        c.welcome()
+        time.sleep(4.5)
+        n = len(c.events("Disconnected"))
+        time.sleep(2.5)
+        self.assertEqual(len(c.events("Disconnected")), n, "kept retrying past reconnect_max_attempts")
+        self.assertEqual(self.net.registered_clients(), [])
+
+
+class TestPresetNetworks(IrcBase):
+    def test_preset_shaped_network_autojoins_its_channels(self):
+        # IRCnet's shape: several servers (the first ones unreachable), plain
+        # port, two autojoin channels.
+        chans = CHANS + [{"name": "#isp", "topic": "", "members": ["carol"]}]
+        self.net = self.network(channels=chans)
+        dead = free_port()
+        def cfg(t):
+            n = fake_network("IRCnet", self.net.ports[0], autojoin=["#test", "#isp"],
+                             auto_reconnect=True, reconnect_delay_secs=1)
+            n["servers"] = [{"host": "127.0.0.1", "port": dead, "tls": False},
+                            {"host": "127.0.0.1", "port": dead, "tls": False},
+                            {"host": "127.0.0.1", "port": self.net.ports[0], "tls": False}]
+            return n
+        self.run_core([cfg])
+        self.net.wait_registered(timeout=15)
+        # One JOIN for the whole autojoin list.
+        self.net.wait_sent(r"^JOIN #test,#isp\b", timeout=10)
 
 
 class TestModernFeatures(IrcBase):
