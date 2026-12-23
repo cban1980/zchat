@@ -23,7 +23,7 @@
 %{!?_metainfodir:%global _metainfodir %{_datadir}/metainfo}
 
 Name:           zchat
-Version:        0.2.6
+Version:        0.2.7
 Release:        1%{?dist}
 Summary:        XChat/HexChat-style IRC client with Ruby scripting
 License:        GPL-2.0-or-later
@@ -142,6 +142,11 @@ cargo test --release --offline --locked --no-default-features --lib
 %{_unitdir}/zchat-core@.service
 
 %changelog
+* Wed Dec 23 2026 cban1980 - 0.2.7-1
+- The chat view keeps following new lines after scrolls that never moved it
+- Remove the "new messages" read marker
+- Faster printing with long scrollback; Linux-only cleanup
+
 * Wed Dec 23 2026 cban1980 - 0.2.6-1
 - Link handlers: open chosen sites' links with an app (YouTube in mpv, Spotify in Spotify)
 
