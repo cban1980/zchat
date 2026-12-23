@@ -702,10 +702,10 @@ module Zchat
       true
     end
 
-    # Returns true if any handler asked to :eat the event.
     # Does any script handle `event`? (Lets zchat skip work nobody wants.)
     def __has_handlers(event) = @handlers.key?(event.to_sym) && !@handlers[event.to_sym].empty?
 
+    # Returns true if any handler asked to :eat the event.
     def __dispatch(event, data)
       event = event.to_sym
       data[:event] = event
