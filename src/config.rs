@@ -1761,6 +1761,57 @@ mod tests {
     }
 
     #[test]
+    fn preset_list_is_sane() {
+        let p = preset_networks();
+        let mut names: Vec<_> = p.iter().map(|n| n.name.to_lowercase()).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), p.len(), "preset names are unique");
+        for n in &p {
+            assert!(!n.servers.is_empty(), "{} has servers", n.name);
+            assert!(n.servers.iter().all(|s| !s.host.is_empty() && s.port != 0));
+            assert!(
+                n.autojoin.iter().all(|c| c.starts_with('#')),
+                "{}: autojoin entries are channels",
+                n.name
+            );
+        }
+        // Presets survive a trip through the config file unchanged.
+        let cfg = Config {
+            networks: p,
+            ..Config::default()
+        };
+        let back: Config = toml::from_str(&toml::to_string_pretty(&cfg).unwrap()).unwrap();
+        assert_eq!(cfg.networks, back.networks);
+    }
+
+    #[test]
+    fn adding_a_preset_twice_does_not_duplicate() {
+        let mut c = Config {
+            networks: vec![],
+            ..Config::default()
+        };
+        assert_eq!(c.add_preset("EFnet"), Some(0));
+        assert_eq!(c.add_preset("efnet"), Some(0));
+        assert_eq!(c.add_preset("DALnet"), Some(1));
+        assert_eq!(c.add_preset("DALnet"), Some(1));
+        assert_eq!(c.networks.len(), 2);
+        // The added network is a copy: editing it leaves the preset alone.
+        c.networks[0].autojoin.clear();
+        assert!(!preset_networks()[1].autojoin.is_empty());
+    }
+
+    #[test]
+    fn old_configs_get_the_identd_defaults() {
+        // A config from before the built-in identd has no [identd] table.
+        let c: Config = toml::from_str("[identity]\nnick = \"x\"\n").unwrap();
+        assert_eq!(c.identd, Identd::default());
+        assert!(c.identd.enabled && c.identd.port == 113);
+        let c: Config = toml::from_str("[identd]\nenabled = false\n").unwrap();
+        assert!(!c.identd.enabled && c.identd.port == 113);
+    }
+
+    #[test]
     fn default_roundtrips_through_toml() {
         let cfg = Config::default();
         let s = toml::to_string_pretty(&cfg).unwrap();

@@ -71,14 +71,14 @@ def network_toml(net: dict) -> str:
     return "\n".join(out) + "\n"
 
 
-def config_toml(identity=None, behavior=None, networks=(), extra="") -> str:
+def config_toml(identity=None, behavior=None, networks=(), extra="", identd_port=0) -> str:
     parts = []
     if identity:
         parts.append("[identity]\n" + "".join(f"{k} = {toml_value(v)}\n" for k, v in identity.items()))
     if behavior:
         parts.append("[behavior]\n" + "".join(f"{k} = {toml_value(v)}\n" for k, v in behavior.items()))
-    # Port 113 needs permission; identd has its own unit and smoke tests.
-    parts.append("[identd]\nenabled = false\n")
+    # Port 113 needs permission: off unless a test asks for an unprivileged port.
+    parts.append(f"[identd]\nenabled = {toml_value(identd_port > 0)}\nport = {identd_port or 113}\n")
     if extra:
         parts.append(extra)
     parts += [network_toml(n) for n in networks]
