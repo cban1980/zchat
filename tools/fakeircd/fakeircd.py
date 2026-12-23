@@ -981,7 +981,7 @@ class Network:
     def cmd_CHATHISTORY(self, c, p, tags):
         if len(p) < 2:
             return
-        sub, target = p[0].upper(), p[1]
+        target = p[1]
         ch = self.channels.get(target.lower())
         ref = f"hist{int(time.time() * 1000) % 100000}"
         c.send(f":{SERVER_NAME} BATCH +{ref} chathistory {target}")
