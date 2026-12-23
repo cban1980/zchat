@@ -129,11 +129,11 @@ A new configuration starts with three networks, IRCnet first as the default:
 
 | Network | Servers (tried in order) | Joins |
 |---|---|---|
-| IRCnet | irc.swepipe.net, irc.swipnet.se (Sweden), open.ircnet.net — port 6667 | #linux.se, #isp |
-| EFnet | irc.swepipe.se, irc.du.se (Sweden), irc.efnet.org — port 6667 | #gunnit, #slayradio |
+| IRCnet | ircnet.tngnet.nl, ssl.irc.atw-inter.net (TLS, 6697), open.ircnet.net, irc.swepipe.net, irc.swipnet.se (6667) | #linux.se, #isp |
+| EFnet | irc.swepipe.se (Sweden), irc.homelien.no, irc.underworld.no (Norway), efnet.deic.eu (Denmark), irc.efnet.org — port 6667 | #gunnit, #slayradio |
 | DALnet | irc.dal.net:6697 (TLS) | |
 
-The Swedish IRCnet and EFnet servers use plain port 6667 because their TLS certificates are self-signed or name another host; switch a server to TLS with **TOFU** verification in its network settings if you want encryption. Existing configurations are not changed: add a preset with the list button next to **+** in the Network List. A network of the same name without servers gets the preset's servers; one with servers is left alone.
+These are servers that let in clients from Sweden. Several IRCnet servers refuse plaintext clients without ident (irc.swepipe.net, irc.atw-inter.net); with the [ident server](#ident-server) reachable on port 113 they work too, and every server logs you in faster (servers wait about 30 s for an ident answer that never comes). IRCnet also limits connections per IP address across the whole network, so a bouncer and a client at the same address count together. The EFnet servers use plain port 6667 because their TLS certificates are self-signed; switch a server to TLS with **TOFU** verification in its network settings if you want encryption. Existing configurations are not changed: add a preset with the **Presets** button next to **+** in the Network List. A network of the same name without servers gets the preset's servers; one with servers is left alone.
 
 ### Ident server
 

@@ -1367,18 +1367,28 @@ impl Default for Identd {
 }
 
 /// The networks a new configuration starts with, and the presets in the
-/// Network List: IRCnet and EFnet with their Swedish servers first (plain
-/// port 6667: their TLS certificates are self-signed or don't match), then
-/// the network's own address; DALnet over TLS.
+/// Network List. Tried in order; checked from a Swedish connection without
+/// ident (2026-12-23), which several IRCnet/EFnet servers refuse.
+///
+/// - IRCnet: TLS servers with valid certificates first, then plain ones;
+///   irc.swepipe.net (Stockholm) lets in plaintext clients only with ident,
+///   irc.swipnet.se (Tele2) is a Swedish fallback.
+/// - EFnet: Swedish, Norwegian and Danish servers on port 6667 (their TLS
+///   certificates are self-signed), then the round robin. irc.du.se refuses
+///   clients from outside its own network.
+/// - DALnet over TLS.
 pub fn preset_networks() -> Vec<Network> {
     let plain = |h: &str| ServerAddr::new(h, 6667, false);
+    let tls = |h: &str| ServerAddr::new(h, 6697, true);
     vec![
         Network {
             name: "IRCnet".into(),
             servers: vec![
+                tls("ircnet.tngnet.nl"),
+                tls("ssl.irc.atw-inter.net"),
+                plain("open.ircnet.net"),
                 plain("irc.swepipe.net"),
                 plain("irc.swipnet.se"),
-                plain("open.ircnet.net"),
             ],
             autojoin: vec!["#linux.se".into(), "#isp".into()],
             ..Network::default()
@@ -1387,7 +1397,9 @@ pub fn preset_networks() -> Vec<Network> {
             name: "EFnet".into(),
             servers: vec![
                 plain("irc.swepipe.se"),
-                plain("irc.du.se"),
+                plain("irc.homelien.no"),
+                plain("irc.underworld.no"),
+                plain("efnet.deic.eu"),
                 plain("irc.efnet.org"),
             ],
             autojoin: vec!["#gunnit".into(), "#slayradio".into()],
