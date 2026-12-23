@@ -160,6 +160,35 @@ check("set bool from UI", Zchat.__set_option("conf", "on", "false") && Zchat.con
 check("on_change", $changes == [["count", 7], ["on", false]])
 check("persisted", JSON.parse(File.read(HOST["settings_path"]))["conf"] == { "count" => 7, "on" => false })
 check("settings file private", (File.stat(HOST["settings_path"]).mode & 0o077).zero?)
+
+# ---- password options, open_settings, raw(network:) ---------------------------
+script("secret", <<~'RUBY')
+  Zchat.config.declare(:pw, "", "Password", type: :password)
+  Zchat.command("prefs2") { Zchat.open_settings }
+RUBY
+check("password option", Zchat.__options("secret").first[0, 3] == ["pw", "password", ""])
+check("set password from UI", Zchat.__set_option("secret", "pw", "s3cret") && Zchat.config("secret")[:pw] == "s3cret")
+Zchat.__run_command("prefs2", "")
+check("open_settings", emitted("act").last == ["act", "script_settings", "secret"])
+Zchat.raw("PING x", network: "libera")
+check("raw to a network", emitted("send_raw").last == ["send_raw", 1, "PING x"])
+check("raw to an unknown network raises", (Zchat.raw("PING", network: "nope") rescue :raised) == :raised)
+
+# ---- the bundled dalnet script: founder identify once NickServ accepts ---------
+check("dalnet loads", Zchat.__load(File.join(ROOT, "data/scripts/dalnet.rb")).nil?)
+Zchat.config("dalnet")[:networks] = "libera"
+Zchat.config("dalnet")[:channel_passwords] = "#mine=founderpw"
+EMITS.clear
+accepted = { from: "NickServ", mask: "NickServ!s@dal.net", target: "me", network: "libera",
+             text: "Password accepted - you are now recognized." }
+check("dalnet eats services notices", Zchat.__dispatch("notice", accepted) == true)
+check("dalnet founder identify",
+      emitted("send_raw").include?(["send_raw", 1, "PRIVMSG ChanServ@services.dal.net :IDENTIFY #mine founderpw"]))
+check("dalnet never prints a password", emitted("print").none? { |e| e.join(" ").include?("founderpw") })
+EMITS.clear
+check("dalnet leaves other networks alone", Zchat.__dispatch("notice", accepted.merge(network: "other")) == false)
+check("dalnet sent nothing there", emitted("send_raw").empty?)
+Zchat.__unload("dalnet")
 Zchat.instance_variable_set(:@settings_data, nil) # re-read from disk
 check("reloaded from disk", Zchat.config("conf")[:count] == 7)
 check("reset", Zchat.config("conf").reset(:count) == 3)

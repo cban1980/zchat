@@ -364,6 +364,36 @@ pub(in crate::ui) fn open_network(ctx: &Rc<NetCtx>, idx: usize) {
     auth.add(&password_row(cfg, "SASL password", nf!(idx, sasl_password)));
     prefs.add(&auth);
 
+    // NickServ (for networks without SASL, such as DALnet)
+    let ns = group(
+        "NickServ",
+        Some("Identify after connecting and whenever NickServ asks. Through the bouncer this keeps working while zchat is closed."),
+    );
+    ns.add(&password_row(
+        cfg,
+        "NickServ password",
+        nf!(idx, nickserv_password),
+    ));
+    ns.add(&text_row(
+        cfg,
+        "Service",
+        Some("Who gets IDENTIFY: NickServ, or a full address like NickServ@services.dal.net (used on DALnet automatically)"),
+        nf!(idx, nickserv_service),
+    ));
+    ns.add(&text_row(
+        cfg,
+        "Registered nick",
+        Some("Empty: the nick you connect with"),
+        nf!(idx, nickserv_nick),
+    ));
+    ns.add(&switch_row(
+        cfg,
+        "Take the nick back",
+        Some("GHOST (or RELEASE) whoever has your registered nick, then switch to it"),
+        nf!(idx, nickserv_reclaim),
+    ));
+    prefs.add(&ns);
+
     // Connection
     let conn = group("Connection", None);
     conn.add(&text_row(

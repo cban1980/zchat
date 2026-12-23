@@ -39,6 +39,12 @@ const BUILTIN_CAPS: &[&str] = &[
 ];
 /// PING interval for lag measurement (also the keepalive).
 const LAG_INTERVAL: Duration = Duration::from_secs(30);
+/// NickServ: the least time between two IDENTIFYs we weren't asked to force.
+const NS_IDENTIFY_GAP: Duration = Duration::from_secs(20);
+/// NickServ: after taking the nick back, the least time between IDENTIFYs.
+const NS_NICK_IDENTIFY_GAP: Duration = Duration::from_secs(5);
+/// NickServ: how long to wait for GHOST/RELEASE before sending NICK anyway.
+const NS_RECLAIM_WAIT: Duration = Duration::from_secs(3);
 /// Poll interval for the ISON notify fallback.
 const ISON_INTERVAL: Duration = Duration::from_secs(60);
 /// Give up waiting for CAP/SASL replies and finish registration after this.
@@ -148,6 +154,11 @@ pub struct Session {
     sts_upgraded: bool,
     /// We already answered the server's `AUTHENTICATE +`.
     sasl_answered: bool,
+    /// NickServ: when we last sent IDENTIFY, whether it was accepted, and
+    /// when to send NICK after a GHOST/RELEASE.
+    ns_last_identify: Option<Instant>,
+    ns_identified: bool,
+    ns_reclaim_at: Option<Instant>,
     /// Our JOINs whose NAMES we're counting (casefolded → members).
     joining: HashMap<String, usize>,
     /// Channels with our own WHO in flight (casefolded).
@@ -202,6 +213,9 @@ impl Session {
             ctcp_replies: VecDeque::new(),
             sts_upgraded: mem.sts_upgraded,
             sasl_answered: false,
+            ns_last_identify: None,
+            ns_identified: false,
+            ns_reclaim_at: None,
             joining: HashMap::new(),
             who_pending: VecDeque::new(),
             ison_pending: 0,
@@ -278,6 +292,13 @@ impl Session {
                 self.end_cap();
             }
             return;
+        }
+        if self.ns_reclaim_at.is_some_and(|t| now >= t) {
+            self.ns_reclaim_at = None;
+            let want = self.ns_nick();
+            if !self.is_me(&want) {
+                self.out_queue.push(format!("NICK {want}"));
+            }
         }
         match &self.lag_ping {
             Some((_, sent)) => {
@@ -381,6 +402,18 @@ impl Session {
             other => {
                 if let Some(line) = other.to_line() {
                     remember_join_keys(&line, mem);
+                    // A raw PRIVMSG/NOTICE (scripts' Zchat.raw, /quote) is
+                    // ours too: don't show the server's echo of it, which
+                    // would open a query with whatever it said (a script
+                    // identifying to NickServ@services.dal.net, say).
+                    if self.has_cap("echo-message") {
+                        if let Some(m) = IrcMessage::parse(&line) {
+                            let verb = m.command.to_ascii_uppercase();
+                            if (verb == "PRIVMSG" || verb == "NOTICE") && m.params.len() >= 2 {
+                                self.remember_echo(&m.params[0], &m.params[1]);
+                            }
+                        }
+                    }
                     self.out_queue.push(line);
                 }
             }
@@ -405,20 +438,184 @@ impl Session {
         }
         for (line, body) in message_lines(verb, target, text, codec) {
             if echo {
-                if self.echoes.len() >= ECHO_CAP {
-                    self.echoes.pop_front();
-                }
-                let target = self.fold(target);
-                self.echoes.push_back(Echo {
-                    at: Instant::now(),
-                    target,
-                    text: body,
-                });
+                self.remember_echo(target, &body);
             }
             // CTCP replies are already rate-limited above; they go with the
             // user's lines so a PING reply isn't held behind WHO/CHATHISTORY.
             self.out_queue.push(line);
         }
+    }
+
+    // ---- NickServ ---------------------------------------------------------
+
+    fn ns_password(&self) -> Option<String> {
+        self.params
+            .network
+            .nickserv_password
+            .clone()
+            .filter(|p| !p.trim().is_empty())
+    }
+
+    /// The registered nick: `nickserv_nick`, else the nick we were given.
+    fn ns_nick(&self) -> String {
+        let n = self.params.network.nickserv_nick.trim();
+        if n.is_empty() {
+            self.params.nick.clone()
+        } else {
+            n.to_string()
+        }
+    }
+
+    /// Where IDENTIFY goes. On DALnet a plain "NickServ" becomes the full
+    /// services address, which only the real services receive.
+    fn ns_service(&self) -> String {
+        let s = self.params.network.nickserv_service.trim();
+        let s = if s.is_empty() { "NickServ" } else { s };
+        let dalnet = self.params.network.name.eq_ignore_ascii_case("DALnet")
+            || self
+                .params
+                .server()
+                .host
+                .to_ascii_lowercase()
+                .ends_with("dal.net");
+        if dalnet && s.eq_ignore_ascii_case("NickServ") {
+            "NickServ@services.dal.net".into()
+        } else {
+            s.to_string()
+        }
+    }
+
+    /// Is `nick` the NickServ we talk to (its nick, without any @server)?
+    fn ns_is_service(&self, nick: &str) -> bool {
+        let s = self.ns_service();
+        let name = s.split('@').next().unwrap_or("");
+        !name.is_empty() && self.isupport.casefold(nick) == self.isupport.casefold(name)
+    }
+
+    fn ns_send(&mut self, text: String) {
+        let target = self.ns_service();
+        if self.has_cap("echo-message") {
+            self.remember_echo(&target, &text);
+        }
+        self.out_queue.push(format!("PRIVMSG {target} :{text}"));
+    }
+
+    /// Send IDENTIFY, at most every 20 s unless `force`.
+    fn ns_identify(&mut self, force: bool) {
+        let Some(pw) = self.ns_password() else { return };
+        let now = Instant::now();
+        if !force
+            && self
+                .ns_last_identify
+                .is_some_and(|t| now.duration_since(t) < NS_IDENTIFY_GAP)
+        {
+            return;
+        }
+        self.ns_last_identify = Some(now);
+        let nick = self.ns_nick();
+        self.ns_send(format!("IDENTIFY {nick} {pw}"));
+    }
+
+    /// Take the registered nick back: GHOST (or RELEASE), then NICK.
+    fn ns_reclaim(&mut self, held: bool) {
+        let Some(pw) = self.ns_password() else { return };
+        let want = self.ns_nick();
+        if !self.params.network.nickserv_reclaim || self.is_me(&want) {
+            return;
+        }
+        let verb = if held { "RELEASE" } else { "GHOST" };
+        self.ns_send(format!("{verb} {want} {pw}"));
+        self.ns_reclaim_at = Some(Instant::now() + NS_RECLAIM_WAIT);
+    }
+
+    fn ns_registered(&mut self) {
+        if self.ns_password().is_none() {
+            return;
+        }
+        if self.is_me(&self.ns_nick()) {
+            self.ns_identify(true);
+        } else {
+            self.ns_reclaim(false);
+        }
+    }
+
+    fn ns_nick_changed(&mut self) {
+        if self.ns_password().is_some() && self.is_me(&self.ns_nick()) && !self.ns_identified {
+            self.ns_reclaim_at = None;
+            // Several NICKs can be in flight (reclaim, keep-nick): one IDENTIFY.
+            let recent = self
+                .ns_last_identify
+                .is_some_and(|t| t.elapsed() < NS_NICK_IDENTIFY_GAP);
+            if !recent {
+                self.ns_identify(true);
+            }
+        }
+    }
+
+    /// React to what NickServ tells us. Faked notices are harmless: replies
+    /// only go to `ns_service`.
+    fn ns_notice(&mut self, from: &str, text: &str) {
+        if self.ns_password().is_none() || !self.ns_is_service(from) {
+            return;
+        }
+        let t = crate::format::strip(text).to_lowercase();
+        let has = |words: &[&str]| words.iter().any(|w| t.contains(w));
+        if has(&[
+            "password accepted",
+            "you are now identified",
+            "you are now recognized",
+            "you have identified",
+            "you are now logged in",
+        ]) {
+            self.ns_identified = true;
+            self.ns_reclaim_at = None;
+        } else if has(&[
+            "incorrect password",
+            "invalid password",
+            "password incorrect",
+            "wrong password",
+        ]) {
+            self.ns_identified = false;
+        } else if has(&["held by a services enforcer", "is being held"]) {
+            self.ns_reclaim(true);
+        } else if has(&[
+            "has been ghosted",
+            "ghost with your nick",
+            "has been killed",
+            "has been released",
+            "nick released",
+        ]) {
+            let want = self.ns_nick();
+            if !self.is_me(&want) {
+                self.ns_reclaim_at = None;
+                self.out_queue.push(format!("NICK {want}"));
+            }
+        } else if has(&[
+            "owned by someone else",
+            "registered and protected",
+            "is a registered nick",
+            "please identify",
+            "if this is your nick",
+            "identify yourself",
+            "please choose a different nick",
+        ]) && self.is_me(&self.ns_nick())
+            && !self.ns_identified
+        {
+            self.ns_identify(false);
+        }
+    }
+
+    /// Remember a message we sent so the server's echo of it is dropped.
+    fn remember_echo(&mut self, target: &str, text: &str) {
+        if self.echoes.len() >= ECHO_CAP {
+            self.echoes.pop_front();
+        }
+        let target = self.fold(target);
+        self.echoes.push_back(Echo {
+            at: Instant::now(),
+            target,
+            text: text.to_string(),
+        });
     }
 
     /// Is this own message the echo of one we sent (then drop it)?
@@ -547,6 +744,7 @@ impl Session {
                 }
                 let delay = Duration::from_secs(net.autojoin_delay_secs);
                 self.ready_at = Some(Instant::now() + delay.max(READY_FALLBACK));
+                self.ns_registered();
             }
             "005" => {
                 let n = msg.params.len();
@@ -567,7 +765,17 @@ impl Session {
             }
             "NICK" => {
                 if msg.source_nick().is_some_and(|n| self.is_me(n)) && !p(0).is_empty() {
+                    let changed = !self.is_me(p(0));
                     self.nick = p(0).to_string();
+                    if changed {
+                        self.ns_nick_changed();
+                    }
+                }
+            }
+            "NOTICE" if self.registered && self.is_me(p(0)) => {
+                if let Some(from) = msg.source_nick() {
+                    let text = msg.last_param().unwrap_or("").to_string();
+                    self.ns_notice(from, &text);
                 }
             }
             "JOIN" => {
@@ -1761,6 +1969,147 @@ mod tests {
         );
         assert_eq!(s.events.len(), 1);
         assert!(matches!(&s.events[0], AppEvent::Privmsg { text, .. } if text == "from my phone"));
+    }
+
+    fn ns_net(name: &str) -> Network {
+        Network {
+            name: name.into(),
+            nickserv_password: Some("pw".into()),
+            ..Network::default()
+        }
+    }
+
+    fn sent(s: &Session) -> Vec<String> {
+        s.out_now.iter().chain(&s.out_queue).cloned().collect()
+    }
+
+    #[test]
+    fn nickserv_identify_after_registering_goes_to_the_full_dalnet_address() {
+        let (mut s, mut m) = session(ns_net("DALnet"));
+        s.start();
+        feed(&mut s, &mut m, &[":srv CAP * LS :", ":srv 001 me :Welcome"]);
+        assert!(
+            sent(&s).contains(&"PRIVMSG NickServ@services.dal.net :IDENTIFY me pw".to_string()),
+            "{:?}",
+            sent(&s)
+        );
+    }
+
+    #[test]
+    fn nickserv_identify_when_asked_once_and_only_by_nickserv() {
+        let (mut s, mut m) = registered(ns_net("Libera"), "");
+        s.ns_last_identify = None;
+        let ask = ":NickServ!s@services. NOTICE me :This nickname is registered and protected.";
+        feed(
+            &mut s,
+            &mut m,
+            &[":NickSenv!x@y NOTICE me :This nickname is registered and protected."],
+        );
+        assert!(sent(&s).is_empty(), "{:?}", sent(&s));
+        feed(&mut s, &mut m, &[ask, ask]);
+        assert_eq!(sent(&s), vec!["PRIVMSG NickServ :IDENTIFY me pw"]);
+        // Accepted: later prompts are ignored.
+        s.out_queue.clear();
+        s.ns_last_identify = None;
+        feed(
+            &mut s,
+            &mut m,
+            &[
+                ":NickServ!s@services. NOTICE me :Password accepted - you are now recognized.",
+                ask,
+            ],
+        );
+        assert!(sent(&s).is_empty(), "{:?}", sent(&s));
+        // The notice still reaches the UI.
+        assert!(s
+            .events
+            .iter()
+            .any(|e| matches!(e, AppEvent::Notice { .. })));
+    }
+
+    #[test]
+    fn nickserv_without_password_does_nothing() {
+        let (mut s, mut m) = registered(Network::default(), "");
+        feed(
+            &mut s,
+            &mut m,
+            &[":NickServ!s@services. NOTICE me :This nickname is registered and protected."],
+        );
+        assert!(sent(&s).is_empty());
+    }
+
+    #[test]
+    fn nickserv_reclaims_the_nick_then_identifies() {
+        let (mut s, mut m) = session(ns_net("Libera"));
+        s.start();
+        feed(
+            &mut s,
+            &mut m,
+            &[
+                ":srv CAP * LS :",
+                ":srv 433 * me :Nickname is already in use",
+                ":srv 001 me2 :Welcome",
+            ],
+        );
+        assert!(
+            sent(&s).contains(&"PRIVMSG NickServ :GHOST me pw".to_string()),
+            "{:?}",
+            sent(&s)
+        );
+        s.out_now.clear();
+        s.out_queue.clear();
+        feed(
+            &mut s,
+            &mut m,
+            &[":NickServ!s@services. NOTICE me2 :Ghost with your nick has been killed."],
+        );
+        assert_eq!(sent(&s), vec!["NICK me"]);
+        s.out_queue.clear();
+        feed(&mut s, &mut m, &[":me2!u@h NICK :me"]);
+        assert_eq!(sent(&s), vec!["PRIVMSG NickServ :IDENTIFY me pw"]);
+    }
+
+    #[test]
+    fn nickserv_reclaim_falls_back_to_nick_after_a_wait() {
+        let (mut s, mut m) = session(ns_net("Libera"));
+        s.start();
+        feed(
+            &mut s,
+            &mut m,
+            &[
+                ":srv CAP * LS :",
+                ":srv 433 * me :Nickname is already in use",
+                ":srv 001 me2 :Welcome",
+            ],
+        );
+        s.out_queue.clear();
+        s.on_tick(Instant::now() + NS_RECLAIM_WAIT + Duration::from_millis(10));
+        assert!(
+            s.out_queue.contains(&"NICK me".to_string()),
+            "{:?}",
+            s.out_queue
+        );
+    }
+
+    #[test]
+    fn echo_of_a_raw_message_is_not_shown() {
+        let (mut s, mut m) = registered(Network::default(), "echo-message");
+        let c = Codec::new("UTF-8", "");
+        s.on_command(
+            ClientCommand::Raw("PRIVMSG NickServ@services.dal.net :IDENTIFY me secret".into()),
+            &c,
+            &mut m,
+        );
+        assert_eq!(
+            s.out_queue,
+            vec!["PRIVMSG NickServ@services.dal.net :IDENTIFY me secret"]
+        );
+        feed(
+            &mut s,
+            &mut m,
+            &[":me!u@h PRIVMSG NickServ@services.dal.net :IDENTIFY me secret"],
+        );
+        assert!(s.events.is_empty(), "{:?}", s.events);
     }
 
     #[test]

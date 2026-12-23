@@ -165,6 +165,7 @@ Each `[[networks]]` entry supports:
 - **TLS / proxy / binding / encoding:** see the sections below
 - **IRCv3:** `ircv3_caps` (capabilities requested when offered; `sasl` is added automatically, and so are `batch`, `server-time`, `message-tags`, `echo-message` and `cap-notify`; a `"-name"` entry turns one off), `chathistory` (fetch recent channel history on join where the server supports CHATHISTORY, default on), `chathistory_lines` (default 100)
 - **Notify list:** `notify` (nicks to watch, also edited with `/notify`; zchat uses MONITOR, or polls with ISON on servers without it, and prints/notifies when they come online or leave)
+- **NickServ** (for networks without SASL, such as DALnet): `nickserv_password`, `nickserv_service` (`"NickServ"`, or a full address such as `"NickServ@services.dal.net"`, which zchat uses on DALnet by itself), `nickserv_nick` (the registered nick; empty = your nick), `nickserv_reclaim` (GHOST / RELEASE whoever has it; default on). zchat identifies after registering and whenever NickServ asks; with the bouncer, the bouncer does it, also while zchat is closed
 - **After connect:** `user_modes` (e.g. `+iw`), `connect_commands` (raw lines, or `/`-prefixed zchat commands), `autojoin_delay_secs`, `autojoin` (`"#chan key"` for keyed channels)
 - **Reliability:** `auto_reconnect`, `reconnect_delay_secs` (doubles on each failed attempt, up to 5 minutes), `reconnect_max_attempts` (0 = forever), `rejoin_on_kick`, `ping_timeout_secs`, `connect_timeout_secs`
 - **Flood control:** `flood_burst`, `flood_interval_ms`
@@ -561,7 +562,9 @@ What scripts can do: events (`Zchat.on`), `/commands`, right-click menu items, *
 
 **Ruby versions.** Scripts run either in the Ruby linked into zchat (`scripting.backend = "embedded"`, the default) or in any external `ruby` ≥ 3.0 you choose — rbenv, rvm, mise, asdf, with your own gems and crash isolation (`backend = "external"`, `ruby = "mise exec ruby@3.3 -- ruby"`). The API is tested on Ruby 3.0–3.4. See [Choosing a Ruby](docs/scripting.md#choosing-a-ruby-embedded-or-external).
 
-Bundled examples (`/script install <name>`): `autogreet`, `autoreplace`, `ctcp_extras`, `highlights`, `ignore_bots`, `nowplaying`, `slap`, `url_titles`.
+Bundled examples (`/script install <name>`): `autogreet`, `autoreplace`, `ctcp_extras`, `dalnet`, `highlights`, `ignore_bots`, `nowplaying`, `slap`, `url_titles`.
+
+**DALnet services:** identifying to NickServ is built in: set the password under Preferences → Networks → DALnet → **NickServ** (or `/dalnet password` once the script is installed). zchat, or the bouncer while zchat is closed, identifies after connecting and whenever NickServ asks, and takes your nick back with GHOST/RELEASE; it sends the password only to `NickServ@services.dal.net`, so a look-alike nick can't collect it. `/script install dalnet` adds the rest (settings: `/dalnet settings`): ChanServ founder identify, ops when you join, getting you unbanned or invited and rejoining, new-memo notifications, a `dalnet` buffer for the services' replies where you can type `ns …`, `cs …` or `ms …`, `/ns` `/cs` `/ms` anywhere, menus, and `${script:dalnet}` for the status bar.
 
 ## Contributing
 

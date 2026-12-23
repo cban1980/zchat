@@ -23,6 +23,7 @@ pub const EXAMPLES: &[Example] = &[
     example!("autogreet.rb"),
     example!("autoreplace.rb"),
     example!("ctcp_extras.rb"),
+    example!("dalnet.rb"),
     example!("highlights.rb"),
     example!("ignore_bots.rb"),
     example!("nowplaying.rb"),

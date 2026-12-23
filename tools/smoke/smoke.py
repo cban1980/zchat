@@ -114,6 +114,8 @@ SCENARIOS = {
     "prefs-menus": {"steps": [("/prefs menus", "prefs-menus", 1.2)]},
     "prefs-networks": {"steps": [("/prefs networks", "prefs-networks", 1.2)]},
     "editnet": {"steps": [("/editnet alpha", "editnet-alpha", 1.5)]},
+    "editnet-nickserv": {"config": {"networks": {"alpha": {"nickserv_password": "hunter2"}}},
+                         "steps": [("/dalnet password", None, 0.1), ("/editnet alpha", "editnet-nickserv", 1.5)]},
     "chanset": {"steps": [("/buffer #test", None, 0.5), ("/chanset #test", "chanset-channel", 2.0)]},
     "chanset-members": {"steps": [("/buffer #test", None, 0.5),
                                   ("/chanset #test members", "chanset-members", 2.5)]},
@@ -121,6 +123,39 @@ SCENARIOS = {
                                  ("/chanset #test autoop", "chanset-autoop", 2.0)]},
     "chanset-bans": {"steps": [("/chanset #test bans", "chanset-bans", 2.0)]},
     "core-setup": {"steps": [("/core", "bouncer-core-dialog", 1.5)]},
+    # The bundled DALnet services script, with alpha standing in for DALnet.
+    # NickServ identify (built in, from the network's settings) and the bundled
+    # DALnet services script, with alpha standing in for DALnet.
+    "dalnet": {"config": {"networks": {"alpha": {"nickserv_password": "hunter2",
+                                                 "nickserv_service": "NickServ@services.dal.net"}}},
+               "steps": [
+        # Identified right after registering, before any script runs.
+        (r"sent:^PRIVMSG NickServ@services\.dal\.net :IDENTIFY zq hunter2$", None, 5),
+        ("/script install dalnet", None, 1.5),
+        ("rb:c = Zchat.config('dalnet'); c[:networks] = 'alpha'; "
+         "c[:channel_passwords] = '#test=founderpw'; c[:op_channels] = '#test'; :set", None, 0.3),
+        ("inject::NickServ!service@dal.net NOTICE zq :Password accepted - you are now recognized.", None, 0.5),
+        (r"sent:^PRIVMSG ChanServ@services\.dal\.net :IDENTIFY #test founderpw$", None, 5),
+        ("inject::irc.fake.test 474 zq #locked :Cannot join channel (+b)", None, 0.3),
+        (r"sent:^PRIVMSG ChanServ@services\.dal\.net :UNBAN #locked zq$", None, 5),
+        (r"sent:^JOIN #locked", None, 6),
+        ("inject::ChanServ!service@dal.net INVITE zq :#vip", None, 0.3),
+        (r"sent:^JOIN #vip", None, 5),
+        ("/ns info alice", None, 0.3),
+        (r"sent:^PRIVMSG NickServ@services\.dal\.net :info alice$", None, 5),
+        ("inject::MemoServ!service@dal.net NOTICE zq :You have 2 new memos. To list them, use: "
+         "/msg MemoServ@services.dal.net list", None, 0.5),
+        ("/dalnet status", None, 0.3),
+        ("/buffer dalnet", "dalnet-buffer", 1.2),
+        ("rb:Zchat.find_buffer('dalnet') ? :buffer : :none", None, 0.2),
+    ], "expect": [":set", ":buffer"]},
+    # Its settings page, opened by the script. (A dialog opened after an
+    # earlier screenshot doesn't show in the next one, so this is separate.)
+    "dalnet-settings": {"steps": [
+        ("/script install dalnet", None, 1.5),
+        ("rb:Zchat.config('dalnet')[:password] = 'hunter2'", None, 0.3),
+        ("/dalnet settings", "dalnet-settings", 2.0),
+    ]},
     "scripts": {"steps": [("/scripts", "scripts-command", 1.0)]},
     # The folder watcher: a script dropped in loads, an edit reloads it, removing it unloads it.
     "script-watch": {"steps": [
@@ -151,6 +186,8 @@ SCENARIOS = {
 # The same watch steps on the external backend.
 SCENARIOS["script-watch-external"].update(
     {k: v for k, v in SCENARIOS["script-watch"].items() if k != "config"})
+SCENARIOS["dalnet-external"] = dict(SCENARIOS["dalnet"], config=dict(
+    SCENARIOS["dalnet"]["config"], scripting={"backend": "external", "ruby": "ruby"}))
 
 
 def _ruby_versions():
@@ -213,8 +250,10 @@ def zchat_config(sb: Path, alpha_port: int, beta_port: int, beta_host: str, over
     for name, port, host, chans in (("alpha", alpha_port, "127.0.0.1", ["#test", "#second"]),
                                     ("beta", beta_port, beta_host, ["#beta"])):
         out += ["\n[[networks]]", f'name = "{name}"', "autoconnect = true", "auto_reconnect = false",
-                "autojoin_delay_secs = 0", f"autojoin = {toml_value(chans)}",
-                "[[networks.servers]]", f'host = "{host}"', f"port = {port}", "tls = false"]
+                "autojoin_delay_secs = 0", f"autojoin = {toml_value(chans)}"]
+        # "networks": {"alpha": {...}} adds settings to a network.
+        out += [f"{k} = {toml_value(v)}" for k, v in over.get("networks", {}).get(name, {}).items()]
+        out += ["[[networks.servers]]", f'host = "{host}"', f"port = {port}", "tls = false"]
     return "\n".join(out) + "\n"
 
 
@@ -443,7 +482,23 @@ class Runner:
             beta.user_msg("zed", "#beta", "message on the beta network (IPv6)")
             time.sleep(0.5)
             expect = list(sc.get("expect", []))
+            sent_mark = 0  # sent: matches anything zchat sent since it connected
             for i, (cmd, shot, settle) in enumerate(sc["steps"], 1):
+                # inject:LINE sends a server line to zchat; sent:REGEX waits
+                # (up to `settle` s) for zchat to send a matching line.
+                if cmd.startswith("inject:"):
+                    alpha.inject(cmd.split(":", 1)[1])
+                    time.sleep(settle)
+                    continue
+                if cmd.startswith("sent:"):
+                    pat = cmd.split(":", 1)[1]
+                    try:
+                        alpha.wait_sent(pat, timeout=max(settle, 1.0), since=sent_mark)
+                        res["acks"][cmd] = "sent"
+                    except AssertionError:
+                        res["status"] = "fail"
+                        res["notes"].append(f"zchat never sent /{pat}/")
+                    continue
                 # write:NAME=TEXT / rm:NAME change the sandbox's scripts folder.
                 if cmd.startswith(("write:", "rm:")):
                     op, _, arg = cmd.partition(":")

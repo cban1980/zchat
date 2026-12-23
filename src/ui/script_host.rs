@@ -15,12 +15,14 @@ use crate::scripting::{BufferInfo, Focus, Host, HostAction, NetInfo, UserInfo};
 
 pub(super) struct UiHost {
     state: Weak<std::cell::RefCell<State>>,
+    engine: Weak<std::cell::RefCell<Option<crate::scripting::ScriptEngine>>>,
 }
 
 /// Install the host for `state` (call before loading scripts).
-pub(super) fn install(state: &Shared) {
+pub(super) fn install(state: &Shared, engine: &super::window::Engine) {
     crate::scripting::set_host(Box::new(UiHost {
         state: Rc::downgrade(state),
+        engine: Rc::downgrade(engine),
     }));
 }
 
@@ -138,12 +140,18 @@ impl Host for UiHost {
 
     fn act(&self, action: HostAction) {
         let weak = self.state.clone();
+        let engine = self.engine.clone();
         // Never run UI code inside a Ruby call: whoever called Ruby may hold
         // a borrow of the state.
         glib::idle_add_local_once(move || {
-            if let Some(state) = weak.upgrade() {
-                run(&state, action);
+            let Some(state) = weak.upgrade() else { return };
+            if let HostAction::ScriptSettings(name) = &action {
+                if let Some(engine) = engine.upgrade() {
+                    super::scripts_ui::present_at(&state, &engine, Some(name));
+                }
+                return;
             }
+            run(&state, action);
         });
     }
 }
@@ -195,5 +203,6 @@ fn run(state: &Shared, action: HostAction) {
         }
         HostAction::OpenUrl(url) => open_url(state, &url),
         HostAction::RefreshStatus => super::layout::update_status(state),
+        HostAction::ScriptSettings(_) => {} // needs the engine: see act()
     }
 }

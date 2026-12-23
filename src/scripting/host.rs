@@ -87,6 +87,8 @@ pub enum HostAction {
     Clipboard(String),
     OpenUrl(String),
     RefreshStatus,
+    /// Open the Script Manager at this script's page.
+    ScriptSettings(String),
 }
 
 pub trait Host {

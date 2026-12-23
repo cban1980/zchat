@@ -437,5 +437,36 @@ class TestNickInUse(CoreTestBase):
         self.net.wait_sent(r"^NICK zq$", timeout=5)
 
 
+
+class TestNickServ(CoreTestBase):
+    """The bouncer identifies to NickServ by itself: no client attached."""
+    net_extra = {"nickserv_password": "hunter2", "nickserv_service": "NickServ@services.dal.net"}
+
+    def test_identifies_while_no_client_is_attached(self):
+        self.start_and_join()
+        self.net.wait_sent(r"^PRIVMSG NickServ@services\.dal\.net :IDENTIFY zq hunter2$", timeout=5)
+
+
+class TestNickServReclaim(CoreTestBase):
+    """Its nick taken, the bouncer GHOSTs it, takes it back and identifies."""
+    taken = ["zq"]
+    net_extra = {"nickserv_password": "hunter2", "nickserv_service": "NickServ@services.dal.net"}
+
+    def test_ghost_then_nick_then_identify(self):
+        self.core.start()
+        conn = self.net.wait_registered()
+        self.net.wait_sent(r"^PRIVMSG NickServ@services\.dal\.net :GHOST zq hunter2$", timeout=5)
+        self.net.assert_not_sent(r"IDENTIFY", within=0.5)
+        m = self.net.mark()
+        self.net.release_nick("zq")
+        self.net.inject(f":NickServ!service@dal.net NOTICE {conn.nick} :Ghost with your nick has been killed.")
+        self.net.wait_sent(r"^NICK zq$", timeout=5, since=m)
+        self.net.wait_sent(r"^PRIVMSG NickServ@services\.dal\.net :IDENTIFY zq hunter2$", timeout=5, since=m)
+        # A look-alike can't trigger anything.
+        m = self.net.mark()
+        self.net.inject(":NickSenv!x@y NOTICE zq :This nick is owned by someone else.")
+        self.net.assert_not_sent(r"IDENTIFY|GHOST", within=1.0, since=m)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -125,7 +125,7 @@ module Zchat
   # Zchat.config for the running script. Values are JSON types and persist in
   # one file (settings_path). Declared options show up in the Script Manager.
   class Settings
-    TYPES = %i[bool int float string choice].freeze
+    TYPES = %i[bool int float string password choice].freeze
 
     attr_reader :script
 
@@ -466,7 +466,14 @@ module Zchat
 
     def join(channel, key = nil) = __send_raw(key ? "JOIN #{channel} #{key}" : "JOIN #{channel}")
     def part(channel, why = nil) = __send_raw(why ? "PART #{channel} :#{why}" : "PART #{channel}")
-    def raw(line)                = __send_raw(line.to_s)
+    # Send a raw IRC line (default: the context network). Never shown or
+    # logged by zchat, so it suits passwords.
+    def raw(line, network: nil)
+      return __send_raw(line.to_s) unless network
+      id = __net_id(network)
+      raise Error, "unknown network #{network}" unless id
+      __emit("send_raw", id, line.to_s)
+    end
 
     # Run any zchat command as if typed, e.g. Zchat.exec("/whois bob").
     def exec(line, buffer: nil, network: nil)
@@ -487,6 +494,9 @@ module Zchat
 
     # Desktop notification.
     def notify(title, body = "") = __act("notify", title.to_s, body.to_s)
+
+    # Open a script's page (its settings) in the Script Manager.
+    def open_settings(script = nil) = __act("script_settings", (script || script_name).to_s)
 
     # Copy text to the clipboard.
     def copy(text) = __act("clipboard", text.to_s)

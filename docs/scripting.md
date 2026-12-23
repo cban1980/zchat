@@ -259,9 +259,10 @@ A request with a script handler isn't answered or shown by zchat itself.
 | `Zchat.action(text, to: nil)` | `/me` |
 | `Zchat.notice(target, text)` | NOTICE |
 | `Zchat.join(channel, key = nil)`, `Zchat.part(channel, reason = nil)` | |
-| `Zchat.raw(line)` | Raw IRC line |
+| `Zchat.raw(line, network: nil)` | Raw IRC line, to the context network or the one named. zchat doesn't show or log it (nor the server's echo of a PRIVMSG/NOTICE), so it suits passwords |
 | `Zchat.exec(line, buffer: nil, network: nil)` | Run a zchat command as if typed: `Zchat.exec("/whois bob")` |
 | `Zchat.notify(title, body)` | Desktop notification |
+| `Zchat.open_settings(script = nil)` | Open a script's page (its settings) in the Script Manager; default: the running script |
 | `Zchat.copy(text)` | Copy to the clipboard |
 | `Zchat.open_url(url)` | Open in the browser |
 | `Zchat.log(text, level: :info)` | Script console (`:info`, `:warn`, `:error`) |
@@ -344,6 +345,7 @@ cfg = Zchat.config                          # this script's settings
 cfg.declare(:interval, 300, "Seconds between checks")      # type from the default
 cfg.declare(:mode, "short", "Format", choices: %w[short long])
 cfg.declare(:ratio, 0.5, "Ratio", type: :float)
+cfg.declare(:pw, "", "Password", type: :password)        # a masked text row
 cfg[:interval]                # stored value, else the declared default
 cfg[:interval] = 600          # saved immediately
 cfg.get(:x, "fallback"); cfg.reset(:interval); cfg.key?(:x); cfg.to_h
@@ -351,9 +353,9 @@ cfg.on_change { |key, value| … }            # also fires for edits in the Scri
 Zchat.option(:x, 1, "…")      # shorthand for Zchat.config.declare
 ```
 
-Types: `:bool`, `:int`, `:float`, `:string`, `:choice`. Declared options get
-a switch / number / drop-down / text row on the script's page in the Script
-Manager. Values may be any JSON type and are kept per script in
+Types: `:bool`, `:int`, `:float`, `:string`, `:password`, `:choice`.
+Declared options get a switch / number / text / masked text / drop-down row on
+the script's page in the Script Manager (`Zchat.open_settings` opens it). Values may be any JSON type and are kept per script in
 `~/.config/zchat/script_settings.json` (mode 0600), so they survive reloads,
 restarts and backend changes.
 
@@ -373,6 +375,7 @@ Installable from the Script Manager or with `/script install <name>`
 | `autogreet` | events, delayed timers, declared options |
 | `autoreplace` | `:input` modifier, a `/replace` command that edits its own setting |
 | `ctcp_extras` | `Zchat.ctcp` (FINGER, USERINFO, SOURCE, UPTIME), `Zchat.log` |
+| `dalnet` | DALnet's ChanServ and MemoServ (NickServ identify is built in): founder identify, ops on join, unban/invite and rejoin, memo notifications, a `dalnet` buffer with its own input, `/ns` `/cs` `/ms` `/dalnet`, menus, a status item, a settings page with masked passwords |
 | `highlights` | a script buffer with its own input, `highlight?`, notifications, a log file |
 | `ignore_bots` | `:eat`, collecting hidden messages into a buffer |
 | `nowplaying` | `/np` via `playerctl`, `Zchat.spawn`, a `${script:np}` status item |

@@ -83,7 +83,7 @@ pub fn build(
     // ---- Scripting -------------------------------------------------------
     let engine: Engine = Rc::new(RefCell::new(None));
     if config.scripting.enabled {
-        crate::ui::script_host::install(&state);
+        crate::ui::script_host::install(&state, &engine);
         match ScriptEngine::new(&config.scripting) {
             Ok(mut eng) => {
                 match config.migrate_scripts_dir() {

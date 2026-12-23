@@ -290,6 +290,11 @@ struct Ui {
 
 /// Open the Script Manager.
 pub(super) fn present(state: &Shared, engine: &Engine) {
+    present_at(state, engine, None);
+}
+
+/// Open the Script Manager, at script `open`'s own page if it is loaded.
+pub(super) fn present_at(state: &Shared, engine: &Engine, open: Option<&str>) {
     let window = state.borrow().w.window.clone();
     if engine.borrow().is_none() {
         toast(state, "Ruby scripting is disabled (Preferences)");
@@ -345,6 +350,9 @@ pub(super) fn present(state: &Shared, engine: &Engine) {
         OPEN.with(|o| *o.borrow_mut() = std::rc::Weak::new());
     });
     dialog.present(Some(&window));
+    if let Some(name) = open {
+        script_page(&ui, name);
+    }
 }
 
 fn ruby_group(state: &Shared, engine: &Engine) -> adw::PreferencesGroup {
@@ -811,6 +819,20 @@ fn option_row(ui: &Rc<Ui>, script: &str, o: scripting::ScriptOption) -> gtk::Wid
                     set(c.clone());
                 }
             });
+            r.upcast()
+        }
+        "password" => {
+            let r = adw::PasswordEntryRow::builder()
+                .title(if o.description.is_empty() {
+                    &title
+                } else {
+                    &o.description
+                })
+                .text(&o.value)
+                .show_apply_button(true)
+                .tooltip_text(&o.key)
+                .build();
+            r.connect_apply(move |r| set(r.text().to_string()));
             r.upcast()
         }
         _ => {

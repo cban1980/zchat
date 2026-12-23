@@ -145,6 +145,15 @@ then attaches to the core instead of connecting to IRC itself.
   Preferences → Bouncer. zchat restarts and connects by itself. The core keeps
   running until you stop it.
 
+### NickServ
+
+The bouncer identifies to NickServ itself, so it keeps working while zchat is
+closed: after it connects, whenever NickServ asks, and after taking your nick
+back with GHOST (or RELEASE when services hold it). Set the password in
+Preferences → Networks → the network → **NickServ** (`nickserv_password`); it
+is sent to the bouncer with your other network settings. Networks with SASL
+(Libera, OFTC) don't need it: SASL logs you in before you even register.
+
 ### Ident
 
 The IRC connections leave from the server, so IRC servers send their ident query (port 113) to the server, and the bouncer's built-in ident server answers it, not zchat on your computer. It uses `[identd]` in the bouncer's own config (`~/.config/zchat-core/config.toml` on the server; on by default, port 113). To let a normal user open port 113 there, run `sudo sysctl net.ipv4.ip_unprivileged_port_start=113` on the server (put it in `/etc/sysctl.d/` to keep it) and restart the bouncer; otherwise the bouncer log says it can't listen and IRC works without ident.

@@ -371,6 +371,17 @@ pub struct Network {
     /// Allow SASL PLAIN on a connection without TLS (sends the password in
     /// clear; off by default).
     pub allow_plaintext_sasl: bool,
+    /// NickServ password: identify after connecting and whenever NickServ
+    /// asks (also done by the bouncer while no client is attached).
+    pub nickserv_password: Option<String>,
+    /// Where IDENTIFY goes: "NickServ", or a full address such as
+    /// "NickServ@services.dal.net" so a look-alike nick can't collect it.
+    pub nickserv_service: String,
+    /// The registered nick (empty: the network's / global nick).
+    pub nickserv_nick: String,
+    /// Take the registered nick back (GHOST, or RELEASE when services hold
+    /// it) when it is in use.
+    pub nickserv_reclaim: bool,
 
     /// Local address/hostname to bind the outgoing socket to (vhost). Empty = any.
     pub bind_host: String,
@@ -458,6 +469,10 @@ impl Default for Network {
             sasl: SaslMechanism::None,
             sasl_account: String::new(),
             sasl_password: None,
+            nickserv_password: None,
+            nickserv_service: "NickServ".into(),
+            nickserv_nick: String::new(),
+            nickserv_reclaim: true,
             allow_plaintext_sasl: false,
             bind_host: String::new(),
             ip_family: IpFamily::Any,
@@ -1409,6 +1424,7 @@ pub fn preset_networks() -> Vec<Network> {
             name: "DALnet".into(),
             servers: vec![ServerAddr::new("irc.dal.net", 6697, true)],
             autojoin: vec![],
+            nickserv_service: "NickServ@services.dal.net".into(),
             ..Network::default()
         },
     ]
