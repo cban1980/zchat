@@ -9,6 +9,12 @@
 
 %bcond_without gui
 %bcond_without cores
+# The cores in /usr/lib/zchat are prebuilt static binaries, mostly for other
+# architectures: they carry no build-id, which rpmbuild would refuse.
+%if %{with cores}
+%global _build_id_links none
+%global _missing_build_ids_terminate_build 0
+%endif
 # Fedora defines this; openSUSE does not.
 %{!?_metainfodir:%global _metainfodir %{_datadir}/metainfo}
 
