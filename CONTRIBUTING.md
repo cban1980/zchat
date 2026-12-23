@@ -31,10 +31,21 @@
 
 ```sh
 cargo fmt
-cargo clippy --all-targets
-cargo test
+cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets --no-default-features -- -D warnings
+cargo test && cargo test --no-default-features
 ruby -c data/scripts/*.rb && ruby src/scripting/prelude_test.rb
 ```
+
+CI (`.github/workflows/ci.yml`) runs on every push to main and every pull request, and fails on any of:
+
+- **rust:** `cargo fmt --check`; clippy with warnings as errors, for the client and for the headless core (`--no-default-features`); the unit tests of both; the integration tests in `tests/integration` (zchat-core and the IRC client against the fake ircd).
+- **msrv:** `cargo check` with the `rust-version` from `Cargo.toml` (raise it there when newer Rust is needed).
+- **scripts:** shellcheck (warnings and up) on every tracked `.sh`, ruff's error and bug rules (`E9,F,B`) on the Python tools, `ruby -wc` on the bundled Ruby, actionlint on the workflows.
+- **audit:** `cargo audit` against Cargo.lock: a known vulnerability fails, unmaintained-crate notices don't. It also runs weekly, so a new advisory shows up without a push.
+- **embedded-ruby / ruby-scripts:** the client built against Ruby 3.2–3.4, and the Ruby prelude and external host tests on Ruby 3.0–3.4.
+
+`tools/ci-local.sh [rust|msrv|scripts|audit]…` runs the same checks in Docker with the same pinned images, without touching your `target/`: use it before pushing, or when GitHub Actions can't run.
 
 `tests/sshd_live.rs` exercises the SSH plumbing against a throwaway, unprivileged sshd on localhost (key login only: no PAM). It is skipped unless `ZCHAT_TEST_SSHD=host:port:keyfile:ssh_config:scratch_home` is set. Use an `ssh_config` with its own `UserKnownHostsFile` and `IdentityAgent none`, so the test doesn't touch `~/.ssh`.
 

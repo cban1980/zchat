@@ -7,7 +7,6 @@ numerics), 7 (encodings, emoji, long lines), 10 (per-network overrides),
 """
 
 import base64
-import os
 import socket
 import time
 import unittest

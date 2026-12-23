@@ -1,25 +1,39 @@
 name: CI
 
+# Every push to main and every pull request: formatting, clippy (warnings are
+# errors), tests, the declared minimum Rust, the scripts around the code, and
+# known security advisories. tools/ci-local.sh runs the same checks in Docker.
+
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "41 4 * * 1" # weekly, Monday: new advisories against Cargo.lock
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build:
+  # fmt, clippy and tests, client and headless core.
+  rust:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     # Arch ships libadwaita >= 1.6, which Ubuntu runners lack.
-    container: archlinux:latest
+    container: archlinux@sha256:ff915a70e9b20e35d4bd0b596df4d5955ad252c3df03b9fcc8f71890ea5ae334
     steps:
       - name: Install dependencies
         run: |
-          pacman -Syu --noconfirm --needed base-devel git rust gtk4 libadwaita ruby clang pkgconf
+          pacman -Syu --noconfirm --needed base-devel git rust gtk4 libadwaita ruby clang pkgconf python
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Cache cargo
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -31,19 +45,73 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
       - name: Format
         run: cargo fmt --check
-        continue-on-error: true
-      - name: Clippy
-        run: cargo clippy --all-targets --all-features
-      - name: Test
-        run: cargo test
-      - name: Build headless core (no GTK)
-        run: cargo build --no-default-features --bin zchat-core
-      - name: Check example scripts
+      - name: Clippy (client)
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Clippy (headless core)
+        run: cargo clippy --locked --all-targets --no-default-features -- -D warnings
+      - name: Test (client)
+        run: cargo test --locked
+      - name: Test (headless core)
+        run: cargo test --locked --no-default-features
+      - name: Integration tests (core and IRC client against a fake ircd)
+        run: |
+          cargo build --locked --bins
+          mkdir -p "$RUNNER_TEMP/itest"
+          cd tests/integration
+          ZCHAT_TEST_TMP="$RUNNER_TEMP/itest" python3 -m unittest -v test_core test_irc
+
+  # rust-version in Cargo.toml must stay true.
+  msrv:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    container: archlinux@sha256:ff915a70e9b20e35d4bd0b596df4d5955ad252c3df03b9fcc8f71890ea5ae334
+    steps:
+      - name: Install dependencies
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git rustup gtk4 libadwaita ruby clang pkgconf
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check with the minimum supported Rust
+        run: |
+          msrv=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$msrv" --profile minimal
+          cargo "+$msrv" check --locked --all-targets
+          cargo "+$msrv" check --locked --all-targets --no-default-features
+
+  # Shell, Python, Ruby and workflow files.
+  scripts:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: shellcheck
+        # The NetBSD rc.d script has a pkgsrc placeholder shebang.
+        run: |
+          git ls-files '*.sh' ':!packaging/netbsd/**' | xargs shellcheck -S warning
+      - name: ruff (errors and likely bugs)
+        run: |
+          git ls-files '*.py' | xargs pipx run ruff==0.17.8 check --isolated --select E9,F,B
+      - name: Ruby syntax
         run: for f in data/scripts/*.rb data/prelude.rb data/script_host.rb; do ruby -wc "$f"; done
+      - name: actionlint
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo \
+            rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
+
+  # Known vulnerabilities in the locked dependencies (unmaintained-crate
+  # notices are reported but don't fail).
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-audit
+      - run: cargo audit
 
   # The embedded backend linked against several Rubies. Debian trixie images
   # (official ruby:<v>-trixie) ship libadwaita >= 1.6.
   embedded-ruby:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -59,14 +127,15 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Build against Ruby ${{ matrix.ruby }}
-        run: ruby -v && cargo build --bin zchat
+        run: ruby -v && cargo build --locked --bin zchat
       - name: Test
-        run: cargo test --bin zchat
+        run: cargo test --locked --bin zchat
 
   # The prelude and the external backend's host script on every supported
   # Ruby (no GTK needed: they run in plain ruby with stubs / over the
   # JSON protocol).
   ruby-scripts:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
