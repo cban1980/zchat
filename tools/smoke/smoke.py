@@ -272,6 +272,8 @@ SCENARIOS = {
     # Zchat.popup: a card over the chat view; same id updates it; popup_close hides it.
     "popup": {"steps": [
         ("/buffer #test", None, 0.5),
+        # Text behind the card, to see that it is opaque.
+        ("rb:30.times { |i| Zchat.print(\"filler line #{i} \" * 6, buffer: '#test') }; :ok", None, 1.0),
         (r'rb:Zchat.popup("fact-check alice: \u00abThe Eiffel Tower is in Berlin\u00bb\n'
          r'   \x02\x0304FALSE\x0F \u2014 It is in Paris, and has been since 1889.\n'
          r'   \x0314\u21b3 Eiffel Tower https://en.wikipedia.org/wiki/Eiffel_Tower\x0F", title: "AI", id: "p1")',
@@ -286,7 +288,7 @@ SCENARIOS = {
         # can show the frame before the last step: shoot the state twice.
         ("rb::closed", "popup-closed-pre", 1.0),
         ("rb::closed", "popup-closed", 1.0),
-    ], "expect": ['"p1"', '"p1"']},
+    ], "expect": [":ok", '"p1"', '"p1"']},
     "chanlist": {"steps": [("/list", "channel-list", 1.5)]},
     "help": {"steps": [("/help", "help", 1.0)]},
     "statusfile": {"config": {"behavior": {"tray_icon": True}},

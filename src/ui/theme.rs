@@ -65,7 +65,8 @@ const BASE_CSS: &str = r#"
 .script-popup {
     padding: 10px 12px 6px 14px;
     border-radius: 14px;
-    background-color: @zchat_input_bg;
+    /* Solid, not the input bar's translucent colour: nothing shows through. */
+    background-color: mix(@zchat_chat_bg, @zchat_chat_fg, 0.07);
     color: @zchat_chat_fg;
     border: 1px solid alpha(@zchat_accent, 0.5);
     box-shadow: 0 4px 16px @zchat_shadow;
