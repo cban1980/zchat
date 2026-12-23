@@ -61,7 +61,7 @@ plain `cargo build --release --no-default-features --bin zchat-core --target
 with binfmt runs them directly (`target/cores/zchat-core-aarch64 version`).
 
 `zchat --version` and `zchat-core version` print the same string: the Cargo
-version plus the git commit (`0.2.5 (1a2b3c4)`). Builds without `.git` can
+version plus the git commit (`0.2.6 (1a2b3c4)`). Builds without `.git` can
 set `ZCHAT_GIT_HASH`.
 
 ## Generic Linux (Makefile, tarball)
@@ -86,7 +86,7 @@ symbolic icons, README, LICENSE and the example scripts in
 The release tarball is the same tree plus `install.sh`:
 
 ```sh
-tar xf zchat-0.2.5-linux-x86_64.tar.gz && cd zchat-0.2.5-linux-x86_64
+tar xf zchat-0.2.6-linux-x86_64.tar.gz && cd zchat-0.2.6-linux-x86_64
 ./install.sh                 # ~/.local (as root: /usr/local); --prefix DIR; --uninstall
 ```
 
@@ -99,7 +99,7 @@ release builds, which are made on Arch) and openssh.
 
 ```sh
 cd packaging/arch
-gh release download v0.2.5 -R cban1980/zchat -p 'zchat-cores-*'   # while the repo is private
+gh release download v0.2.6 -R cban1980/zchat -p 'zchat-cores-*'   # while the repo is private
 makepkg -si
 ```
 
@@ -182,10 +182,10 @@ weekly updates of the pinned actions and of the Cargo dependencies.
 when Actions is unavailable (billing, outage) or to rehearse a release:
 
 ```sh
-tools/release/build.sh v0.2.5                 # everything, then verify
-tools/release/build.sh 0.2.5 deb apk          # some targets (cores are built first)
-tools/release/build.sh --dry-run 0.2.5        # print the commands only
-tools/release/build.sh --reuse-cores 0.2.5 flatpak   # keep OUT/0.2.5/work/cores
+tools/release/build.sh v0.2.6                 # everything, then verify
+tools/release/build.sh 0.2.6 deb apk          # some targets (cores are built first)
+tools/release/build.sh --dry-run 0.2.6        # print the commands only
+tools/release/build.sh --reuse-cores 0.2.6 flatpak   # keep OUT/0.2.6/work/cores
 ```
 
 Targets: `cores tarball arch deb fedora suse apk void appimage flatpak`.

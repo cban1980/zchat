@@ -1,7 +1,7 @@
 # Contributor: cban1980 <cban1980@users.noreply.github.com>
 # Maintainer: cban1980 <cban1980@users.noreply.github.com>
 pkgname=zchat
-pkgver=0.2.5
+pkgver=0.2.6
 pkgrel=0
 pkgdesc="XChat/HexChat-style IRC client with Ruby scripting (GTK4/libadwaita)"
 url="https://github.com/cban1980/zchat"

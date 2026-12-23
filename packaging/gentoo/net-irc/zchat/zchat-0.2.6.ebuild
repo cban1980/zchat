@@ -7,7 +7,7 @@
 #
 # The repository is private for now, so Portage can't download the files:
 # see pkg_nofetch. Put this ebuild in a local overlay (with files/ and
-# metadata.xml), run `ebuild zchat-0.2.5.ebuild manifest`, then emerge.
+# metadata.xml), run `ebuild zchat-<ver>.ebuild manifest`, then emerge.
 
 EAPI=8
 

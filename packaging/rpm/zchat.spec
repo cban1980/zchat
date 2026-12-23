@@ -23,7 +23,7 @@
 %{!?_metainfodir:%global _metainfodir %{_datadir}/metainfo}
 
 Name:           zchat
-Version:        0.2.5
+Version:        0.2.6
 Release:        1%{?dist}
 Summary:        XChat/HexChat-style IRC client with Ruby scripting
 License:        GPL-2.0-or-later
@@ -142,6 +142,9 @@ cargo test --release --offline --locked --no-default-features --lib
 %{_unitdir}/zchat-core@.service
 
 %changelog
+* Wed Dec 23 2026 cban1980 - 0.2.6-1
+- Link handlers: open chosen sites' links with an app (YouTube in mpv, Spotify in Spotify)
+
 * Wed Dec 23 2026 cban1980 - 0.2.5-1
 - Channels open at their newest line also with a long backlog
 - Identify again when NickServ asks after a services split or restart

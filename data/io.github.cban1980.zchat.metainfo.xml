@@ -56,6 +56,11 @@
     <content_attribute id="social-chat">intense</content_attribute>
   </content_rating>
   <releases>
+    <release version="0.2.6" date="2026-12-23">
+      <description>
+        <p>Links to chosen sites can open in an app instead of the browser, for example YouTube in mpv and Spotify in the Spotify app: set them up under Preferences, Behavior, Links. The link menu gains Open in Browser.</p>
+      </description>
+    </release>
     <release version="0.2.5" date="2026-12-23">
       <description>
         <p>Channels with a long backlog now really open at their newest line: GTK moving the view while it measured the lines no longer stops it following the end. Only your own scrolling does. zchat (and the bouncer) also identify to NickServ again when it asks after a services split or restart. Messages show the sender's channel mode (@, +) in front of the nick, and the gap below the newest line is gone.</p>
