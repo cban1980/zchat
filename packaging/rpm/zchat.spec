@@ -14,6 +14,10 @@
 %if %{with cores}
 %global _build_id_links none
 %global _missing_build_ids_terminate_build 0
+# Some are linked against the glibc of their own architecture: their
+# libraries are not requirements of this package.
+%global __requires_exclude_from ^%{_prefix}/lib/zchat/.*$
+%global __provides_exclude_from ^%{_prefix}/lib/zchat/.*$
 %endif
 # Fedora defines this; openSUSE does not.
 %{!?_metainfodir:%global _metainfodir %{_datadir}/metainfo}

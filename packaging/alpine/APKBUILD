@@ -16,7 +16,11 @@ source="$pkgname-$pkgver.tar.gz::https://github.com/cban1980/zchat/archive/v$pkg
 	zchat-core.initd
 	zchat-core.confd
 	"
-options="net" # cargo fetch
+# net: cargo fetch. !strip: abuild's strip can't read the bundled cores
+# for other architectures (already stripped); cargo strips zchat itself.
+options="net !strip"
+# The s390x core links glibc (its own architecture's): not a dependency here.
+somask="libc.so.6 libm.so.6 libpthread.so.0 libdl.so.2"
 
 prepare() {
 	default_prepare
@@ -24,7 +28,7 @@ prepare() {
 }
 
 build() {
-	cargo build --frozen --release
+	CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --frozen --release
 }
 
 check() {
