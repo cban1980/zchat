@@ -8,6 +8,11 @@ name: Release
 # `dist-<something>` and list it under `release.needs`. Everything matching
 # dist-* is attached to the release and covered by SHA256SUMS.
 #
+# tools/release/ is the local equivalent of this workflow (Docker, no Actions;
+# packaging/README.md, "Local release builds"). Keep the two in step: the
+# images are pinned in tools/release/images.env, and
+# tools/release/check-drift.sh fails when they differ from the ones here.
+#
 # Containers are pinned by digest so a release build is reproducible; bump
 # them deliberately. No build cache anywhere: a poisoned cache must not reach
 # published artefacts.
@@ -233,7 +238,7 @@ jobs:
         include:
           - name: Fedora
             image: fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
-            setup: dnf -y install rpm-build cargo rust gcc git xz 'pkgconfig(gtk4)' 'pkgconfig(libadwaita-1)' ruby-devel clang-devel desktop-file-utils systemd-rpm-macros
+            setup: dnf -y install rpm-build cargo rust gcc git xz tar 'pkgconfig(gtk4)' 'pkgconfig(libadwaita-1)' ruby-devel clang-devel desktop-file-utils systemd-rpm-macros
             dist: ''
           - name: openSUSE Tumbleweed
             image: opensuse/tumbleweed@sha256:ac37b47f9535e391fb7cccddd042657cb4937fc40f98a1a1bdb14049edca3b3f

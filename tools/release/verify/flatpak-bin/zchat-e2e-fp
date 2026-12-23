@@ -1,0 +1,2 @@
+#!/bin/sh
+exec flatpak run io.github.cban1980.zchat "$@"
