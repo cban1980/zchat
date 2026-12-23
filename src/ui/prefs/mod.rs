@@ -40,6 +40,7 @@ mod behavior;
 pub(in crate::ui) mod bouncer;
 mod general;
 mod interface;
+mod links;
 mod logging;
 mod menus;
 mod networks;
@@ -97,7 +98,7 @@ fn page_name(page: &str) -> &'static str {
         "appearance" | "colors" | "theme" => "appearance",
         "interface" | "layout" | "chat" | "input" | "window" => "interface",
         "notifications" | "highlights" | "sounds" | "tray" => "notifications",
-        "behavior" | "behaviour" => "behavior",
+        "behavior" | "behaviour" | "links" => "behavior",
         "logging" | "scripts" => "logging",
         "menus" => "menus",
         _ => "general",

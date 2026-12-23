@@ -98,7 +98,7 @@ zchat reads `~/.config/zchat/config.toml`. A complete default file is written on
 | `[identity]` | Global defaults: `nick`, `alt_nicks` (tried in order on 433), `username` (ident), `realname`, `quit_message`, `part_message`, `away_message` |
 | `[appearance]` | `theme` (`dark` / `light` / `system`), `theme_name`, `theme_name_light` (see [Theming](#theming)), `layout` (see [Layout](#layout)), `chat_font`, `input_font`, `list_font` (Pango descriptions, e.g. `"JetBrains Mono 11"`), `show_timestamps`, `timestamp_format`, `colored_nicks`, `render_mirc_formatting`, `show_user_list`, `show_topic_bar`, `align_nicks`, `nick_column_width`, `show_day_separators`, `show_avatars`, `line_spacing`, `max_scrollback_lines`, `show_nick_prefix_in_messages`, `nick_max_width` |
 | `[appearance.colors]` | The color keys of a theme file (see [Theme files](#theme-files)), e.g. `background`, `link`, `nicks` (palette), `mirc` (16 colors). Any CSS color; empty = follow the theme |
-| `[behavior]` | `autoconnect`, `default_network` (default `IRCnet`), `show_joins_parts`, `show_quits`, `show_nick_changes`, `server_notices_to_status`, `open_query_on_privmsg`, `highlight_words`, `highlight_ignore_nicks`, `notify_on_highlight`, `notify_on_private`, `beep_on_highlight`, `ignore` (nicks or `nick!user@host` globs), `ctcp_version_reply`, `reply_to_ctcp`, `completion_suffix`, `tray_icon`, `close_to_tray`, `save_adhoc_servers`, `replace_emoji_shortcodes`, `show_emoji_button`, `input_history_size`, `auto_away_minutes`, `away_on_detach`, `keep_nick` (see [Bouncer core](#bouncer-core)) |
+| `[behavior]` | `autoconnect`, `default_network` (default `IRCnet`), `show_joins_parts`, `show_quits`, `show_nick_changes`, `server_notices_to_status`, `open_query_on_privmsg`, `highlight_words`, `highlight_ignore_nicks`, `notify_on_highlight`, `notify_on_private`, `beep_on_highlight`, `ignore` (nicks or `nick!user@host` globs), `ctcp_version_reply`, `reply_to_ctcp`, `completion_suffix`, `tray_icon`, `close_to_tray`, `save_adhoc_servers`, `replace_emoji_shortcodes`, `show_emoji_button`, `input_history_size`, `auto_away_minutes`, `away_on_detach`, `keep_nick` (see [Bouncer core](#bouncer-core)), `link_handlers` (see [Opening links with apps](#opening-links-with-apps)) |
 | `[logging]` | `enabled`, `directory` (empty = `~/.local/share/zchat/logs`), `timestamp_format`, `log_status_buffer` |
 | `[scripting]` | `enabled`, `directory` (empty = `~/.local/share/zchat/scripts`), `autoload`, `watch` (default `true`; follow the folder: load added, reload saved, unload deleted scripts), `disabled` (script names not loaded), `backend` (`embedded` / `external`), `ruby` (external interpreter command). Script settings live in `script_settings.json` |
 | `[core]` | Bouncer mode: `enabled`, `host`, `port`, `user`, `auth` (`key` / `password`), `identity_file`, `save_password` (keyring), `remote_path`, `backlog_lines`, `ssh_args`, `setup_hint` — see [docs/bouncer-setup.md](docs/bouncer-setup.md) |
@@ -265,6 +265,24 @@ command = ""
 ```
 
 Note that setting `menus.nick` replaces the whole default list for that context, so copy the defaults you want to keep. Scripts can add items too — see below.
+
+## Opening links with apps
+
+Links to chosen sites can open in an app instead of the browser: YouTube in mpv, Spotify in the Spotify app, and so on. Set them up in **Preferences → Behavior → Links** (the ⋯ button adds ready-made ones for YouTube, youtu.be and Twitch → mpv, and Spotify → the Spotify app), or in the config:
+
+```toml
+[[behavior.link_handlers]]
+pattern = "youtube.com"          # also www., m., music.youtube.com
+command = "mpv {url}"
+
+[[behavior.link_handlers]]
+pattern = "open.spotify.com"
+command = "spotify --uri={spotify_uri}"
+```
+
+- `pattern`: a host, which also matches its subdomains (`*.example.org` matches only subdomains), optionally with a path prefix that matches whole segments (`open.spotify.com/track`). Only `http(s)` links use handlers; the first enabled match wins (`enabled = false` turns one off).
+- `command`: the program and its arguments, split like a shell splits them (quotes, backslashes) but **never run through a shell**: the link is passed as one argument, so nothing in a link can run commands. `{url}` is the link; `{spotify_uri}` turns `https://open.spotify.com/track/ID` into `spotify:track:ID`; without either, the link is added at the end.
+- If the program can't be started, zchat says so in the current buffer and opens the link in the browser. Right-click a link → **Open in Browser** (or `/openurl -browser <url>`) skips the handlers.
 
 ## Layout
 
@@ -531,7 +549,7 @@ Type `/help` in the app for the list. Anything not recognized as a built-in or s
 | `/chanset [#chan] [members\|autoop\|bans]` (`/cs`, `/channelsettings`) | Channel settings window |
 | `/autoop [list\|add\|del] [#chan]` (`/aop`) | Per-channel auto-op list |
 | `/core` (`/bouncer`), `/detach` | Bouncer core settings / close and leave the core connected |
-| `/copy <text>`, `/openurl <url>` (`/url`) | Copy to clipboard / open a link |
+| `/copy <text>`, `/openurl [-browser] <url>` (`/url`) | Copy to clipboard / open a link (with its [link handler](#opening-links-with-apps); `-browser`: in the browser) |
 | `/prefs [page]` (`/preferences`, `/settings`) | Open Preferences (optionally on `interface`, `notifications`, `networks`, …) |
 | `/rb <ruby code>` (`/ruby`) | Evaluate Ruby |
 | `/scripts`, `/script [list\|load\|unload\|reload\|enable\|disable\|install\|edit] [name]` | Script Manager / manage scripts from the input line |

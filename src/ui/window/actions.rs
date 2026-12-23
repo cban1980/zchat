@@ -205,7 +205,14 @@ fn open_folder(state: &Shared, dir: &std::path::Path) {
     launcher.launch(Some(&window), None::<&gio::Cancellable>, |_| {});
 }
 
+/// Open a link: with the app of the first matching link handler
+/// (Preferences → Behavior → Links), else in the default browser.
 pub(in crate::ui) fn open_url(state: &Shared, url: &str) {
+    open_url_with(state, url, true);
+}
+
+/// `handlers: false` always uses the default browser ("Open in Browser").
+pub(in crate::ui) fn open_url_with(state: &Shared, url: &str, handlers: bool) {
     let full = if url.starts_with("www.") {
         format!("https://{url}")
     } else {
@@ -221,6 +228,47 @@ pub(in crate::ui) fn open_url(state: &Shared, url: &str) {
         log::warn!("not opening {full}: only http(s), ftp, mailto and irc(s) links are opened");
         return;
     }
+    if handlers && run_link_handler(state, &full) {
+        return;
+    }
     let window = state.borrow().w.window.clone();
     gtk::UriLauncher::new(&full).launch(Some(&window), None::<&gio::Cancellable>, |_| {});
+}
+
+/// Start the app of the first link handler matching `url`. False when
+/// none matches; when the app can't be started that is said in the current
+/// buffer and false returned too, so the link still opens in the browser.
+fn run_link_handler(state: &Shared, url: &str) -> bool {
+    let (handler, ctx) = {
+        let st = state.borrow();
+        let h = crate::links::find(&st.config.behavior.link_handlers, url).cloned();
+        (h, st.current_ctx())
+    };
+    let Some(h) = handler else { return false };
+    let fail = |why: String| {
+        sys_err(
+            state,
+            ctx.net,
+            &ctx.buffer,
+            &format!(
+                "link handler for {}: {why}; opening in the browser",
+                h.pattern
+            ),
+        );
+        false
+    };
+    let argv = match crate::links::argv(&h.command, url) {
+        Ok(a) => a,
+        Err(e) => return fail(format!("bad command ({e})")),
+    };
+    let args: Vec<&std::ffi::OsStr> = argv.iter().map(std::ffi::OsStr::new).collect();
+    // No shell: the link is one argument. Output is dropped (a GUI app
+    // has nowhere to show it); gio reaps the process.
+    match gio::Subprocess::newv(
+        &args,
+        gio::SubprocessFlags::STDOUT_SILENCE | gio::SubprocessFlags::STDERR_SILENCE,
+    ) {
+        Ok(_) => true,
+        Err(e) => fail(format!("can't run {}: {}", argv[0], e.message())),
+    }
 }

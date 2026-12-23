@@ -11,6 +11,8 @@ pub(in crate::ui) fn behavior_page(cfg: &Cfg) -> adw::PreferencesPage {
 
     page.add(&ignore_group(cfg));
 
+    page.add(&super::links::links_group(cfg));
+
     page.add(&away_group(cfg));
 
     page.add(&servers_group(cfg));

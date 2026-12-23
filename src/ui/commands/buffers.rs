@@ -3,7 +3,7 @@
 use crate::event::ClientCommand;
 use crate::irc::is_channel;
 use crate::ui::window::{
-    close_network, open_url, remove_buffer, send_to, sys, sys_err, BufKind, Shared, GLOBAL,
+    close_network, open_url_with, remove_buffer, send_to, sys, sys_err, BufKind, Shared, GLOBAL,
 };
 
 use super::*;
@@ -268,8 +268,12 @@ pub(super) fn openurl(r: &Run) {
     let Run {
         state, ctx, args, ..
     } = *r;
-    if args.is_empty() {
-        return usage(state, ctx, "/openurl <url>");
+    let (handlers, url) = match args.strip_prefix("-browser") {
+        Some(rest) if rest.is_empty() || rest.starts_with(' ') => (false, rest.trim()),
+        _ => (true, args),
+    };
+    if url.is_empty() {
+        return usage(state, ctx, "/openurl [-browser] <url>");
     }
-    open_url(state, args);
+    open_url_with(state, url, handlers);
 }

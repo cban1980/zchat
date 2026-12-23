@@ -88,6 +88,36 @@ SCENARIOS = {
     "modern-style": {"config": {"layout": {"style": "modern"}},
                      "steps": [("/buffer #test", "layout-modern", 1.0)]},
     "prefs-general": {"steps": [("/prefs", "prefs-general", 1.2)]},
+    # Link handlers: a matching link runs its command with the link as one
+    # argument (no shell), others don't; a missing program says so.
+    "links": {"config": {"behavior": {"link_handlers": [
+        {"pattern": "youtube.com", "enabled": True,
+         "command": "sh -c 'printf %s \"$1\" > \"$XDG_CONFIG_HOME/linkhit\"' _ {url}"},
+        {"pattern": "open.spotify.com", "enabled": True,
+         "command": "sh -c 'printf %s \"$1\" > \"$XDG_CONFIG_HOME/linkhit\"' _ {spotify_uri}"},
+        {"pattern": "broken.example", "enabled": True, "command": "zchat-no-such-program {url}"},
+        {"pattern": "off.example", "enabled": False, "command": "sh -c 'touch \"$XDG_CONFIG_HOME/linkhit\"'"}]}},
+     "steps": [
+        ("/openurl https://www.youtube.com/watch?v=a;id&b=$(id)'x", None, 1.0),
+        ("rb:File.read(File.join(ENV['XDG_CONFIG_HOME'], 'linkhit')) rescue :none", None, 0.2),
+        ("rb:File.delete(File.join(ENV['XDG_CONFIG_HOME'], 'linkhit'))", None, 0.2),
+        ("/openurl https://open.spotify.com/intl-sv/track/4uLU6?si=z", None, 1.0),
+        ("rb:File.read(File.join(ENV['XDG_CONFIG_HOME'], 'linkhit')) rescue :none", None, 0.2),
+        ("rb:File.delete(File.join(ENV['XDG_CONFIG_HOME'], 'linkhit'))", None, 0.2),
+        ("/openurl -browser https://youtube.com/watch?v=b", None, 1.0),
+        ("rb:File.read(File.join(ENV['XDG_CONFIG_HOME'], 'browserhit')) rescue :none", None, 0.2),
+        ("/openurl https://off.example/x", None, 1.0),
+        ("rb:File.read(File.join(ENV['XDG_CONFIG_HOME'], 'linkhit')) rescue :none", None, 0.2),
+        ("rb:File.read(File.join(ENV['XDG_CONFIG_HOME'], 'browserhit')) rescue :none", None, 0.2),
+        ("/openurl https://broken.example/x", "links-broken", 1.0),
+        ("rb:File.read(File.join(ENV['XDG_CONFIG_HOME'], 'browserhit')) rescue :none", None, 0.2),
+    ], "expect": ['"https://www.youtube.com/watch?v=a;id&b=$(id)\'x"', "1", '"spotify:track:4uLU6"', "1",
+                  '"https://youtube.com/watch?v=b"', ":none", '"https://off.example/x"',
+                  '"https://broken.example/x"']},
+    "prefs-links": {"config": {"behavior": {"link_handlers": [
+        {"pattern": "youtube.com", "command": "mpv {url}", "enabled": True},
+        {"pattern": "open.spotify.com", "command": "spotify --uri={spotify_uri}", "enabled": True}]}},
+     "steps": [("/prefs links", "prefs-links", 1.2)]},
     "prefs-appearance": {"steps": [("/prefs appearance", "prefs-appearance", 1.2)]},
     "prefs-layout": {"steps": [("/prefs layout", "prefs-layout", 1.2)]},
     "prefs-interface": {"steps": [("/prefs interface", "prefs-interface", 1.2)]},
@@ -286,6 +316,8 @@ def toml_value(v):
         return json.dumps(v)
     if isinstance(v, list):
         return "[" + ", ".join(toml_value(x) for x in v) + "]"
+    if isinstance(v, dict):  # inline table
+        return "{" + ", ".join(f"{k} = {toml_value(x)}" for k, x in v.items()) + "}"
     raise TypeError(v)
 
 
@@ -458,6 +490,17 @@ class Runner:
         first = sb / "config" / "zchat" / "scripts" if sc.get("legacy_scripts") else scripts
         first.mkdir(parents=True, exist_ok=True)
         shutil.copy(SCRIPT, first / "smoke.rb")
+        # A stand-in default browser: links zchat opens in "the browser" are
+        # written to config/browserhit instead of starting the real one.
+        apps = sb / "data" / "applications"
+        apps.mkdir(parents=True, exist_ok=True)
+        (apps / "smoke-browser.desktop").write_text(
+            "[Desktop Entry]\nType=Application\nName=Smoke browser\n"
+            "Exec=sh -c 'printf %s \"$1\" > \"$XDG_CONFIG_HOME/browserhit\"' _ %u\n"
+            "MimeType=x-scheme-handler/http;x-scheme-handler/https;\nNoDisplay=true\n")
+        (sb / "config" / "mimeapps.list").write_text(
+            "[Default Applications]\nx-scheme-handler/http=smoke-browser.desktop\n"
+            "x-scheme-handler/https=smoke-browser.desktop\n")
 
         irc = FakeIrcd(log_path=str(sb / "irc.jsonl"))
         alpha = irc.add_network("alpha", [("127.0.0.1", 0, False)], channels=CHANNELS,

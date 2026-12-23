@@ -925,6 +925,33 @@ pub struct Behavior {
     pub input_history_size: usize,
     /// Mark yourself away after this many idle minutes (0 = off).
     pub auto_away_minutes: u32,
+    /// Open matching links with a specific app (first match wins); other
+    /// links open in the default browser. See `crate::links`.
+    pub link_handlers: Vec<LinkHandler>,
+}
+
+/// "Open links to `pattern` with `command`" (e.g. youtube.com → mpv {url}).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LinkHandler {
+    /// A host (subdomains included), optionally with a path prefix:
+    /// `youtube.com`, `*.example.org`, `open.spotify.com/track`.
+    pub pattern: String,
+    /// Program and arguments (never run through a shell). `{url}` is the
+    /// link, `{spotify_uri}` a Spotify link as spotify:track:…; with no
+    /// placeholder the link is appended.
+    pub command: String,
+    pub enabled: bool,
+}
+
+impl Default for LinkHandler {
+    fn default() -> Self {
+        Self {
+            pattern: String::new(),
+            command: String::new(),
+            enabled: true,
+        }
+    }
 }
 
 impl Default for Behavior {
@@ -955,6 +982,7 @@ impl Default for Behavior {
             show_emoji_button: true,
             input_history_size: 500,
             auto_away_minutes: 0,
+            link_handlers: vec![],
         }
     }
 }
@@ -1075,6 +1103,22 @@ pub struct Menus {
     pub text: Vec<MenuItem>,
 }
 
+impl Menus {
+    /// A link menu still at the pre-0.2.6 default gets "Open in Browser".
+    pub fn migrate_url_menu(&mut self) {
+        let old = [("Open Link", "/openurl %u"), ("Copy Link", "/copy %u")];
+        let same = self.url.len() == old.len()
+            && self
+                .url
+                .iter()
+                .zip(old)
+                .all(|(m, (l, c))| m.label == l && m.command == c);
+        if same {
+            self.url = Menus::default().url;
+        }
+    }
+}
+
 impl Default for Menus {
     fn default() -> Self {
         Menus {
@@ -1123,7 +1167,11 @@ impl Default for Menus {
                 ("-", ""),
                 ("Close Network", "/close"),
             ]),
-            url: items(&[("Open Link", "/openurl %u"), ("Copy Link", "/copy %u")]),
+            url: items(&[
+                ("Open Link", "/openurl %u"),
+                ("Open in Browser", "/openurl -browser %u"),
+                ("Copy Link", "/copy %u"),
+            ]),
             text: items(&[("Copy", "/copy %t"), ("Say Selection", "/say %t")]),
         }
     }
@@ -1602,6 +1650,7 @@ impl Config {
             Ok(text) => match toml::from_str::<Config>(&text) {
                 Ok(mut cfg) => {
                     cfg.appearance.migrate_to_themes();
+                    cfg.menus.migrate_url_menu();
                     cfg
                 }
                 Err(e) => {
@@ -1867,6 +1916,37 @@ mod tests {
             cfg.network("irc.swepipe.se").map(|n| n.name.as_str()),
             Some("EFnet")
         );
+    }
+
+    #[test]
+    fn old_default_link_menu_gains_open_in_browser() {
+        let old = "[[menus.url]]\nlabel = \"Open Link\"\ncommand = \"/openurl %u\"\n\
+                   [[menus.url]]\nlabel = \"Copy Link\"\ncommand = \"/copy %u\"\n";
+        let mut cfg: Config = toml::from_str(old).unwrap();
+        cfg.menus.migrate_url_menu();
+        assert_eq!(cfg.menus.url, Menus::default().url);
+        assert_eq!(cfg.menus.url[1].command, "/openurl -browser %u");
+        // A menu the user changed is left alone.
+        let custom = "[[menus.url]]\nlabel = \"Open Link\"\ncommand = \"/openurl %u\"\n";
+        let mut cfg: Config = toml::from_str(custom).unwrap();
+        cfg.menus.migrate_url_menu();
+        assert_eq!(cfg.menus.url.len(), 1);
+    }
+
+    #[test]
+    fn link_handlers_round_trip() {
+        let mut cfg = Config::default();
+        cfg.behavior.link_handlers.push(LinkHandler {
+            pattern: "youtube.com".into(),
+            command: "mpv {url}".into(),
+            enabled: true,
+        });
+        let text = toml::to_string(&cfg).unwrap();
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back.behavior.link_handlers, cfg.behavior.link_handlers);
+        // Older configs without the field load with none.
+        let old: Config = toml::from_str("[behavior]\nautoconnect = true\n").unwrap();
+        assert!(old.behavior.link_handlers.is_empty());
     }
 
     #[test]

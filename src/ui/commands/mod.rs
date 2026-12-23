@@ -454,7 +454,10 @@ pub(super) const COMMANDS: &[Cmd] = &[
     },
     Cmd {
         names: &["openurl", "url"],
-        help: &[],
+        help: &[(
+            "/openurl [-browser] <url>",
+            "open a link (with its link handler's app; -browser: in the browser)",
+        )],
         run: buffers::openurl,
     },
     Cmd {

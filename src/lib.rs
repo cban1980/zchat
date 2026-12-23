@@ -9,6 +9,7 @@ pub mod event;
 pub mod format;
 pub mod interface;
 pub mod irc;
+pub mod links;
 pub mod logging;
 pub mod platform;
 #[cfg(feature = "gui")]
