@@ -75,21 +75,26 @@ fn servers_group(cfg: &Cfg) -> adw::PreferencesGroup {
 fn identd_group(cfg: &Cfg) -> adw::PreferencesGroup {
     let g = group(
         "Ident server",
-        Some("Answers IRC servers' ident queries for zchat's own connections, so you show up as user instead of ~user. In bouncer mode the bouncer answers instead. Takes effect after restarting zchat."),
+        Some("Answers IRC servers' ident queries for zchat's own connections, so you show up as “user” instead of “~user”. In bouncer mode the bouncer answers instead. Changes take effect after restarting zchat."),
     );
-    g.add(&switch_row(
+    let on = switch_row(
         cfg,
         "Built-in identd",
         Some("Port 113 needs permission on Linux; zchat says how if it can't open it"),
         g!(identd.enabled),
-    ));
-    g.add(&spin_row(
+    );
+    g.add(&on);
+    let port = spin_row(
         cfg,
         "Port",
         Some("113, or a higher port that your firewall redirects 113 to"),
         (1.0, 65535.0, 1.0),
         g!(identd.port),
-    ));
+    );
+    on.bind_property("active", &port, "sensitive")
+        .sync_create()
+        .build();
+    g.add(&port);
     g
 }
 

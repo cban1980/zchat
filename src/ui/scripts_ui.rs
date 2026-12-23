@@ -376,8 +376,8 @@ fn ruby_group(state: &Shared, engine: &Engine) -> adw::PreferencesGroup {
 
     let backend = adw::ComboRow::builder()
         .title("Backend")
-        .subtitle("Embedded runs scripts inside zchat; external runs them in a separate ruby (any version ≥ 3.0, your gems, crash-isolated)")
-        .model(&gtk::StringList::new(&["Embedded", "External ruby process"]))
+        .subtitle("Run scripts inside zchat, or in a separate ruby process (3.0 or newer, with your own gems, isolated from crashes)")
+        .model(&gtk::StringList::new(&["Embedded", "External"]))
         .selected(u32::from(cfg.backend == "external"))
         .build();
     let ruby = adw::EntryRow::builder()
