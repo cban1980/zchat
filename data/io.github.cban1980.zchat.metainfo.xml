@@ -56,6 +56,11 @@
     <content_attribute id="social-chat">intense</content_attribute>
   </content_rating>
   <releases>
+    <release version="0.2.4" date="2026-12-23">
+      <description>
+        <p>zchat identifies to NickServ by itself (and the bouncer does too, while zchat is closed): set the password in the network's settings. It takes your nick back with GHOST or RELEASE. A bundled dalnet script handles DALnet's ChanServ and MemoServ. Channels now open at their newest line instead of partway up a long backlog, and the message bar lost its leading gap.</p>
+      </description>
+    </release>
     <release version="0.2.3" date="2026-12-23">
       <description>
         <p>Fixes zchat freezing when opening a query from the member list's right-click menu. The IRCnet and EFnet presets list only servers that accept clients from Sweden.</p>

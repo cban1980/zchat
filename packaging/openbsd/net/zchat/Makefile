@@ -2,7 +2,7 @@ COMMENT =	XChat/HexChat-style IRC client with Ruby scripting
 
 GH_ACCOUNT =	cban1980
 GH_PROJECT =	zchat
-GH_TAGNAME =	v0.2.3
+GH_TAGNAME =	v0.2.4
 
 CATEGORIES =	net x11
 

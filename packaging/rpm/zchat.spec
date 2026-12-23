@@ -23,7 +23,7 @@
 %{!?_metainfodir:%global _metainfodir %{_datadir}/metainfo}
 
 Name:           zchat
-Version:        0.2.3
+Version:        0.2.4
 Release:        1%{?dist}
 Summary:        XChat/HexChat-style IRC client with Ruby scripting
 License:        GPL-2.0-or-later
@@ -142,6 +142,11 @@ cargo test --release --offline --locked --no-default-features --lib
 %{_unitdir}/zchat-core@.service
 
 %changelog
+* Wed Dec 23 2026 cban1980 - 0.2.4-1
+- NickServ identify built in, also done by the bouncer while detached
+- dalnet services script; masked password script options
+- Open buffers at their newest line; tighter message bar
+
 * Wed Dec 23 2026 cban1980 - 0.2.3-1
 - Fix the GUI hanging on Query from the member list's nick menu
 - Preset servers that accept clients from Sweden
