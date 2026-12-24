@@ -23,7 +23,7 @@
 %{!?_metainfodir:%global _metainfodir %{_datadir}/metainfo}
 
 Name:           zchat
-Version:        0.2.9
+Version:        0.2.10
 Release:        1%{?dist}
 Summary:        XChat/HexChat-style IRC client with Ruby scripting
 License:        GPL-2.0-or-later
@@ -142,6 +142,10 @@ cargo test --release --offline --locked --no-default-features --lib
 %{_unitdir}/zchat-core@.service
 
 %changelog
+* Thu Dec 24 2026 cban1980 - 0.2.10-1
+- Fix queries showing only their newest line after switching buffers
+- Keep an open query when someone takes its nick
+
 * Thu Dec 24 2026 cban1980 - 0.2.9-1
 - Shorter README; the reference documentation moves to docs/ and is packaged
 
