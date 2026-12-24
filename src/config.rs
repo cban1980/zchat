@@ -1213,7 +1213,7 @@ pub struct CoreLink {
     pub save_password: bool,
     /// Path of the zchat-core binary on the server.
     pub remote_path: String,
-    /// How many past events per network to fetch when attaching.
+    /// How many past events per buffer (channel, query) to fetch when attaching.
     pub backlog_lines: u32,
     /// Extra arguments passed to ssh (e.g. "-J jumphost"). They come first,
     /// so their `-o` options override zchat's.

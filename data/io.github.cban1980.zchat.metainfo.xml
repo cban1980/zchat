@@ -56,6 +56,11 @@
     <content_attribute id="social-chat">intense</content_attribute>
   </content_rating>
   <releases>
+    <release version="0.2.11" date="2026-12-24">
+      <description>
+        <p>Bouncer mode: re-attaching keeps your buffers and only adds what you missed, so queries no longer lose their history to a busy channel; backlog is kept per channel and query; open queries are restored on attach; and the client notices at once when the bouncer restarts.</p>
+      </description>
+    </release>
     <release version="0.2.10" date="2026-12-24">
       <description>
         <p>Fixes a query showing only its newest line after switching back to it from a busy channel, and an open query being replaced when someone changed to its nick.</p>

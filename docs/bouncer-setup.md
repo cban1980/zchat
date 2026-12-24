@@ -122,9 +122,12 @@ then attaches to the core instead of connecting to IRC itself.
 
 - **Attaching** happens automatically when zchat starts. The status buffer
   says *Attached to zchat-core X on host*, the backlog is replayed into
-  your buffers (`backlog_lines`, default 1000), and channels, members and
-  topics are restored. Mentions and private messages from while you were away are
-  listed separately.
+  your buffers (`backlog_lines` per channel or query, default 1000), and
+  channels, open queries, members and topics are restored. Mentions and
+  private messages from while you were away are listed separately.
+- **Re-attaching** (after a dropped link or a bouncer restart) keeps your
+  buffers, drafts and scroll position and only adds what you missed, marked
+  unread. Queries you closed stay closed unless a new message arrives.
 - **Detaching:** close zchat, type `/detach`, or press **Detach** in
   Preferences → Bouncer. The core stays connected and,
   with `behavior.away_on_detach`, marks you away until you return.
