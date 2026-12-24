@@ -62,8 +62,29 @@ pub(in crate::ui) fn send_to(state: &Shared, net: NetId, cmd: ClientCommand) {
         }
         other => other,
     };
+    expect_echo(state, net, &cmd);
     let tx = state.borrow().cmd_tx.clone();
     let _ = tx.send_blocking((net, cmd));
+}
+
+/// Bouncer mode: the core echoes our own messages back with its timestamp.
+/// Remember what we sent so the echo isn't printed a second time.
+fn expect_echo(state: &Shared, net: NetId, cmd: &ClientCommand) {
+    let (ClientCommand::Privmsg { target, text } | ClientCommand::Notice { target, text }) = cmd
+    else {
+        return;
+    };
+    let mut st = state.borrow_mut();
+    // Same rules as the core's: CTCP replies and the like aren't echoed.
+    if !st.remote || (text.starts_with('\x01') && !text.starts_with("\x01ACTION ")) {
+        return;
+    }
+    let shown = crate::automation::mask_secrets(target, text).unwrap_or_else(|| text.clone());
+    let q = &mut st.pending_own;
+    while q.front().is_some_and(|e| e.3.elapsed().as_secs() > 60) || q.len() >= 64 {
+        q.pop_front();
+    }
+    q.push_back((net, target.to_lowercase(), shown, Instant::now()));
 }
 
 /// Connect `params`. `net`: reuse that network slot (reconnect/switch server);

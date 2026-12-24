@@ -172,6 +172,7 @@ pub(in crate::ui) fn ensure_buffer(state: &Shared, net: NetId, name: &str, kind:
             history: Vec::new(),
             draft: String::new(),
             tag_limit: 1000,
+            wm: Default::default(),
         },
     );
     crate::ui::layout::relayout_buflist(state);
@@ -209,6 +210,25 @@ pub(in crate::ui) fn update_dot(state: &Shared, net: NetId) {
             dot.remove_css_class("online");
         }
     }
+}
+
+/// The user closed a buffer (/close, a script): in bouncer mode remember a
+/// closed query so a re-attach doesn't bring it back (see `closed_queries`).
+pub(in crate::ui) fn close_buffer(state: &Shared, net: NetId, name: &str) {
+    {
+        let mut st = state.borrow_mut();
+        let k = bkey(net, name);
+        let last = st
+            .buffers
+            .get(&k)
+            .filter(|b| b.kind == BufKind::Query)
+            .map(|b| b.wm.last());
+        if let (true, Some(last)) = (st.remote, last) {
+            let last = if last > 0 { last } else { crate::util::now() };
+            st.closed_queries.insert(k, last);
+        }
+    }
+    remove_buffer(state, net, name);
 }
 
 pub(in crate::ui) fn remove_buffer(state: &Shared, net: NetId, name: &str) {

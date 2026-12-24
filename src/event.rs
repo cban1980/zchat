@@ -143,6 +143,13 @@ pub enum AppEvent {
     },
     /// Bouncer mode: all backlog has been sent.
     ReplayDone,
+    /// Bouncer mode (client side only, never accepted from the wire): a
+    /// live event with the time the core stamped it with. The UI uses it to
+    /// know how far each buffer is up to date when it re-attaches.
+    Live {
+        ts: i64,
+        ev: Box<AppEvent>,
+    },
 
     Connecting {
         server: String,
@@ -318,11 +325,32 @@ pub enum AppEvent {
 }
 
 impl AppEvent {
+    /// Does the core keep this event in its backlog (and replay it)?
+    pub fn is_stored(&self) -> bool {
+        matches!(
+            self,
+            AppEvent::Privmsg { .. }
+                | AppEvent::Notice { .. }
+                | AppEvent::Join { .. }
+                | AppEvent::Part { .. }
+                | AppEvent::Kick { .. }
+                | AppEvent::Quit { .. }
+                | AppEvent::NickChange { .. }
+                | AppEvent::Topic { .. }
+                | AppEvent::Mode { .. }
+                | AppEvent::Invite { .. }
+                | AppEvent::Netsplit { .. }
+                | AppEvent::Registered { .. }
+                | AppEvent::Disconnected { .. }
+                | AppEvent::Error(_)
+        )
+    }
+
     /// The core protocol revision a client needs to understand this event
     /// (the core doesn't send newer events to older clients).
     pub fn min_revision(&self) -> u32 {
         match self {
-            AppEvent::Replay { ev, .. } => ev.min_revision(),
+            AppEvent::Replay { ev, .. } | AppEvent::Live { ev, .. } => ev.min_revision(),
             AppEvent::Isupport(_)
             | AppEvent::Caps(_)
             | AppEvent::Lag { .. }

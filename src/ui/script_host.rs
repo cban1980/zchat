@@ -6,8 +6,8 @@ use std::rc::{Rc, Weak};
 use gtk::{gdk, gio, glib, prelude::*};
 
 use super::window::{
-    ensure_buffer, open_url, remove_buffer, strip_prefix, switch_to, BufKind, Shared, State,
-    GLOBAL, STATUS,
+    close_buffer, ensure_buffer, open_url, strip_prefix, switch_to, BufKind, Shared, State, GLOBAL,
+    STATUS,
 };
 use crate::automation::{is_highlight, is_ignored};
 use crate::event::NetId;
@@ -183,7 +183,7 @@ fn run(state: &Shared, action: HostAction) {
                 ensure_buffer(state, GLOBAL, &name, BufKind::Query);
             }
         }
-        HostAction::CloseBuffer { net, name } => remove_buffer(state, net, &name),
+        HostAction::CloseBuffer { net, name } => close_buffer(state, net, &name),
         HostAction::ClearBuffer { net, name } => {
             if let Some(b) = state.borrow().buffer(net, buffer_name(&name)) {
                 b.text.set_text("");

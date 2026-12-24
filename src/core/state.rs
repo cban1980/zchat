@@ -51,6 +51,7 @@ impl NetTrack {
                 })
                 .collect(),
             info: self.info.clone(),
+            queries: Vec::new(),
         }
     }
 

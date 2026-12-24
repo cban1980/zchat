@@ -24,6 +24,10 @@ use crate::util::now;
 
 /// Events kept per network (in memory and on disk).
 const BACKLOG_CAP: usize = 5000;
+/// A buffer's newest events are never evicted from the backlog to make room
+/// for another buffer's while it holds at most this many: a busy channel
+/// can't push a quiet private conversation out of the core's memory.
+const BACKLOG_FLOOR: usize = 300;
 /// Lines a client may fall behind by before the core drops it (it can
 /// re-attach and gets the backlog again).
 const CLIENT_QUEUE_CAP: usize = 50_000;
@@ -159,8 +163,46 @@ struct Stored {
     ev: AppEvent,
 }
 
+/// The buffer an event is shown in: a lowercase channel or query peer; ""
+/// for the status buffer and events that concern the whole network.
+fn buffer_key(ev: &AppEvent) -> String {
+    use crate::irc::message::is_channel;
+    let key = match ev {
+        AppEvent::Privmsg { target, .. } | AppEvent::Notice { target, .. }
+            if is_channel(target) =>
+        {
+            target
+        }
+        AppEvent::Privmsg { .. } | AppEvent::Notice { .. } => {
+            return query_peer(ev).unwrap_or_default().to_lowercase()
+        }
+        AppEvent::Join { channel, .. }
+        | AppEvent::Part { channel, .. }
+        | AppEvent::Kick { channel, .. }
+        | AppEvent::Topic { channel, .. }
+        | AppEvent::Invite { channel, .. } => channel,
+        AppEvent::Mode { target, .. } if is_channel(target) => target,
+        _ => return String::new(),
+    };
+    key.to_lowercase()
+}
+
+/// The other side of a private message: our own lines (recorded with an
+/// empty mask) go to their target, everyone else's come from them.
+fn query_peer(ev: &AppEvent) -> Option<&str> {
+    use crate::irc::message::is_channel;
+    match ev {
+        AppEvent::Privmsg {
+            from, mask, target, ..
+        } if !is_channel(target) => Some(if mask.is_empty() { target } else { from }),
+        _ => None,
+    }
+}
+
 struct Backlog {
     items: VecDeque<(i64, AppEvent)>,
+    /// Events held per buffer (see [`buffer_key`]).
+    counts: HashMap<String, usize>,
     path: PathBuf,
     /// Lines in the file; compacted when it grows past 2× the cap.
     file_lines: usize,
@@ -178,18 +220,79 @@ impl Backlog {
                 file_lines += 1;
                 if let Ok(s) = serde_json::from_str::<Stored>(&l) {
                     items.push_back((s.ts, s.ev));
-                    if items.len() > BACKLOG_CAP {
-                        items.pop_front();
+                }
+            }
+        }
+        let mut b = Backlog {
+            items: VecDeque::new(),
+            counts: HashMap::new(),
+            path,
+            file_lines,
+            file: None,
+        };
+        for (ts, ev) in items {
+            b.add(ts, ev);
+        }
+        b
+    }
+
+    /// Keep an event in memory, evicting the oldest one that can go.
+    fn add(&mut self, ts: i64, ev: AppEvent) {
+        *self.counts.entry(buffer_key(&ev)).or_default() += 1;
+        self.items.push_back((ts, ev));
+        while self.items.len() > BACKLOG_CAP {
+            // The oldest event of a buffer holding more than its share;
+            // when every buffer is within it, simply the oldest.
+            let at = self
+                .items
+                .iter()
+                .position(|(_, e)| {
+                    self.counts.get(&buffer_key(e)).copied().unwrap_or(0) > BACKLOG_FLOOR
+                })
+                .unwrap_or(0);
+            if let Some((_, gone)) = self.items.remove(at) {
+                let k = buffer_key(&gone);
+                if let Some(c) = self.counts.get_mut(&k) {
+                    *c -= 1;
+                    if *c == 0 {
+                        self.counts.remove(&k);
                     }
                 }
             }
         }
-        Backlog {
-            items,
-            path,
-            file_lines,
-            file: None,
+    }
+
+    /// People we have a private conversation with, most recent last.
+    fn queries(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for (_, ev) in self.items.iter().rev() {
+            if let (AppEvent::Privmsg { .. }, Some(p)) = (ev, query_peer(ev)) {
+                if !out.iter().any(|q| q.eq_ignore_ascii_case(p)) {
+                    out.push(p.to_string());
+                }
+            }
         }
+        out.reverse();
+        out
+    }
+
+    /// What to replay to a client asking for `lines` per buffer: each
+    /// buffer's newest events, in time order.
+    fn replay(&self, lines: usize, revision: u32) -> Vec<&(i64, AppEvent)> {
+        let mut per: HashMap<String, usize> = HashMap::new();
+        let mut out: Vec<&(i64, AppEvent)> = self
+            .items
+            .iter()
+            .rev()
+            .filter(|(_, ev)| ev.min_revision() <= revision)
+            .filter(|(_, ev)| {
+                let n = per.entry(buffer_key(ev)).or_default();
+                *n += 1;
+                *n <= lines
+            })
+            .collect();
+        out.reverse();
+        out
     }
 
     /// Already stored? (History fetched again after a core restart.)
@@ -207,10 +310,7 @@ impl Backlog {
 
     fn push(&mut self, ts: i64, ev: AppEvent) {
         let rec = serde_json::to_string(&Stored { ts, ev: ev.clone() }).unwrap_or_default();
-        self.items.push_back((ts, ev));
-        if self.items.len() > BACKLOG_CAP {
-            self.items.pop_front();
-        }
+        self.add(ts, ev);
         if self.file_lines >= BACKLOG_CAP * 2 {
             self.rewrite();
             return;
@@ -258,23 +358,7 @@ impl Backlog {
 
 /// Events worth replaying to a client that attaches later.
 fn storable(ev: &AppEvent) -> bool {
-    matches!(
-        ev,
-        AppEvent::Privmsg { .. }
-            | AppEvent::Notice { .. }
-            | AppEvent::Join { .. }
-            | AppEvent::Part { .. }
-            | AppEvent::Kick { .. }
-            | AppEvent::Quit { .. }
-            | AppEvent::NickChange { .. }
-            | AppEvent::Topic { .. }
-            | AppEvent::Mode { .. }
-            | AppEvent::Invite { .. }
-            | AppEvent::Netsplit { .. }
-            | AppEvent::Registered { .. }
-            | AppEvent::Disconnected { .. }
-            | AppEvent::Error(_)
-    )
+    ev.is_stored()
 }
 
 // =========================================================================
@@ -452,7 +536,19 @@ impl Core {
     }
 
     fn welcome(&self) -> Welcome {
-        let mut nets: Vec<_> = self.nets.values().map(|n| n.snapshot()).collect();
+        let mut nets: Vec<_> = self
+            .nets
+            .values()
+            .map(|n| {
+                let mut s = n.snapshot();
+                s.queries = self
+                    .backlogs
+                    .get(&n.id)
+                    .map(|b| b.queries())
+                    .unwrap_or_default();
+                s
+            })
+            .collect();
         nets.sort_by_key(|n| n.id);
         Welcome {
             protocol: PROTOCOL,
@@ -589,12 +685,7 @@ impl Core {
         ids.sort();
         for net in ids {
             if let Some(b) = self.backlogs.get(&net) {
-                let items = b
-                    .items
-                    .iter()
-                    .filter(|(_, ev)| ev.min_revision() <= revision);
-                let total = items.clone().count();
-                for (ts, ev) in items.skip(total.saturating_sub(backlog as usize)) {
+                for (ts, ev) in b.replay(backlog as usize, revision) {
                     tx.send(line(&FromCore::Backlog {
                         net,
                         ts: *ts,
@@ -705,7 +796,14 @@ impl Core {
                     };
                     let ts = now();
                     self.record(net, ts, &ev);
-                    self.broadcast(Some(from), &FromCore::Event { net, ts, ev });
+                    let msg = FromCore::Event { net, ts, ev };
+                    self.broadcast(Some(from), &msg);
+                    // The sender learns the core's timestamp of its line (it
+                    // keeps track of what each buffer shows, see
+                    // `Buffer::note_core_ts`); older clients would print it twice.
+                    if let Some(c) = self.clients.get(&from).filter(|c| c.revision >= 2) {
+                        c.tx.send(line(&msg));
+                    }
                 }
                 self.send_irc(net, cmd);
             }
@@ -1441,6 +1539,84 @@ mod tests {
         write_private(&f, b"new").unwrap();
         assert_eq!(mode(&f), 0o600);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn pm(from: &str, to: &str, text: &str, own: bool) -> AppEvent {
+        AppEvent::Privmsg {
+            from: from.into(),
+            mask: if own {
+                String::new()
+            } else {
+                format!("{from}!u@h")
+            },
+            target: to.into(),
+            text: text.into(),
+        }
+    }
+
+    fn mem_backlog() -> Backlog {
+        Backlog {
+            items: VecDeque::new(),
+            counts: HashMap::new(),
+            path: PathBuf::new(),
+            file_lines: 0,
+            file: None,
+        }
+    }
+
+    #[test]
+    fn buffers_are_keyed_by_channel_or_peer() {
+        assert_eq!(buffer_key(&pm("Bob", "#Rust", "x", false)), "#rust");
+        assert_eq!(buffer_key(&pm("Alice", "me", "x", false)), "alice");
+        assert_eq!(buffer_key(&pm("me", "Alice", "x", true)), "alice");
+        assert_eq!(
+            buffer_key(&AppEvent::Quit {
+                who: "a".into(),
+                reason: None
+            }),
+            ""
+        );
+    }
+
+    #[test]
+    fn a_busy_channel_cannot_push_out_a_query() {
+        let mut b = mem_backlog();
+        b.add(1, pm("alice", "me", "old pm", false));
+        b.add(2, pm("me", "alice", "my line", true));
+        for i in 0..(BACKLOG_CAP + 500) {
+            b.add(
+                10 + i as i64,
+                pm("chatter", "#busy", &format!("c{i}"), false),
+            );
+        }
+        assert_eq!(b.items.len(), BACKLOG_CAP);
+        assert_eq!(b.queries(), ["alice"]);
+        let replay = b.replay(1000, 1);
+        let texts: Vec<_> = replay
+            .iter()
+            .filter_map(|(_, e)| match e {
+                AppEvent::Privmsg { text, target, .. } if !target.starts_with('#') => {
+                    Some(text.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, ["old pm", "my line"]);
+        // Per buffer: the channel is cut to what was asked, in time order.
+        let chan: Vec<_> = replay.iter().filter(|(t, _)| *t >= 10).collect();
+        assert_eq!(chan.len(), 1000);
+        assert!(replay.windows(2).all(|w| w[0].0 <= w[1].0));
+        assert_eq!(b.replay(10, 1).len(), 12);
+    }
+
+    #[test]
+    fn a_query_over_its_share_gives_way() {
+        let mut b = mem_backlog();
+        for i in 0..(BACKLOG_CAP + 100) {
+            b.add(i as i64, pm("alice", "me", &format!("p{i}"), false));
+        }
+        assert_eq!(b.items.len(), BACKLOG_CAP);
+        assert!(matches!(&b.items[0].1, AppEvent::Privmsg { text, .. } if text == "p100"));
     }
 
     #[test]

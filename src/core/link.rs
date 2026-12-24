@@ -181,7 +181,7 @@ async fn session(
                     }
                     FromCore::Backlog { net, ts, ev } if accepted_from_core(&ev) => (net, AppEvent::Replay { ts, ev: Box::new(ev) }),
                     FromCore::BacklogDone => (0, AppEvent::ReplayDone),
-                    FromCore::Event { net, ev, .. } if accepted_from_core(&ev) => (net, ev),
+                    FromCore::Event { net, ts, ev } if accepted_from_core(&ev) => (net, AppEvent::Live { ts, ev: Box::new(ev) }),
                     FromCore::Backlog { ev, .. } | FromCore::Event { ev, .. } => {
                         log::warn!("ignoring a {} event from the core", variant_name(&ev));
                         continue;
@@ -222,7 +222,9 @@ fn accepted_from_core(ev: &AppEvent) -> bool {
     use AppEvent as E;
     match ev {
         // History: one level, and only of acceptable events.
-        E::Replay { ev, .. } => !matches!(**ev, E::Replay { .. }) && accepted_from_core(ev),
+        E::Replay { ev, .. } => {
+            !matches!(**ev, E::Replay { .. } | E::Live { .. }) && accepted_from_core(ev)
+        }
         E::Connecting { .. }
         | E::Connected { .. }
         | E::Registered { .. }
@@ -261,6 +263,7 @@ fn accepted_from_core(ev: &AppEvent) -> bool {
         | E::ScriptCommand { .. }
         | E::CoreStatus { .. }
         | E::CoreWelcome(_)
+        | E::Live { .. }
         | E::ReplayDone => false,
     }
 }
@@ -300,6 +303,10 @@ mod tests {
                 }),
             },
             AppEvent::ReplayDone,
+            AppEvent::Live {
+                ts: 0,
+                ev: Box::new(AppEvent::Error("x".into())),
+            },
             AppEvent::CertTrusted {
                 network: "n".into(),
                 fingerprint: "aa".into(),

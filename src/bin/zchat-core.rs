@@ -28,7 +28,16 @@ fn main() {
     };
     let result = match cmd.as_str() {
         "serve" => rt().block_on(server::serve()),
-        "attach" => rt().block_on(server::attach()),
+        "attach" => {
+            // Not `rt().block_on(..)`: dropping a runtime waits for the
+            // blocking stdin read, which never ends once the core has gone —
+            // the process (and the ssh session) would linger and the client
+            // would never notice that the core died.
+            let rt = rt();
+            let r = rt.block_on(server::attach());
+            rt.shutdown_background();
+            r
+        }
         "status" => rt().block_on(server::status()),
         "install" => server::install(),
         "start" | "stop" | "restart" => zchat::core::service::control(&cmd),

@@ -16,7 +16,11 @@ pub const PROTOCOL: u32 = 1;
 ///
 /// 1: Isupport, Caps, Lag, UserState, Monitor and Netsplit events;
 ///    `NetSnap::info`; `ClientCommand::Monitor`.
-pub const REVISION: u32 = 1;
+///
+/// 2: `NetSnap::queries`; the core echoes a client's own messages back to it
+///    (with the core's timestamp), and replays up to `backlog` lines of
+///    each buffer instead of the newest `backlog` of the whole network.
+pub const REVISION: u32 = 2;
 
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -94,6 +98,11 @@ pub struct NetSnap {
     /// ISUPPORT, caps, lag, away and notify state (revision 1).
     #[serde(default)]
     pub info: crate::irc::NetInfo,
+    /// People we have private conversations with (from the core's backlog,
+    /// oldest first), so the client can open their buffers even when the
+    /// replay doesn't reach back to them. Absent from older cores.
+    #[serde(default)]
+    pub queries: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

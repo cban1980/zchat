@@ -99,6 +99,64 @@ pub(super) struct Buffer {
     pub draft: String,
     /// Prune unused text tags (links, nicks, colors) above this many.
     pub tag_limit: i32,
+    /// Bouncer mode: how far the core's history is shown here.
+    pub wm: Watermark,
+}
+
+/// Bouncer mode: what a buffer shows of the core's history, by the core's
+/// timestamps: the time of the newest line and how many lines carry
+/// exactly that time. A re-attach keeps the buffer; the replay then only
+/// adds what is newer.
+#[derive(Default, Debug)]
+pub(super) struct Watermark {
+    ts: i64,
+    n: u32,
+    /// Re-attached: replayed events at or before the old mark are on screen.
+    pub reconcile: bool,
+    /// What a replay must skip: events before `skip_ts`, and the first
+    /// `skip_left` ones stamped exactly `skip_ts` (the mark when the buffer
+    /// was kept; `ts`/`n` keep moving as new lines are shown).
+    skip_ts: i64,
+    skip_left: u32,
+}
+
+impl Watermark {
+    /// A line stamped `ts` by the core was shown.
+    pub fn note(&mut self, ts: i64) {
+        if ts > self.ts {
+            self.ts = ts;
+            self.n = 1;
+        } else if ts == self.ts {
+            self.n += 1;
+        }
+    }
+
+    /// Core time of the newest line shown (0: none yet).
+    pub fn last(&self) -> i64 {
+        self.ts
+    }
+
+    /// A re-attach keeps the buffer: the replay only adds what is newer.
+    pub fn start_reconcile(&mut self) {
+        self.reconcile = true;
+        self.skip_ts = self.ts;
+        self.skip_left = self.n;
+    }
+
+    /// Replay: is the event stamped `ts` already shown?
+    pub fn replay_seen(&mut self, ts: i64) -> bool {
+        if !self.reconcile {
+            return false;
+        }
+        if ts < self.skip_ts {
+            return true;
+        }
+        if ts == self.skip_ts && self.skip_left > 0 {
+            self.skip_left -= 1;
+            return true;
+        }
+        false
+    }
 }
 
 /// Per-network connection state.
@@ -184,6 +242,15 @@ pub(super) struct State {
     pub remote: bool,
     /// While replaying core backlog: the replayed event's unix time.
     pub replay_ts: Option<i64>,
+    /// While handling a live event from the core: the time it carries.
+    pub live_ts: Option<i64>,
+    /// Bouncer mode: own messages sent to the core, waiting for its echo
+    /// (network, lowercase target, text, when).
+    pub pending_own: std::collections::VecDeque<(NetId, String, String, Instant)>,
+    /// Bouncer mode: queries the user closed (buffer key -> core time of the
+    /// last line shown), so a re-attach doesn't bring them back with old
+    /// history. A newer message still reopens them.
+    pub closed_queries: std::collections::HashMap<String, i64>,
     /// During one backlog replay: whether a script handles `:backlog`
     /// (asked once per replay), and how many lines it was given.
     pub replay_scripts: Option<bool>,
@@ -281,6 +348,27 @@ pub(super) fn set_script_context(state: &Shared, eng: &ScriptEngine, net: NetId,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn watermark_skips_only_what_is_shown() {
+        let mut w = Watermark::default();
+        // Shown: 3 lines at t=10, then 2 at t=11 (the last one a live one).
+        for ts in [10, 10, 10, 11, 11] {
+            w.note(ts);
+        }
+        w.start_reconcile();
+        // Replay of the same history plus two new lines (one in the same
+        // second as the last shown line, one later), nothing older kept.
+        let replay = [9, 10, 10, 10, 11, 11, 11, 12];
+        let shown: Vec<bool> = replay.iter().map(|t| !w.replay_seen(*t)).collect();
+        assert_eq!(
+            shown,
+            [false, false, false, false, false, false, true, true]
+        );
+        // The new lines moved the mark; a buffer that wasn't kept skips nothing.
+        let mut fresh = Watermark::default();
+        assert!(!fresh.replay_seen(1));
+    }
 
     #[test]
     fn buffer_keys_are_per_network() {

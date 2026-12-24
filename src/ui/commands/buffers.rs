@@ -3,7 +3,7 @@
 use crate::event::ClientCommand;
 use crate::irc::is_channel;
 use crate::ui::window::{
-    close_network, open_url_with, remove_buffer, send_to, sys, sys_err, BufKind, Shared, GLOBAL,
+    close_buffer, close_network, open_url_with, send_to, sys, sys_err, BufKind, Shared, GLOBAL,
 };
 
 use super::*;
@@ -233,9 +233,9 @@ pub(super) fn close(r: &Run) {
                     reason: None,
                 },
             );
-            remove_buffer(state, net, &cur);
+            close_buffer(state, net, &cur);
         }
-        _ => remove_buffer(state, net, &cur),
+        _ => close_buffer(state, net, &cur),
     }
 }
 

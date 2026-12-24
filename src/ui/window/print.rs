@@ -72,6 +72,20 @@ fn print_ex(
     hide: Option<&str>,
 ) {
     let k = bkey(net, buffer);
+    {
+        // Re-attached: this buffer was kept; skip what is already on screen.
+        let mut st = state.borrow_mut();
+        let replay = st.replay_ts;
+        if let Some(ts) = replay {
+            let skip = match st.buffers.get_mut(&k) {
+                Some(b) => b.wm.replay_seen(ts),
+                None => st.closed_queries.get(&k).is_some_and(|c| ts <= *c),
+            };
+            if skip {
+                return;
+            }
+        }
+    }
     if !state.borrow().buffers.contains_key(&k) {
         let kind = if buffer == STATUS {
             BufKind::Status
@@ -85,11 +99,14 @@ fn print_ex(
     // Joins/parts/mode lines etc. are "low" activity in the hotlist.
     let low_only = matches!(parts.first(), Some(Part::T(_, "event" | "sys")));
     let mut plain = String::new();
+    // Replayed into a kept buffer: new to this client, so it is logged.
+    let gap_line;
     {
         let mut st = state.borrow_mut();
         let level = crate::ui::activity::level(&st, net, buffer);
         let window_active = st.w.window.is_active() && st.w.window.is_visible();
         let replay_ts = st.replay_ts;
+        let live_ts = st.live_ts;
         let is_current = st.current == k;
         let colors = theme::colors();
         let adj = st.w.scroller.vadjustment();
@@ -106,7 +123,9 @@ fn print_ex(
         };
         let at_bottom = following || adj.value() + adj.page_size() >= adj.upper() - 4.0;
         let aligned = a.align_nicks;
-        let unseen = !(is_current && window_active) && replay_ts.is_none();
+        // Replayed lines are history, except those a kept buffer missed
+        // while detached (re-attach).
+        let unseen = !(is_current && window_active) && (replay_ts.is_none() || b.wm.reconcile);
 
         let text = b.text.clone();
         let now = match replay_ts {
@@ -260,6 +279,10 @@ fn print_ex(
         }
 
         text.move_mark(&b.end_mark, &text.end_iter());
+        if let Some(ts) = replay_ts.or(live_ts) {
+            b.wm.note(ts);
+        }
+        gap_line = replay_ts.is_some() && b.wm.reconcile;
         if is_current && at_bottom {
             // At the end when the line came: keep following it (also heals a
             // `follow` cleared by a scroll that never moved the view).
@@ -291,7 +314,9 @@ fn print_ex(
             .get(&k)
             .map(|b| b.name.clone())
             .unwrap_or_default();
-        if st.replay_ts.is_none() && (net == GLOBAL || st.config.logging_enabled_for(&network)) {
+        if (st.replay_ts.is_none() || gap_line)
+            && (net == GLOBAL || st.config.logging_enabled_for(&network))
+        {
             st.logger.log(&network, &name, &plain);
         }
     }
