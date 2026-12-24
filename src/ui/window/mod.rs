@@ -128,6 +128,9 @@ pub(super) struct Widgets {
     pub scroller: gtk::ScrolledWindow,
     /// The chat view sticks to its newest line (see `build::follow_bottom`).
     pub follow: Rc<std::cell::Cell<bool>>,
+    /// Set while a buffer switch waits for GTK to measure the new buffer
+    /// (see `build::show_buffer`).
+    pub switching: Rc<std::cell::Cell<Option<f64>>>,
     pub nick_button: gtk::Button,
     pub entry: gtk::Entry,
     pub emoji_button: gtk::MenuButton,

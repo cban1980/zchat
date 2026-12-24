@@ -204,6 +204,50 @@ SCENARIOS = {
     "query": {"steps": [("/buffer #test", None, 0.5), ("/query alice", "query-alice", 1.2),
                         ("/buffer #test", None, 0.5), ("/query bob", None, 0.8),
                         ("/buffer #test", "query-back-to-channel", 1.0)]},
+    # A nick change onto a nick whose query is open keeps that query (its
+    # history and the view), instead of dropping it for the renamed one.
+    # /lastlog searches the buffer the map holds and prints into its log.
+    "query-rename-clash": {"steps": [
+        ("inject::qa!a@h PRIVMSG zq :qa says first", None, 0.3),
+        ("inject::qb!b@h PRIVMSG zq :qb says hello", None, 0.3),
+        ("/buffer qa", None, 0.5),
+        ("inject::qb!b@h NICK qa", None, 0.3),
+        ("inject::qa!b@h PRIVMSG zq :after the rename", None, 0.3),
+        ("/lastlog says first", None, 0.5),
+        ("rb:File.read(File.join(ENV['XDG_CONFIG_HOME'], '..', 'logs', 'alpha', 'qa.log'))"
+         "[/Lastlog .says first.: (\\d+)/, 1]", None, 0.2),
+        ("rb:Zchat.buffers.map { |b| b[:name].downcase }.select { |n| %w[qa qb].include?(n) }.sort", None, 0.2),
+        # The renamed query is the one on screen: the open one takes over.
+        ("inject::qc!c@h PRIVMSG zq :qc one", None, 0.3),
+        ("inject::qd!d@h PRIVMSG zq :qd one", None, 0.3),
+        ("/buffer qd", None, 0.5),
+        ("inject::qd!d@h NICK qc", None, 0.5),
+        ("rb:Zchat.buffers.find { |b| b[:current] }[:name]", None, 0.2),
+        ("/lastlog qc one", None, 0.5),
+        ("rb:File.read(File.join(ENV['XDG_CONFIG_HOME'], '..', 'logs', 'alpha', 'qc.log'))"
+         "[/Lastlog .qc one.: (\\d+)/, 1]", None, 0.2),
+        ("rb:Zchat.buffers.map { |b| b[:name].downcase }.select { |n| %w[qc qd].include?(n) }.sort", None, 0.2),
+    ], "expect": ['"1"', '["qa"]', '"qc"', '"1"', '["qc"]']},
+    # A query keeps all its lines when messages arrive while another buffer
+    # (with a trimmed, full scrollback) is on screen.
+    "query-away": {"config": {"appearance": {"max_scrollback_lines": 1000, "show_day_separators": True},
+                              "layout": {"style": "weechat"}}, "steps": [
+        ("inject::livet!l@h PRIVMSG zq :her line one", None, 0.2),
+        ("inject::livet!l@h PRIVMSG zq :her line two", None, 0.2),
+        ("/buffer livet", None, 0.5),
+        ("/msg livet my line one", None, 0.2),
+        ("/msg livet my line two", None, 0.2),
+        ("/buffer #test", None, 0.5),
+        ("rb:1300.times { |i| Zchat.print(\"chan line #{i}\", buffer: '#test') }; :ok", None, 1.0),
+        ("inject::livet!l@h PRIVMSG zq :her line three", None, 0.2),
+        ("inject::livet!l@h PRIVMSG zq :her line four", None, 0.2),
+        ("inject::livet!l@h PRIVMSG zq :her line five", None, 0.2),
+        ("/buffer livet", None, 1.0),
+        ("/lastlog line", None, 0.5),
+        ("rb:File.read(File.join(ENV['XDG_CONFIG_HOME'], '..', 'logs', 'alpha', 'livet.log'))"
+         "[/Lastlog .line.: (\\d+)/, 1]", None, 0.2),
+        ("rb:Zchat.buffers.find { |b| b[:current] }[:name]", None, 0.2),
+    ], "expect": [None, '"7"', '"livet"']},
     "prefs-behavior": {"steps": [("/prefs behavior", "prefs-behavior", 1.2)]},
     "prefs-logging": {"steps": [("/prefs logging", "prefs-logging-scripts", 1.2)]},
     "prefs-menus": {"steps": [("/prefs menus", "prefs-menus", 1.2)]},
