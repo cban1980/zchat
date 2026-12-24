@@ -285,16 +285,39 @@ pub(super) fn nick_change(cx: &Cx, ev: AppEvent) {
         }
     }
     let old_key = bkey(net, &old);
-    if state
+    let new_key = bkey(net, &new);
+    let old_is_query = state
         .borrow()
         .buffers
         .get(&old_key)
-        .is_some_and(|b| b.kind == BufKind::Query)
-    {
+        .is_some_and(|b| b.kind == BufKind::Query);
+    if old_is_query && new_key != old_key && state.borrow().buffers.contains_key(&new_key) {
+        // A query with the new nick is open already. Renaming the old one
+        // onto its key would drop that buffer while its row stayed in the
+        // list (and, if it was on screen, leave the view showing a text no
+        // longer in the map, so new lines went to an unseen buffer). Keep
+        // the open one and close the old query instead.
+        if state.borrow().current == old_key {
+            switch_to_key(state, &new_key);
+        }
+        remove_buffer(state, net, &old);
+        if !eaten {
+            ev_line(
+                state,
+                net,
+                &new,
+                "•",
+                &format!("{old} is now known as {new}"),
+            );
+        }
+    } else if old_is_query {
         let mut st = state.borrow_mut();
         if let Some(mut b) = st.buffers.remove(&old_key) {
             let nk = bkey(net, &new);
-            crate::ui::window::dbg_view(&format!("query rename {old_key} -> {nk} (existing: {})", st.buffers.contains_key(&nk)));
+            crate::ui::window::dbg_view(&format!(
+                "query rename {old_key} -> {nk} (existing: {})",
+                st.buffers.contains_key(&nk)
+            ));
             b.name = new.clone();
             b.label.set_text(&new);
             b.row.set_widget_name(&nk);
