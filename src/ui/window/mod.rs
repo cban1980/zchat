@@ -275,17 +275,6 @@ pub(super) fn set_script_context(state: &Shared, eng: &ScriptEngine, net: NetId,
     eng.set_context(net, &network, buffer, &nick);
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn buffer_keys_are_per_network() {
-        assert_ne!(bkey(1, "#rust"), bkey(2, "#rust"));
-        assert_eq!(bkey(1, "#Rust"), bkey(1, "#rust"));
-    }
-}
-
 /// Temporary view debugging (ZCHAT_DBG_VIEW=1): timestamped stderr line.
 pub(in crate::ui) fn dbg_view(msg: &str) {
     if std::env::var_os("ZCHAT_DBG_VIEW").is_some() {
@@ -295,5 +284,16 @@ pub(in crate::ui) fn dbg_view(msg: &str) {
             .map(|s| s.to_string())
             .unwrap_or_default();
         eprintln!("DBGVIEW {t} {msg}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn buffer_keys_are_per_network() {
+        assert_ne!(bkey(1, "#rust"), bkey(2, "#rust"));
+        assert_eq!(bkey(1, "#Rust"), bkey(1, "#rust"));
     }
 }

@@ -335,20 +335,41 @@ pub(in crate::ui) fn switch_to_key(state: &Shared, k: &str) {
     if std::env::var_os("ZCHAT_DBG_VIEW").is_some() {
         let (view, adj, kk) = {
             let st = state.borrow();
-            (st.w.view.clone(), st.w.scroller.vadjustment(), k.to_string())
+            (
+                st.w.view.clone(),
+                st.w.scroller.vadjustment(),
+                k.to_string(),
+            )
         };
         let lc = view.buffer().line_count();
         super::dbg_view(&format!("switch {kk} lines={lc}"));
-        for ms in [300u64, 1200] {
+        for ms in [50u64, 300, 1200, 5000] {
             let (view, adj, kk) = (view.clone(), adj.clone(), kk.clone());
+            let weak = Rc::downgrade(state);
             glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || {
+                // Which buffer is current now, does the view show its text,
+                // and is the view following the end?
+                let (cur, synced, follow) = weak
+                    .upgrade()
+                    .and_then(|s| {
+                        s.try_borrow().ok().map(|st| {
+                            let synced = st.cur().is_some_and(|b| b.text == view.buffer());
+                            (st.current.clone(), synced, st.w.follow.get())
+                        })
+                    })
+                    .unwrap_or_default();
                 let r = view.visible_rect();
                 let top = view.line_at_y(r.y()).0.line();
                 let bot = view.line_at_y(r.y() + r.height() - 1).0.line();
-                let lc = view.buffer().line_count();
+                let buf = view.buffer();
+                let lc = buf.line_count();
+                // Geometry: unmeasured lines have height 0, so a first line
+                // at the same y as the last one means most aren't measured.
+                let (y0, _) = view.line_yrange(&buf.start_iter());
+                let (ylast, hlast) = view.line_yrange(&buf.end_iter());
                 super::dbg_view(&format!(
-                    "after{ms} {kk} lines={lc} top={top} bot={bot} val={:.0} upper={:.0} page={:.0} rect_y={} rect_h={}",
-                    adj.value(), adj.upper(), adj.page_size(), r.y(), r.height()
+                    "after{ms} {kk} lines={lc} top={top} bot={bot} val={:.0} upper={:.0} page={:.0} rect_y={} rect_h={} y0={y0} ylast={ylast} hlast={hlast} mapped={} cur={cur} synced={synced} follow={follow}",
+                    adj.value(), adj.upper(), adj.page_size(), r.y(), r.height(), view.is_mapped()
                 ));
             });
         }
