@@ -308,11 +308,7 @@ pub(in crate::ui) fn switch_to_key(state: &Shared, k: &str) {
         st.current = k.to_string();
         st.completion = None;
         st.history_pos = None;
-        st.w.view.set_buffer(Some(&text));
-        // Open at the newest line, and stay there while GTK measures the
-        // backlog (set after set_buffer, which resets the scroll position).
-        st.w.follow.set(true);
-        st.w.view.scroll_to_mark(&mark, 0.0, true, 0.0, 1.0);
+        super::build::show_buffer(&st.w, &text, &mark);
         let subtitle = match kind {
             BufKind::Channel if show_topic && !topic.is_empty() => topic.clone(),
             BufKind::Channel => st.net_name(net),
@@ -335,7 +331,11 @@ pub(in crate::ui) fn switch_to_key(state: &Shared, k: &str) {
     if std::env::var_os("ZCHAT_DBG_VIEW").is_some() {
         let (view, adj, kk) = {
             let st = state.borrow();
-            (st.w.view.clone(), st.w.scroller.vadjustment(), k.to_string())
+            (
+                st.w.view.clone(),
+                st.w.scroller.vadjustment(),
+                k.to_string(),
+            )
         };
         let lc = view.buffer().line_count();
         super::dbg_view(&format!("switch {kk} lines={lc}"));
