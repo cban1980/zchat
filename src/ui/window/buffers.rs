@@ -173,6 +173,7 @@ pub(in crate::ui) fn ensure_buffer(state: &Shared, net: NetId, name: &str, kind:
             history: Vec::new(),
             draft: String::new(),
             tag_limit: 1000,
+            wm: Default::default(),
         },
     );
     crate::ui::layout::relayout_buflist(state);
@@ -335,10 +336,24 @@ pub(in crate::ui) fn switch_to_key(state: &Shared, k: &str) {
     if std::env::var_os("ZCHAT_DBG_VIEW").is_some() {
         let (view, adj, kk) = {
             let st = state.borrow();
-            (st.w.view.clone(), st.w.scroller.vadjustment(), k.to_string())
+            (
+                st.w.view.clone(),
+                st.w.scroller.vadjustment(),
+                k.to_string(),
+            )
         };
         let lc = view.buffer().line_count();
         super::dbg_view(&format!("switch {kk} lines={lc}"));
+        if !kk.contains('#') && lc < 400 {
+            let buf = view.buffer();
+            let t = buf.text(&buf.start_iter(), &buf.end_iter(), false);
+            let shown: Vec<String> = t.lines().map(|l| l.chars().take(70).collect()).collect();
+            super::dbg_view(&format!(
+                "text {kk} n={} :: {}",
+                shown.len(),
+                shown.join(" ¦ ")
+            ));
+        }
         for ms in [300u64, 1200] {
             let (view, adj, kk) = (view.clone(), adj.clone(), kk.clone());
             glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || {

@@ -20,6 +20,24 @@ pub(super) fn echo_own(state: &Shared, net: NetId, ev: &AppEvent) -> bool {
     {
         if net != GLOBAL && !from.is_empty() && from.eq_ignore_ascii_case(&state.borrow().nick(net))
         {
+            // The core's echo of a line we printed when we sent it: it only
+            // tells that buffer how far the core has got.
+            let mut st = state.borrow_mut();
+            if let Some(ts) = st.live_ts {
+                let t = target.to_lowercase();
+                let at = st
+                    .pending_own
+                    .iter()
+                    .position(|e| e.0 == net && e.1 == t && e.2 == *text);
+                if let Some(at) = at {
+                    st.pending_own.remove(at);
+                    if let Some(b) = st.buffer_mut(net, target) {
+                        b.wm.note(ts);
+                    }
+                    return true;
+                }
+            }
+            drop(st);
             let notice = matches!(ev, AppEvent::Notice { .. });
             match text
                 .strip_prefix("\x01ACTION ")

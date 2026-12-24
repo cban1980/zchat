@@ -11,10 +11,31 @@ use crate::format;
 use super::*;
 
 /// Attached (or re-attached) to the core: rebuild networks from its state.
+///
+/// A network we already show (same id and name) keeps its buffers, drafts
+/// and scroll position: the replay that follows only adds what is newer
+/// than what each buffer already shows. Networks that are gone or changed
+/// are dropped.
 pub(in crate::ui) fn core_welcome(state: &Shared, w: crate::core::proto::Welcome) {
-    // Drop whatever we showed for the core's networks before.
-    let old: Vec<NetId> = state.borrow().nets.keys().copied().collect();
-    for net in old {
+    let old: Vec<(NetId, String)> = state
+        .borrow()
+        .nets
+        .iter()
+        .map(|(id, n)| (*id, n.name.clone()))
+        .collect();
+    for (net, name) in old {
+        let same = w.nets.iter().any(|n| n.id == net && n.name == name);
+        if same {
+            for b in state
+                .borrow_mut()
+                .buffers
+                .values_mut()
+                .filter(|b| b.net == net)
+            {
+                b.wm.start_reconcile();
+            }
+            continue;
+        }
         let names: Vec<String> = state
             .borrow()
             .buffers
@@ -59,6 +80,9 @@ pub(in crate::ui) fn core_welcome(state: &Shared, w: crate::core::proto::Welcome
         for c in &n.channels {
             ensure_buffer(state, n.id, &c.name, BufKind::Channel);
         }
+        for q in &n.queries {
+            ensure_buffer(state, n.id, q, BufKind::Query);
+        }
     }
     state.borrow_mut().pending_welcome = Some(w);
     rebuild_networks_menu(state);
@@ -66,6 +90,9 @@ pub(in crate::ui) fn core_welcome(state: &Shared, w: crate::core::proto::Welcome
 
 /// Backlog replayed: apply the core's current channel state on top.
 pub(in crate::ui) fn core_replay_done(state: &Shared) {
+    for b in state.borrow_mut().buffers.values_mut() {
+        b.wm.reconcile = false;
+    }
     let Some(w) = state.borrow_mut().pending_welcome.take() else {
         return;
     };
@@ -156,6 +183,9 @@ pub(in crate::ui) fn core_replay_done(state: &Shared) {
         Some((net, ch)) if cur_net == Some(GLOBAL) || cur_net.is_none() => {
             switch_to(state, net, &ch)
         }
+        // Re-attached: stay where we are (scroll position, draft); only
+        // the member list may have changed.
+        _ if state.borrow().cur().is_some() => refresh_users(state),
         _ => {
             let key = state.borrow().current.clone();
             switch_to_key(state, &key);

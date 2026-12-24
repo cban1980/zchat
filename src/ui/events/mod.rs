@@ -57,6 +57,12 @@ pub(in crate::ui) fn handle_event(state: &Shared, engine: &Engine, net: NetId, e
             state.borrow_mut().replay_ts = None;
             return;
         }
+        AppEvent::Live { ts, ev } => {
+            state.borrow_mut().live_ts = ev.is_stored().then_some(ts);
+            handle_event(state, engine, net, *ev);
+            state.borrow_mut().live_ts = None;
+            return;
+        }
         AppEvent::CoreStatus { connected, message } => {
             crate::ui::core_setup::on_status(state, connected, &message);
             if connected {
@@ -173,6 +179,7 @@ pub(in crate::ui) fn handle_event(state: &Shared, engine: &Engine, net: NetId, e
         AppEvent::Replay { .. }
         | AppEvent::CoreStatus { .. }
         | AppEvent::CoreWelcome(_)
+        | AppEvent::Live { .. }
         | AppEvent::ReplayDone => {}
     }
 }

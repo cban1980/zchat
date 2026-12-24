@@ -72,6 +72,16 @@ fn print_ex(
     hide: Option<&str>,
 ) {
     let k = bkey(net, buffer);
+    {
+        // Re-attached: this buffer was kept; skip what is already on screen.
+        let mut st = state.borrow_mut();
+        let replay = st.replay_ts;
+        if let (Some(ts), Some(b)) = (replay, st.buffers.get_mut(&k)) {
+            if b.wm.replay_seen(ts) {
+                return;
+            }
+        }
+    }
     if !state.borrow().buffers.contains_key(&k) {
         let kind = if buffer == STATUS {
             BufKind::Status
@@ -85,11 +95,14 @@ fn print_ex(
     // Joins/parts/mode lines etc. are "low" activity in the hotlist.
     let low_only = matches!(parts.first(), Some(Part::T(_, "event" | "sys")));
     let mut plain = String::new();
+    // Replayed into a kept buffer: new to this client, so it is logged.
+    let gap_line;
     {
         let mut st = state.borrow_mut();
         let level = crate::ui::activity::level(&st, net, buffer);
         let window_active = st.w.window.is_active() && st.w.window.is_visible();
         let replay_ts = st.replay_ts;
+        let live_ts = st.live_ts;
         let is_current = st.current == k;
         let colors = theme::colors();
         let adj = st.w.scroller.vadjustment();
@@ -261,6 +274,10 @@ fn print_ex(
         }
 
         text.move_mark(&b.end_mark, &text.end_iter());
+        if let Some(ts) = replay_ts.or(live_ts) {
+            b.wm.note(ts);
+        }
+        gap_line = replay_ts.is_some() && b.wm.reconcile;
         if !is_current && b.kind == BufKind::Query && std::env::var_os("ZCHAT_DBG_VIEW").is_some() {
             super::dbg_view(&format!("print-away {k} lines={}", text.line_count()));
         }
@@ -295,7 +312,9 @@ fn print_ex(
             .get(&k)
             .map(|b| b.name.clone())
             .unwrap_or_default();
-        if st.replay_ts.is_none() && (net == GLOBAL || st.config.logging_enabled_for(&network)) {
+        if (st.replay_ts.is_none() || gap_line)
+            && (net == GLOBAL || st.config.logging_enabled_for(&network))
+        {
             st.logger.log(&network, &name, &plain);
         }
     }

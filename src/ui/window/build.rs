@@ -47,6 +47,8 @@ pub fn build(
         tray: None,
         remote: config.core.enabled,
         replay_ts: None,
+        live_ts: None,
+        pending_own: Default::default(),
         replay_scripts: None,
         replay_lines: 0,
         popups: HashMap::new(),

@@ -92,9 +92,52 @@ class TestCoreBasics(CoreTestBase):
         time.sleep(0.5)
         c = self.attach(backlog=5)
         c.backlog_done()
+        # `backlog` is a limit per buffer (channel / private conversation).
         bl = c.events(t="Backlog")
-        self.assertLessEqual(len(bl), 5)
-        self.assertEqual(bl[-1][1]["Privmsg"]["text"], "line 29")
+        test_chan = [ev for _, ev in bl if "Privmsg" in ev and ev["Privmsg"]["target"] == "#test"]
+        self.assertEqual(len(test_chan), 5)
+        self.assertEqual(test_chan[-1]["Privmsg"]["text"], "line 29")
+        self.assertEqual(test_chan[0]["Privmsg"]["text"], "line 25")
+
+    def test_backlog_is_per_buffer_and_queries_survive_a_busy_channel(self):
+        self.start_and_join()
+        self.net.user_msg("alice", "zq", "private one")
+        self.net.user_msg("alice", "zq", "private two")
+        for i in range(5300):  # more than the core keeps per network
+            self.net.user_msg("bob", "#test", f"busy {i}")
+        self.net.user_msg("carol", "#other", "quiet channel")
+        self.net.user_msg("alice", "zq", "private newest")
+        time.sleep(1.5)
+        c = self.attach(backlog=20, revision=2)
+        w = c.welcome()
+        self.assertEqual(w["nets"][0]["queries"], ["alice"])
+        c.backlog_done()
+        texts = [ev["Privmsg"]["text"] for _, ev in c.events("Privmsg", t="Backlog")]
+        self.assertEqual([t for t in texts if t.startswith("private")],
+                         ["private one", "private two", "private newest"])
+        self.assertIn("quiet channel", texts)
+        self.assertEqual(len([t for t in texts if t.startswith("busy ")]), 20)
+        self.assertEqual(texts.index("private one") < texts.index("private newest"), True)
+
+    def test_own_lines_are_echoed_back_to_the_sender_with_a_timestamp(self):
+        self.start_and_join()
+        old = self.attach(backlog=0, client="old", revision=1)
+        new = self.attach(backlog=0, client="new", revision=2)
+        old.backlog_done()
+        new.backlog_done()
+        nid = new.welcome()["nets"][0]["id"]
+        new.cmd(nid, {"Privmsg": {"target": "alice", "text": "to alice"}})
+        m = new.wait(lambda m: m.get("t") == "Event" and "Privmsg" in m["ev"]
+                     and m["ev"]["Privmsg"]["text"] == "to alice", what="own echo")
+        self.assertGreater(m["ts"], 0)
+        self.assertEqual(m["ev"]["Privmsg"]["from"], "zq")
+        # Other clients get it too, but a client that predates the echo
+        # doesn't get duplicates of what it sent itself.
+        old.wait_event("Privmsg", lambda e: e["text"] == "to alice")
+        old.cmd(nid, {"Privmsg": {"target": "alice", "text": "from old"}})
+        new.wait_event("Privmsg", lambda e: e["text"] == "from old")
+        time.sleep(0.5)
+        self.assertEqual(len([1 for _, e in old.events("Privmsg") if e["Privmsg"]["text"] == "from old"]), 0)
 
     def test_live_events_and_commands(self):
         self.start_and_join()

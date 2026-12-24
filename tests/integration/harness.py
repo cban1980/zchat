@@ -186,14 +186,14 @@ class CoreProcess:
         except OSError:
             return ""
 
-    def attach(self, backlog=100, client="test") -> "CoreClient":
-        return CoreClient(self.socket, backlog=backlog, client=client)
+    def attach(self, backlog=100, client="test", revision=0) -> "CoreClient":
+        return CoreClient(self.socket, backlog=backlog, client=client, revision=revision)
 
 
 class CoreClient:
     """A protocol client on the core's Unix socket. Collects every message."""
 
-    def __init__(self, path, backlog=100, client="test", hello=True, protocol=PROTOCOL):
+    def __init__(self, path, backlog=100, client="test", hello=True, protocol=PROTOCOL, revision=0):
         self.sock = socket.socket(socket.AF_UNIX)
         self.sock.connect(str(path))
         self.msgs: list = []
@@ -202,7 +202,10 @@ class CoreClient:
         self._t = threading.Thread(target=self._reader, daemon=True)
         self._t.start()
         if hello:
-            self.send({"t": "Hello", "protocol": protocol, "client": client, "backlog": backlog})
+            hello_msg = {"t": "Hello", "protocol": protocol, "client": client, "backlog": backlog}
+            if revision:  # absent from clients older than revision 1
+                hello_msg["revision"] = revision
+            self.send(hello_msg)
 
     def _reader(self):
         f = self.sock.makefile("rb")
