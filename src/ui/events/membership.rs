@@ -294,6 +294,7 @@ pub(super) fn nick_change(cx: &Cx, ev: AppEvent) {
         let mut st = state.borrow_mut();
         if let Some(mut b) = st.buffers.remove(&old_key) {
             let nk = bkey(net, &new);
+            crate::ui::window::dbg_view(&format!("query rename {old_key} -> {nk} (existing: {})", st.buffers.contains_key(&nk)));
             b.name = new.clone();
             b.label.set_text(&new);
             b.row.set_widget_name(&nk);

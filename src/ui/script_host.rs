@@ -186,6 +186,7 @@ fn run(state: &Shared, action: HostAction) {
         HostAction::CloseBuffer { net, name } => remove_buffer(state, net, &name),
         HostAction::ClearBuffer { net, name } => {
             if let Some(b) = state.borrow().buffer(net, buffer_name(&name)) {
+                super::window::dbg_view(&format!("script clear_buffer {net}:{name}"));
                 b.text.set_text("");
             }
         }

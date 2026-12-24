@@ -251,6 +251,7 @@ pub(super) fn clear(r: &Run) {
     let net = ctx.net;
     let cur = ctx.buffer.clone();
     if let Some(b) = state.borrow_mut().buffer_mut(net, &cur) {
+        crate::ui::window::dbg_view(&format!("/clear {net}:{cur}"));
         b.text.set_text("");
         b.last_day.clear();
     }

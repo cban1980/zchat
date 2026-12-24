@@ -55,6 +55,7 @@ pub(in crate::ui) fn ensure_buffer(state: &Shared, net: NetId, name: &str, kind:
     if state.borrow().buffers.contains_key(&k) {
         return;
     }
+    super::dbg_view(&format!("ensure_buffer NEW {k}"));
     let text = gtk::TextBuffer::new(None);
     make_tags(&text, &theme::colors());
     let end_mark = text.create_mark(None, &text.end_iter(), false);
@@ -216,6 +217,7 @@ pub(in crate::ui) fn remove_buffer(state: &Shared, net: NetId, name: &str) {
     if k == bkey(GLOBAL, STATUS) {
         return;
     }
+    super::dbg_view(&format!("remove_buffer {k}"));
     let removed = state.borrow_mut().buffers.remove(&k);
     state.borrow_mut().popups.remove(&k);
     if let Some(b) = removed {
@@ -329,6 +331,27 @@ pub(in crate::ui) fn switch_to_key(state: &Shared, k: &str) {
     if let Some(d) = draft {
         entry.set_text(&d);
         entry.set_position(-1);
+    }
+    if std::env::var_os("ZCHAT_DBG_VIEW").is_some() {
+        let (view, adj, kk) = {
+            let st = state.borrow();
+            (st.w.view.clone(), st.w.scroller.vadjustment(), k.to_string())
+        };
+        let lc = view.buffer().line_count();
+        super::dbg_view(&format!("switch {kk} lines={lc}"));
+        for ms in [300u64, 1200] {
+            let (view, adj, kk) = (view.clone(), adj.clone(), kk.clone());
+            glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || {
+                let r = view.visible_rect();
+                let top = view.line_at_y(r.y()).0.line();
+                let bot = view.line_at_y(r.y() + r.height() - 1).0.line();
+                let lc = view.buffer().line_count();
+                super::dbg_view(&format!(
+                    "after{ms} {kk} lines={lc} top={top} bot={bot} val={:.0} upper={:.0} page={:.0} rect_y={} rect_h={}",
+                    adj.value(), adj.upper(), adj.page_size(), r.y(), r.height()
+                ));
+            });
+        }
     }
     crate::ui::search::buffer_switched(state);
     super::popup::buffer_switched(state);

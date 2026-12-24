@@ -248,6 +248,7 @@ fn print_ex(
         let max = a.max_scrollback_lines.max(100);
         if text.line_count() > max + (max / 10).max(50) {
             let mut start = text.start_iter();
+            super::dbg_view(&format!("trim {k} lines={} max={max}", text.line_count()));
             if let Some(mut cut) = text.iter_at_line(text.line_count() - max) {
                 text.delete(&mut start, &mut cut);
             }
@@ -260,6 +261,9 @@ fn print_ex(
         }
 
         text.move_mark(&b.end_mark, &text.end_iter());
+        if !is_current && b.kind == BufKind::Query && std::env::var_os("ZCHAT_DBG_VIEW").is_some() {
+            super::dbg_view(&format!("print-away {k} lines={}", text.line_count()));
+        }
         if is_current && at_bottom {
             // At the end when the line came: keep following it (also heals a
             // `follow` cleared by a scroll that never moved the view).

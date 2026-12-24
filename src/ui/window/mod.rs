@@ -285,3 +285,15 @@ mod tests {
         assert_eq!(bkey(1, "#Rust"), bkey(1, "#rust"));
     }
 }
+
+/// Temporary view debugging (ZCHAT_DBG_VIEW=1): timestamped stderr line.
+pub(in crate::ui) fn dbg_view(msg: &str) {
+    if std::env::var_os("ZCHAT_DBG_VIEW").is_some() {
+        let t = gtk::glib::DateTime::now_local()
+            .ok()
+            .and_then(|d| d.format("%H:%M:%S.%f").ok())
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        eprintln!("DBGVIEW {t} {msg}");
+    }
+}
