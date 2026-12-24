@@ -264,6 +264,26 @@ pub(in crate::ui) fn switch_to(state: &Shared, net: NetId, name: &str) {
 }
 
 pub(in crate::ui) fn switch_to_key(state: &Shared, k: &str) {
+    // Temporary (ZCHAT_DBG_SWITCH_IN_FRAME=1): run the switch inside a frame
+    // (tick callback, before the layout phase) with the view needing an
+    // allocation, as when a click is delivered in the frame clock's event
+    // phase while a busy channel keeps adding lines.
+    thread_local!(static IN_FRAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    if std::env::var_os("ZCHAT_DBG_SWITCH_IN_FRAME").is_some() && !IN_FRAME.with(|c| c.get()) {
+        if let Ok(st) = state.try_borrow() {
+            let view = st.w.view.clone();
+            drop(st);
+            view.queue_resize();
+            let (state, k) = (state.clone(), k.to_string());
+            view.add_tick_callback(move |_, _| {
+                IN_FRAME.with(|c| c.set(true));
+                switch_to_key(&state, &k);
+                IN_FRAME.with(|c| c.set(false));
+                glib::ControlFlow::Break
+            });
+            return;
+        }
+    }
     let (row, list, draft, entry) = {
         let Ok(mut st) = state.try_borrow_mut() else {
             return;

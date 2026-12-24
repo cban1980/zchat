@@ -699,6 +699,13 @@ fn follow_bottom(
 /// re-read the adjustment if its drawn offset still disagrees.
 pub(super) fn show_buffer(w: &super::Widgets, text: &gtk::TextBuffer, mark: &gtk::TextMark) {
     let adj = w.scroller.vadjustment();
+    if std::env::var_os("ZCHAT_DBG_NO_SWITCH_FIX").is_some() {
+        // Temporary: the 0.2.9 switch, to compare.
+        w.view.set_buffer(Some(text));
+        w.follow.set(true);
+        w.view.scroll_to_mark(mark, 0.0, true, 0.0, 1.0);
+        return;
+    }
     if w.view.buffer() == *text {
         w.follow.set(true);
         w.view.scroll_to_mark(mark, 0.0, true, 0.0, 1.0);
