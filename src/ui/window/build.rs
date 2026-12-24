@@ -382,7 +382,7 @@ fn build_widgets(app: &adw::Application) -> Widgets {
         .child(&view)
         .vexpand(true)
         .build();
-    let follow = follow_bottom(&scroller);
+    let (follow, switching) = follow_bottom(&scroller);
 
     // ---- Input bar (floating, rounded) ----
     let nick_button = gtk::Button::builder()
@@ -483,6 +483,7 @@ fn build_widgets(app: &adw::Application) -> Widgets {
         view,
         scroller,
         follow,
+        switching,
         nick_button,
         entry,
         emoji_button,
@@ -591,16 +592,38 @@ fn start_auto_away_timer(state: &Shared) {
 /// before moving the view). GTK moves the view by itself while measuring (to
 /// keep the visible line in place): while following, that is undone at once.
 /// Reaching the bottom resumes following.
-fn follow_bottom(scroller: &gtk::ScrolledWindow) -> Rc<std::cell::Cell<bool>> {
+///
+/// The second value is the switch guard (see [`show_buffer`]): while it holds
+/// the adjustment's old `upper`, the handlers leave the view alone.
+#[allow(clippy::type_complexity)]
+fn follow_bottom(
+    scroller: &gtk::ScrolledWindow,
+) -> (Rc<std::cell::Cell<bool>>, Rc<std::cell::Cell<Option<f64>>>) {
     let follow = Rc::new(std::cell::Cell::new(true));
+    let switching: Rc<std::cell::Cell<Option<f64>>> = Rc::new(std::cell::Cell::new(None));
     let adj = scroller.vadjustment();
     let at_bottom = |a: &gtk::Adjustment| a.value() + a.page_size() >= a.upper() - 4.0;
+    // Just after a buffer switch the adjustment still describes the old
+    // buffer until GTK has measured the new one (its `upper` changes then):
+    // moving to that "end" would break the view (see `show_buffer`).
+    let stale = {
+        let sw = switching.clone();
+        move |a: &gtk::Adjustment| match sw.get() {
+            Some(old_upper) if old_upper == a.upper() => true,
+            Some(_) => {
+                sw.set(None);
+                false
+            }
+            None => false,
+        }
+    };
     {
         let f = follow.clone();
+        let stale = stale.clone();
         adj.connect_value_changed(move |a| {
             if at_bottom(a) {
                 f.set(true);
-            } else if f.get() {
+            } else if f.get() && !stale(a) {
                 // GTK moved it (the user's own scrolling cleared `follow`
                 // before the view moved): back to the end.
                 a.set_value(a.upper() - a.page_size());
@@ -610,7 +633,7 @@ fn follow_bottom(scroller: &gtk::ScrolledWindow) -> Rc<std::cell::Cell<bool>> {
     {
         let f = follow.clone();
         adj.connect_changed(move |a| {
-            if f.get() && !at_bottom(a) {
+            if f.get() && !at_bottom(a) && !stale(a) {
                 a.set_value(a.upper() - a.page_size());
             }
         });
@@ -650,5 +673,65 @@ fn follow_bottom(scroller: &gtk::ScrolledWindow) -> Rc<std::cell::Cell<bool>> {
         });
         scroller.vscrollbar().add_controller(grab);
     }
-    follow
+    (follow, switching)
+}
+
+/// Show `text` in the shared chat view, at its newest line.
+///
+/// GtkTextView remembers its scroll position as "first line on screen +
+/// offset" and measures a newly set buffer's lines lazily (unmeasured lines
+/// count as 0 px). If the vertical adjustment moves after `set_buffer` but
+/// before the new buffer's lines are measured, that first line becomes the
+/// buffer's *last* line. Measuring the lines above it then makes GTK shift
+/// its drawing offset down by their height and ask the adjustment to follow;
+/// in a buffer shorter than the page the adjustment is clamped at 0, doesn't
+/// change, never tells the view, and the view keeps drawing from the shifted
+/// offset: only the newest line, at the top, empty below, nothing to scroll.
+///
+/// Such a move is easy to get: when the switch runs inside a frame (input
+/// delivered in the frame clock's event phase) and the view needs an
+/// allocation (every measured new line queues one), GTK's own allocation sets
+/// the adjustment from the old buffer's values before measuring; so do our
+/// follow handlers, a running scroll animation or a kinetic scroll. Hence:
+/// leave the old buffer at its top first (stops its animation; nothing left
+/// for GTK to move), stop kinetic scrolling, keep the follow handlers out
+/// until GTK has measured the new buffer, and afterwards make the view
+/// re-read the adjustment if its drawn offset still disagrees.
+pub(super) fn show_buffer(w: &super::Widgets, text: &gtk::TextBuffer, mark: &gtk::TextMark) {
+    let adj = w.scroller.vadjustment();
+    if w.view.buffer() == *text {
+        w.follow.set(true);
+        w.view.scroll_to_mark(mark, 0.0, true, 0.0, 1.0);
+        return;
+    }
+    w.follow.set(false);
+    adj.set_value(0.0);
+    if w.scroller.is_kinetic_scrolling() {
+        w.scroller.set_kinetic_scrolling(false);
+        w.scroller.set_kinetic_scrolling(true);
+    }
+    w.switching.set(Some(adj.upper()));
+    w.view.set_buffer(Some(text));
+    // Open at the newest line, and stay there while GTK measures the
+    // backlog.
+    w.follow.set(true);
+    w.view.scroll_to_mark(mark, 0.0, true, 0.0, 1.0);
+    // Runs once GTK's (higher-priority) measuring is done.
+    let (view, switching) = (w.view.clone(), w.switching.clone());
+    glib::idle_add_local_full(glib::Priority::DEFAULT_IDLE, move || {
+        switching.set(None);
+        resync_view(&view, &adj);
+        glib::ControlFlow::Break
+    });
+}
+
+/// The view draws from its own offset, which GTK only updates from the
+/// adjustment's value-changed signal; if the two disagree (see
+/// [`show_buffer`]), have the view re-read the adjustment.
+fn resync_view(view: &gtk::TextView, adj: &gtk::Adjustment) {
+    let drawn = f64::from(view.visible_rect().y() + view.top_margin());
+    if (drawn - adj.value()).abs() > 1.5 {
+        super::dbg_view(&format!("resync drawn={drawn} value={:.0}", adj.value()));
+        adj.emit_by_name::<()>("value-changed", &[]);
+    }
 }
