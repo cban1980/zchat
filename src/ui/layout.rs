@@ -675,7 +675,16 @@ pub(super) fn update_status(state: &Shared) {
     for (k, v) in &script_items {
         vars.insert(k.as_str(), esc(v));
     }
-    let fmt = esc(&st.config.appearance.layout.status_format);
+    // "bob is typing…": where the format puts ${typing}, else at the end.
+    let typing = crate::ui::typing::status_text(&st)
+        .filter(|_| st.config.interface.show_typing)
+        .map(|t| span(&c.bar_dim, &format!("  ✎ {t}")))
+        .unwrap_or_default();
+    let mut fmt = esc(&st.config.appearance.layout.status_format);
+    if !fmt.contains("${typing}") {
+        fmt.push_str("${typing}");
+    }
+    vars.insert("typing", typing);
     st.w.status_bar.set_markup(&expand(&fmt, &vars));
 }
 

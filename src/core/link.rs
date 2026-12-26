@@ -254,6 +254,9 @@ fn accepted_from_core(ev: &AppEvent) -> bool {
         | E::UserState { .. }
         | E::Monitor { .. }
         | E::Netsplit { .. }
+        | E::Typing { .. }
+        | E::React { .. }
+        | E::Realname { .. }
         | E::Error(_) => true,
         // The core persists TOFU pins and STS itself.
         E::CertTrusted { .. }

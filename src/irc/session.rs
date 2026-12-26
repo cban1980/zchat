@@ -8,13 +8,18 @@
 //! server-time, batches (netsplit, chathistory/playback), echo-message,
 //! CHATHISTORY on join, MONITOR / ISON notify, lag measurement, away
 //! tracking via WHO on join, and standard replies (FAIL/WARN/NOTE).
+//! Also: SASL SCRAM-SHA-256 with mechanism fallback, accounts (extended-join,
+//! account-notify, account-tag, WHOX), classic netsplit detection, the away
+//! message across reconnects, SETNAME, and TAGMSG typing / reactions.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
-use super::codec::{base64, split_text, Codec};
+use super::codec::{base64, base64_decode, split_text, Codec};
+use super::ircv3::{self, Extras, TagMsg};
 use super::isupport::Isupport;
 use super::message::{format_server_time, IrcMessage};
+use super::scram::Scram;
 use crate::config::SaslMechanism;
 use crate::event::{AppEvent, ClientCommand, ConnectParams};
 
@@ -26,6 +31,8 @@ pub enum Ended {
     Switch(Box<ConnectParams>),
     /// The connection was lost; may reconnect.
     Lost(String),
+    /// Give up without reconnecting (SASL required but failed).
+    Fatal(String),
 }
 
 /// Capabilities zchat implements and requests whenever they're offered
@@ -36,6 +43,7 @@ const BUILTIN_CAPS: &[&str] = &[
     "message-tags",
     "echo-message",
     "cap-notify",
+    "account-tag",
 ];
 /// PING interval for lag measurement (also the keepalive).
 const LAG_INTERVAL: Duration = Duration::from_secs(30);
@@ -71,6 +79,12 @@ const BATCH_CAP: usize = 64;
 const WHOX_TOKEN: &str = "152";
 /// Line length budget for lines we assemble ourselves (JOIN, CAP REQ, …).
 const LINE_BUDGET: usize = 400;
+/// Quits with the same netsplit reason within this time become one event.
+pub const SPLIT_WINDOW: Duration = Duration::from_millis(1000);
+/// Nicks whose account / bot flag we remember to report only changes.
+const FACTS_CAP: usize = 20_000;
+/// The longest SASL message we accept from the server (chunks are joined).
+const SASL_MAX: usize = 8192;
 
 /// What a network session remembers across reconnects (and `/reconnect`).
 #[derive(Debug, Default)]
@@ -90,6 +104,9 @@ pub struct Memory {
     /// We switched to TLS because of a plaintext STS advertisement; the
     /// policy is persisted once a TLS connection confirms it.
     pub sts_upgraded: bool,
+    /// Our away message (set by an `AWAY :msg` we sent), restored after a
+    /// reconnect.
+    pub away: Option<String>,
 }
 
 impl Memory {
@@ -105,6 +122,30 @@ struct Batch {
     replay: bool,
     /// Nicks that quit in a netsplit batch.
     nicks: Vec<String>,
+}
+
+/// Quits with the same netsplit reason, waiting to become one event.
+struct PendingSplit {
+    servers: String,
+    nicks: Vec<String>,
+}
+
+/// SASL mechanisms zchat speaks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mech {
+    Plain,
+    Scram,
+    External,
+}
+
+impl Mech {
+    fn name(self) -> &'static str {
+        match self {
+            Mech::Plain => "PLAIN",
+            Mech::Scram => "SCRAM-SHA-256",
+            Mech::External => "EXTERNAL",
+        }
+    }
 }
 
 struct Echo {
@@ -154,6 +195,27 @@ pub struct Session {
     sts_upgraded: bool,
     /// We already answered the server's `AUTHENTICATE +`.
     sasl_answered: bool,
+    /// The mechanism in progress and the ones tried on this connection.
+    sasl_mech: Option<Mech>,
+    sasl_tried: Vec<Mech>,
+    /// Mechanisms the server offers (CAP LS `sasl=…`, or 908).
+    sasl_server_mechs: Option<Vec<String>>,
+    /// A 908 arrived for the attempt in progress.
+    sasl_got_908: bool,
+    /// Incoming AUTHENTICATE chunks not yet complete.
+    sasl_buf: String,
+    scram: Option<Scram>,
+    /// SCRAM step: 0 = sent the mechanism, 1 = sent client-first,
+    /// 2 = sent client-final, 3 = verified the server.
+    scram_step: u8,
+    sasl_ok: bool,
+    /// ISUPPORT tokens read here (UTF8ONLY, BOT).
+    pub extras: Extras,
+    /// Account and bot flag reported per case-folded nick (to send only changes).
+    facts: HashMap<String, (String, bool)>,
+    /// Classic netsplit quits waiting to be one event, and when they're due.
+    splits: Vec<PendingSplit>,
+    pub split_due: Option<Instant>,
     /// NickServ: when we last sent IDENTIFY, whether it was accepted, and
     /// when to send NICK after a GHOST/RELEASE.
     ns_last_identify: Option<Instant>,
@@ -213,6 +275,18 @@ impl Session {
             ctcp_replies: VecDeque::new(),
             sts_upgraded: mem.sts_upgraded,
             sasl_answered: false,
+            sasl_mech: None,
+            sasl_tried: Vec::new(),
+            sasl_server_mechs: None,
+            sasl_got_908: false,
+            sasl_buf: String::new(),
+            scram: None,
+            scram_step: 0,
+            sasl_ok: false,
+            extras: Extras::default(),
+            facts: HashMap::new(),
+            splits: Vec::new(),
+            split_due: None,
             ns_last_identify: None,
             ns_identified: false,
             ns_reclaim_at: None,
@@ -273,6 +347,9 @@ impl Session {
 
     /// Called every few seconds: ping timeout, lag pings, CAP timeout, ISON.
     pub fn on_tick(&mut self, now: Instant) {
+        if self.split_due.is_some_and(|t| now >= t) {
+            self.flush_splits();
+        }
         let net = &self.params.network;
         let timeout = Duration::from_secs(net.ping_timeout_secs.max(30));
         if now.duration_since(self.last_rx) > timeout {
@@ -287,7 +364,13 @@ impl Session {
                 self.send_registration();
             }
             if self.cap_open && now.duration_since(self.started) > CAP_TIMEOUT {
-                self.sasl_busy = false;
+                if self.sasl_busy {
+                    self.sasl_busy = false;
+                    self.sasl_failed("SASL timed out".into());
+                    if self.end.is_some() {
+                        return;
+                    }
+                }
                 self.pending_req = 0;
                 self.end_cap();
             }
@@ -402,6 +485,7 @@ impl Session {
             other => {
                 if let Some(line) = other.to_line() {
                     remember_join_keys(&line, mem);
+                    remember_away(&line, mem);
                     // A raw PRIVMSG/NOTICE (scripts' Zchat.raw, /quote) is
                     // ours too: don't show the server's echo of it, which
                     // would open a query with whatever it said (a script
@@ -689,28 +773,61 @@ impl Session {
                 return true;
             }
             "AUTHENTICATE" => {
-                // Only answer once, and only after we started SASL.
-                if p(0) == "+" && self.sasl_busy && !self.sasl_answered {
-                    self.sasl_answered = true;
-                    self.authenticate();
+                if self.sasl_busy {
+                    self.on_authenticate(p(0));
                 }
                 return true;
             }
             "900" | "901" => return true,
             "903" => {
+                if !self.sasl_busy {
+                    return true;
+                }
+                if self.sasl_mech == Some(Mech::Scram) && self.scram_step < 3 {
+                    // Success without the server proving it knows the
+                    // password: not the server we think it is.
+                    self.sasl_busy = false;
+                    self.sasl_failed(
+                        "SASL: the server accepted SCRAM without proving it knows the password"
+                            .into(),
+                    );
+                    if self.end.is_none() {
+                        self.maybe_end_cap();
+                    }
+                    return true;
+                }
+                self.sasl_ok = true;
+                let mech = self.sasl_mech.map(Mech::name).unwrap_or("SASL");
                 self.events.push(AppEvent::Sasl {
                     ok: true,
-                    message: "SASL authentication successful".into(),
+                    message: format!("SASL authentication successful ({mech})"),
                 });
                 self.sasl_done();
                 return true;
             }
-            "902" | "904" | "905" | "906" | "908" => {
+            "908" => {
+                // "<nick> <mechs> :are available SASL mechanisms"; a 904
+                // follows. Remember the list for the fallback.
+                let list: Vec<String> = p(1)
+                    .split(',')
+                    .filter(|m| !m.is_empty())
+                    .map(|m| m.to_ascii_uppercase())
+                    .collect();
+                self.sasl_server_mechs = Some(list);
+                self.sasl_got_908 = true;
+                return true;
+            }
+            "902" | "904" | "905" | "906" => {
                 if self.sasl_busy {
-                    self.events.push(AppEvent::Sasl {
-                        ok: false,
-                        message: msg.last_param().unwrap_or("SASL failed").to_string(),
-                    });
+                    if msg.command == "904" && self.sasl_fallback() {
+                        return true;
+                    }
+                    self.sasl_busy = false;
+                    let m = msg.last_param().unwrap_or("SASL failed").to_string();
+                    self.sasl_failed(m);
+                    if self.end.is_some() {
+                        return true;
+                    }
                 }
                 self.sasl_done();
                 return true;
@@ -720,10 +837,20 @@ impl Session {
                 return true;
             }
             "001" => {
+                let net = &self.params.network;
+                if net.sasl_required && net.sasl != SaslMechanism::None && !self.sasl_ok {
+                    // Whatever went wrong was reported already (or the
+                    // server ignored CAP): don't stay unauthenticated.
+                    self.fatal("SASL is required for this network but did not succeed");
+                    return true;
+                }
                 self.registered = true;
                 mem.registered = true;
                 if !p(0).is_empty() {
                     self.nick = p(0).to_string();
+                }
+                if let Some(m) = &mem.away {
+                    self.out_queue.push(format!("AWAY :{m}"));
                 }
                 self.cap_open = false;
                 self.events.push(AppEvent::Caps(self.caps.clone()));
@@ -753,6 +880,8 @@ impl Session {
                 if n > 2 {
                     self.isupport
                         .apply(msg.params[1..n - 1].iter().map(String::as_str));
+                    self.extras
+                        .apply(msg.params[1..n - 1].iter().map(String::as_str));
                     self.events
                         .push(AppEvent::Isupport(Box::new(self.isupport.clone())));
                 }
@@ -766,6 +895,14 @@ impl Session {
                 return true;
             }
             "NICK" => {
+                if let Some(old) = msg.source_nick() {
+                    let (ko, kn) = (self.fold(old), self.fold(p(0)));
+                    if let Some(f) = self.facts.remove(&ko) {
+                        self.facts.insert(kn, f);
+                    } else {
+                        self.facts.remove(&kn);
+                    }
+                }
                 if msg.source_nick().is_some_and(|n| self.is_me(n)) && !p(0).is_empty() {
                     let changed = !self.is_me(p(0));
                     self.nick = p(0).to_string();
@@ -825,11 +962,14 @@ impl Session {
             }
             "352" if self.who_pending.contains(&self.fold(p(1))) => {
                 // "<me> <chan> <user> <host> <server> <nick> <flags> :<hops> <real>"
+                let bot = self.extras.who_is_bot(p(6));
+                self.note_facts(p(5), None, bot);
                 self.events.push(AppEvent::UserState {
                     nick: p(5).to_string(),
                     userhost: Some(format!("{}@{}", p(2), p(3))),
                     away: Some(p(6).starts_with('G')),
                     account: None,
+                    bot,
                 });
                 return true;
             }
@@ -839,11 +979,14 @@ impl Session {
                     "0" | "*" => String::new(),
                     a => a.to_string(),
                 };
+                let bot = self.extras.who_is_bot(p(6));
+                self.note_facts(p(5), Some(&account), bot);
                 self.events.push(AppEvent::UserState {
                     nick: p(5).to_string(),
                     userhost: Some(format!("{}@{}", p(3), p(4))),
                     away: Some(p(6).starts_with('G')),
                     account: Some(account),
+                    bot,
                 });
                 return true;
             }
@@ -974,6 +1117,13 @@ impl Session {
                     .collect();
                 req.dedup();
                 let sasl_offered = offered.iter().any(|c| name(c) == "sasl");
+                if let Some(v) = offered
+                    .iter()
+                    .find_map(|c| c.strip_prefix("sasl=").or_else(|| c.strip_prefix("SASL=")))
+                {
+                    self.sasl_server_mechs =
+                        Some(v.split(',').map(|m| m.to_ascii_uppercase()).collect());
+                }
                 let net = &self.params.network;
                 let cleartext = !self.params.server().tls
                     && net.sasl == SaslMechanism::Plain
@@ -987,22 +1137,23 @@ impl Session {
                 if want_sasl && cleartext {
                     // Any subcommand (LS, NEW…): never over plaintext.
                     if sub == "LS" {
-                        self.events.push(AppEvent::Sasl {
-                            ok: false,
-                            message:
-                                "not sending the SASL password over an unencrypted connection \
-                                      (use TLS, or set allow_plaintext_sasl for this network)"
-                                    .into(),
-                        });
+                        self.sasl_failed(
+                            "not sending the SASL password over an unencrypted connection \
+                             (use TLS, or set allow_plaintext_sasl for this network)"
+                                .into(),
+                        );
+                        if self.end.is_some() {
+                            return;
+                        }
                     }
                 } else if want_sasl && !self.registered && sasl_offered && !self.has_cap("sasl") {
                     req.push("sasl".into());
                     self.sasl_requested = true;
                 } else if want_sasl && sub == "LS" && !sasl_offered {
-                    self.events.push(AppEvent::Sasl {
-                        ok: false,
-                        message: "server does not offer SASL".into(),
-                    });
+                    self.sasl_failed("server does not offer SASL".into());
+                    if self.end.is_some() {
+                        return;
+                    }
                 }
                 for line in pack(&req, " ", LINE_BUDGET) {
                     self.out_now.push(format!("CAP REQ :{line}"));
@@ -1043,11 +1194,8 @@ impl Session {
                 }
                 if start_sasl {
                     self.sasl_busy = true;
-                    let mech = match self.params.network.sasl {
-                        SaslMechanism::External => "EXTERNAL",
-                        _ => "PLAIN",
-                    };
-                    self.out_now.push(format!("AUTHENTICATE {mech}"));
+                    let mech = self.choose_mech();
+                    self.sasl_start(mech);
                 }
                 if self.registered {
                     self.events.push(AppEvent::Caps(self.caps.clone()));
@@ -1113,30 +1261,214 @@ impl Session {
         true
     }
 
-    fn authenticate(&mut self) {
+    /// The mechanism to try first: the configured one, or for a password
+    /// the other password mechanism if the server lists only that one.
+    fn choose_mech(&self) -> Mech {
         let net = &self.params.network;
-        if net.sasl != SaslMechanism::Plain {
-            self.out_now.push("AUTHENTICATE +".into());
-            return;
+        if net.sasl == SaslMechanism::External {
+            return Mech::External;
         }
-        let account = if net.sasl_account.is_empty() {
-            &self.params.nick
+        let want = if net.sasl_scram {
+            Mech::Scram
         } else {
-            &net.sasl_account
+            Mech::Plain
         };
-        let pw = net.sasl_password.clone().unwrap_or_default();
-        let payload = base64(format!("{account}\0{account}\0{pw}").as_bytes());
-        // AUTHENTICATE payloads are chunked at 400 bytes; an exact multiple
-        // ends with an empty "+".
-        for chunk in payload.as_bytes().chunks(400) {
+        let other = if want == Mech::Scram {
+            Mech::Plain
+        } else {
+            Mech::Scram
+        };
+        match &self.sasl_server_mechs {
+            Some(list) if !list.iter().any(|m| m == want.name()) => {
+                if list.iter().any(|m| m == other.name()) {
+                    other
+                } else {
+                    want
+                }
+            }
+            _ => want,
+        }
+    }
+
+    fn sasl_start(&mut self, mech: Mech) {
+        self.sasl_mech = Some(mech);
+        self.sasl_tried.push(mech);
+        self.sasl_answered = false;
+        self.sasl_got_908 = false;
+        self.sasl_buf.clear();
+        self.scram = None;
+        self.scram_step = 0;
+        self.out_now.push(format!("AUTHENTICATE {}", mech.name()));
+    }
+
+    /// 904 after a 908 that lacks the mechanism we tried: try another one
+    /// the server lists (password mechanisms only stand in for each other).
+    fn sasl_fallback(&mut self) -> bool {
+        let Some(cur) = self.sasl_mech else {
+            return false;
+        };
+        if !self.sasl_got_908 || cur == Mech::External {
+            return false;
+        }
+        let list = self.sasl_server_mechs.clone().unwrap_or_default();
+        if list.iter().any(|m| m == cur.name()) {
+            return false;
+        }
+        let next = [Mech::Scram, Mech::Plain]
+            .into_iter()
+            .find(|m| !self.sasl_tried.contains(m) && list.iter().any(|l| l == m.name()));
+        match next {
+            Some(m) => {
+                self.events.push(AppEvent::ServerText(format!(
+                    "SASL: the server doesn't support {}, trying {}",
+                    cur.name(),
+                    m.name()
+                )));
+                self.sasl_start(m);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn sasl_account(&self) -> String {
+        let net = &self.params.network;
+        if net.sasl_account.is_empty() {
+            self.params.nick.clone()
+        } else {
+            net.sasl_account.clone()
+        }
+    }
+
+    /// One AUTHENTICATE line from the server: collect chunks (400 bytes
+    /// means more follow; "+" is empty), then answer the whole message.
+    fn on_authenticate(&mut self, chunk: &str) {
+        if chunk != "+" {
+            self.sasl_buf.push_str(chunk);
+            if self.sasl_buf.len() > SASL_MAX {
+                self.sasl_abort("SASL: the server's message is too long".into());
+                return;
+            }
+            if chunk.len() == 400 {
+                return;
+            }
+        }
+        let data = std::mem::take(&mut self.sasl_buf);
+        match self.sasl_mech {
+            Some(Mech::Scram) => self.scram_step(&data),
+            Some(_) => {
+                // PLAIN / EXTERNAL: answer the first (empty) challenge only.
+                if data.is_empty() && !self.sasl_answered {
+                    self.sasl_answered = true;
+                    self.authenticate();
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn scram_step(&mut self, data: &str) {
+        let decoded = || {
+            base64_decode(data)
+                .and_then(|b| String::from_utf8(b).ok())
+                .ok_or_else(|| "SASL: malformed SCRAM message from the server".to_string())
+        };
+        match self.scram_step {
+            0 if data.is_empty() => {
+                let pw = self
+                    .params
+                    .network
+                    .sasl_password
+                    .clone()
+                    .unwrap_or_default();
+                let s = Scram::new(&self.sasl_account(), &pw, &super::scram::random_nonce());
+                self.send_sasl(s.client_first().as_bytes());
+                self.scram = Some(s);
+                self.scram_step = 1;
+            }
+            1 => {
+                let res = decoded().and_then(|first| match self.scram.as_mut() {
+                    Some(s) => s.client_final(&first),
+                    None => Err("SASL: SCRAM state lost".into()),
+                });
+                match res {
+                    Ok(fin) => {
+                        self.send_sasl(fin.as_bytes());
+                        self.scram_step = 2;
+                    }
+                    Err(e) => self.sasl_abort(e),
+                }
+            }
+            2 => {
+                let res = decoded().and_then(|fin| match self.scram.as_ref() {
+                    Some(s) => s.verify(&fin),
+                    None => Err("SASL: SCRAM state lost".into()),
+                });
+                match res {
+                    Ok(()) => {
+                        self.scram_step = 3;
+                        self.out_now.push("AUTHENTICATE +".into());
+                    }
+                    Err(e) => self.sasl_abort(e),
+                }
+            }
+            _ => self.sasl_abort("SASL: unexpected SCRAM message from the server".into()),
+        }
+    }
+
+    /// Give up on SASL from our side (the server answers 906).
+    fn sasl_abort(&mut self, why: String) {
+        self.out_now.push("AUTHENTICATE *".into());
+        self.sasl_busy = false;
+        self.scram = None;
+        self.sasl_failed(why);
+        if self.end.is_none() {
+            self.maybe_end_cap();
+        }
+    }
+
+    /// SASL didn't work out: say so, and with `sasl_required` disconnect.
+    fn sasl_failed(&mut self, message: String) {
+        self.events.push(AppEvent::Sasl {
+            ok: false,
+            message: message.clone(),
+        });
+        if self.params.network.sasl_required {
+            self.fatal(&format!("SASL failed ({message})"));
+        }
+    }
+
+    /// End the connection for good (no reconnect).
+    fn fatal(&mut self, why: &str) {
+        let reason = format!("{why} — not continuing unauthenticated (sasl_required is set)");
+        self.out_now.push("QUIT :SASL authentication failed".into());
+        self.end = Some(Ended::Fatal(reason));
+    }
+
+    /// Send an AUTHENTICATE payload, base64-encoded and chunked at 400
+    /// bytes (an exact multiple ends with an empty "+").
+    fn send_sasl(&mut self, payload: &[u8]) {
+        let b64 = base64(payload);
+        for chunk in b64.as_bytes().chunks(400) {
             self.out_now.push(format!(
                 "AUTHENTICATE {}",
                 std::str::from_utf8(chunk).unwrap_or("")
             ));
         }
-        if payload.len() % 400 == 0 {
+        if b64.len() % 400 == 0 {
             self.out_now.push("AUTHENTICATE +".into());
         }
+    }
+
+    fn authenticate(&mut self) {
+        let net = &self.params.network;
+        if self.sasl_mech != Some(Mech::Plain) {
+            self.out_now.push("AUTHENTICATE +".into());
+            return;
+        }
+        let account = self.sasl_account();
+        let pw = net.sasl_password.clone().unwrap_or_default();
+        self.send_sasl(format!("{account}\0{account}\0{pw}").as_bytes());
     }
 
     fn sasl_done(&mut self) {
@@ -1279,21 +1611,122 @@ impl Session {
             }
         }
 
-        let extra = match (&ev, msg.command.as_str()) {
-            // extended-join: "JOIN #chan account :realname".
-            (AppEvent::Join { who, .. }, "JOIN") if msg.params.len() >= 3 => {
-                let acc = msg.param(1).unwrap_or("*");
-                (acc != "*").then(|| AppEvent::UserState {
-                    nick: who.clone(),
-                    userhost: None,
-                    away: None,
-                    account: Some(acc.to_string()),
-                })
+        // A classic netsplit: "QUIT :irc.a.net irc.b.net". Collect the
+        // quits of one split for a moment and report them as one event.
+        if let AppEvent::Quit {
+            who,
+            reason: Some(r),
+        } = &ev
+        {
+            if let Some((a, b)) = ircv3::netsplit_reason(r) {
+                let servers = format!("{a} {b}");
+                self.facts.remove(&self.fold(who));
+                match self.splits.iter_mut().find(|p| p.servers == servers) {
+                    Some(p) => p.nicks.push(who.clone()),
+                    None => self.splits.push(PendingSplit {
+                        servers,
+                        nicks: vec![who.clone()],
+                    }),
+                }
+                self.split_due
+                    .get_or_insert_with(|| Instant::now() + SPLIT_WINDOW);
+                return;
             }
-            _ => None,
-        };
+        }
+        // Anything else that changes who is where goes after the split
+        // (someone rejoining, a nick change of a split user …).
+        if !self.splits.is_empty()
+            && !matches!(
+                ev,
+                AppEvent::Privmsg { .. }
+                    | AppEvent::Notice { .. }
+                    | AppEvent::Quit { .. }
+                    | AppEvent::Typing { .. }
+                    | AppEvent::React { .. }
+            )
+        {
+            self.flush_splits();
+        }
+
+        // What the line tells about its sender: the account (extended-join
+        // "JOIN #chan account :realname", the account tag) and the bot tag.
+        // Sent before the event itself, so auto-op on join can match the
+        // account.
+        let sender = msg
+            .source_nick()
+            .filter(|n| !n.is_empty() && !n.contains('.') && msg.command != "QUIT");
+        if let Some(nick) = sender {
+            let mut account = msg.tag("account").map(String::from);
+            if msg.command == "JOIN" && msg.params.len() >= 3 {
+                account = Some(match msg.param(1).unwrap_or("*") {
+                    "*" => String::new(),
+                    a => a.to_string(),
+                });
+            }
+            let bot = msg.tag("bot").map(|_| true);
+            if let Some(st) = self.note_facts(nick, account.as_deref(), bot) {
+                self.events.push(st);
+            }
+        }
+        if let AppEvent::Quit { who, .. } = &ev {
+            self.facts.remove(&self.fold(who));
+        }
+        if let AppEvent::UserState {
+            nick,
+            account: Some(a),
+            ..
+        } = &ev
+        {
+            // ACCOUNT: remember, so the next tag isn't reported again.
+            let (n, a) = (nick.clone(), a.clone());
+            self.note_facts(&n, Some(&a), None);
+        }
         self.events.push(ev);
-        self.events.extend(extra);
+    }
+
+    /// Remember what we learned about `nick`; a UserState event if that
+    /// changes what we told the UI before.
+    fn note_facts(
+        &mut self,
+        nick: &str,
+        account: Option<&str>,
+        bot: Option<bool>,
+    ) -> Option<AppEvent> {
+        if account.is_none() && bot.is_none() {
+            return None;
+        }
+        let k = self.fold(nick);
+        if self.facts.len() >= FACTS_CAP && !self.facts.contains_key(&k) {
+            self.facts.clear();
+        }
+        let e = self.facts.entry(k).or_default();
+        let before = e.clone();
+        if let Some(a) = account {
+            e.0 = a.to_string();
+        }
+        if let Some(b) = bot {
+            e.1 = b;
+        }
+        let account = account.filter(|a| *a != before.0).map(String::from);
+        let bot = bot.filter(|b| *b != before.1);
+        (account.is_some() || bot.is_some()).then(|| AppEvent::UserState {
+            nick: nick.to_string(),
+            userhost: None,
+            away: None,
+            account,
+            bot,
+        })
+    }
+
+    /// Report the collected netsplit quits.
+    pub fn flush_splits(&mut self) {
+        self.split_due = None;
+        for p in std::mem::take(&mut self.splits) {
+            self.events.push(AppEvent::Netsplit {
+                servers: p.servers,
+                nicks: p.nicks,
+            });
+        }
     }
 
     /// Map an inbound message to the AppEvent the UI sees.
@@ -1338,14 +1771,37 @@ impl Session {
                 userhost: None,
                 away: None,
                 account: Some(if p(0) == "*" { String::new() } else { p(0) }),
+                bot: None,
             },
             "CHGHOST" => AppEvent::UserState {
                 nick,
                 userhost: Some(format!("{}@{}", p(0), p(1))),
                 away: None,
                 account: None,
+                bot: None,
             },
-            "SETNAME" | "TAGMSG" => return None,
+            "SETNAME" => AppEvent::Realname {
+                nick,
+                realname: p(0),
+            },
+            "TAGMSG" => {
+                let target = p(0);
+                match ircv3::tagmsg(msg)? {
+                    // Our own typing, echoed: nothing to show.
+                    TagMsg::Typing(_) if self.is_me(&nick) => return None,
+                    TagMsg::Typing(state) => AppEvent::Typing {
+                        from: nick,
+                        target,
+                        state,
+                    },
+                    TagMsg::React { reaction, reply_to } => AppEvent::React {
+                        from: nick,
+                        target,
+                        reaction,
+                        reply_to,
+                    },
+                }
+            }
             "AWAY" => AppEvent::Away {
                 who: nick,
                 message: opt(0),
@@ -1572,6 +2028,19 @@ fn parse_join(entry: &str) -> Vec<(String, Option<String>)> {
             )
         })
         .collect()
+}
+
+/// Remember the away message from an outgoing AWAY line (none: back).
+fn remember_away(line: &str, mem: &mut Memory) {
+    let Some(m) = IrcMessage::parse(line) else {
+        return;
+    };
+    if m.command.eq_ignore_ascii_case("AWAY") {
+        mem.away = m
+            .param(0)
+            .filter(|t| !t.trim().is_empty())
+            .map(String::from);
+    }
 }
 
 /// Remember channel keys from an outgoing JOIN line so rejoins can use them.
@@ -2291,5 +2760,395 @@ mod tests {
             .iter()
             .all(|(l, _)| l.contains("\x01ACTION ") && l.ends_with('\x01')));
         assert!(message_lines("PRIVMSG", "#c", "\n\n", &c).is_empty());
+    }
+
+    // ---- SASL SCRAM / fallback / required -------------------------------
+
+    fn sasl_net(scram: bool, required: bool) -> Network {
+        Network {
+            sasl: SaslMechanism::Plain,
+            sasl_scram: scram,
+            sasl_required: required,
+            sasl_account: "user".into(),
+            sasl_password: Some("pencil".into()),
+            ..Network::default()
+        }
+    }
+
+    /// Up to the server's "AUTHENTICATE +" for `mech`.
+    fn sasl_started(net: Network, ls: &str, mech: &str) -> (Session, Memory) {
+        let (mut s, mut m) = session(net);
+        s.start();
+        feed(&mut s, &mut m, &[&format!(":srv CAP * LS :{ls}")]);
+        feed(&mut s, &mut m, &[":srv CAP me ACK :sasl"]);
+        assert_eq!(s.out_now.last().unwrap(), &format!("AUTHENTICATE {mech}"));
+        s.out_now.clear();
+        (s, m)
+    }
+
+    fn b64_payload(line: &str) -> String {
+        let p = line.strip_prefix("AUTHENTICATE ").unwrap();
+        String::from_utf8(base64_decode(p).unwrap()).unwrap()
+    }
+
+    /// The server side of SCRAM-SHA-256: (server-first, expected client
+    /// proof, server-final) for a client-first message.
+    fn scram_server(client_first: &str, password: &str) -> (String, String, String) {
+        use hmac::{Hmac, Mac};
+        use sha2::{Digest, Sha256};
+        let h = |k: &[u8], d: &[u8]| {
+            let mut m = Hmac::<Sha256>::new_from_slice(k).unwrap();
+            m.update(d);
+            m.finalize().into_bytes().to_vec()
+        };
+        let bare = client_first.strip_prefix("n,,").unwrap();
+        let cnonce = bare.split(",r=").nth(1).unwrap();
+        let nonce = format!("{cnonce}SERVERPART");
+        let salt = b"saltsalt";
+        let first = format!("r={nonce},s={},i=4096", base64(salt));
+        let mut salted = [0u8; 32];
+        pbkdf2::pbkdf2_hmac::<Sha256>(password.as_bytes(), salt, 4096, &mut salted);
+        let ck = h(&salted, b"Client Key");
+        let stored = Sha256::digest(&ck);
+        let auth = format!("{bare},{first},c=biws,r={nonce}");
+        let sig = h(&stored, auth.as_bytes());
+        let proof: Vec<u8> = ck.iter().zip(&sig).map(|(a, b)| a ^ b).collect();
+        let sk = h(&salted, b"Server Key");
+        let fin = format!("v={}", base64(&h(&sk, auth.as_bytes())));
+        (first, base64(&proof), fin)
+    }
+
+    #[test]
+    fn sasl_scram_success_verifies_the_server() {
+        let (mut s, mut m) = sasl_started(
+            sasl_net(true, false),
+            "sasl=PLAIN,SCRAM-SHA-256",
+            "SCRAM-SHA-256",
+        );
+        feed(&mut s, &mut m, &["AUTHENTICATE +"]);
+        let cf = b64_payload(&s.out_now[0]);
+        assert!(cf.starts_with("n,,n=user,r="), "{cf}");
+        s.out_now.clear();
+        let (first, proof, fin) = scram_server(&cf, "pencil");
+        feed(
+            &mut s,
+            &mut m,
+            &[&format!("AUTHENTICATE {}", base64(first.as_bytes()))],
+        );
+        let cfin = b64_payload(&s.out_now[0]);
+        assert!(cfin.ends_with(&format!(",p={proof}")), "{cfin}");
+        s.out_now.clear();
+        feed(
+            &mut s,
+            &mut m,
+            &[&format!("AUTHENTICATE {}", base64(fin.as_bytes()))],
+        );
+        assert_eq!(s.out_now, vec!["AUTHENTICATE +"]);
+        s.out_now.clear();
+        feed(&mut s, &mut m, &[":srv 903 me :SASL successful"]);
+        assert_eq!(s.out_now, vec!["CAP END"]);
+        assert!(s.events.iter().any(
+            |e| matches!(e, AppEvent::Sasl { ok: true, message } if message.contains("SCRAM"))
+        ));
+    }
+
+    #[test]
+    fn sasl_scram_rejects_a_server_that_doesnt_know_the_password() {
+        let (mut s, mut m) = sasl_started(sasl_net(true, true), "sasl", "SCRAM-SHA-256");
+        feed(&mut s, &mut m, &["AUTHENTICATE +"]);
+        let cf = b64_payload(&s.out_now[0]);
+        s.out_now.clear();
+        // The server computes with another password: its signature is wrong.
+        let (first, _, fin) = scram_server(&cf, "not-pencil");
+        feed(
+            &mut s,
+            &mut m,
+            &[&format!("AUTHENTICATE {}", base64(first.as_bytes()))],
+        );
+        s.out_now.clear();
+        feed(
+            &mut s,
+            &mut m,
+            &[&format!("AUTHENTICATE {}", base64(fin.as_bytes()))],
+        );
+        assert_eq!(s.out_now[0], "AUTHENTICATE *");
+        assert!(s.out_now.iter().any(|l| l.starts_with("QUIT")));
+        assert!(matches!(&s.end, Some(Ended::Fatal(r)) if r.contains("SCRAM signature")));
+        // A 903 without the proof is no success either.
+        let (mut s, mut m) = sasl_started(sasl_net(true, false), "sasl", "SCRAM-SHA-256");
+        feed(
+            &mut s,
+            &mut m,
+            &["AUTHENTICATE +", ":srv 903 me :SASL successful"],
+        );
+        assert!(!s.sasl_ok);
+        assert!(s
+            .events
+            .iter()
+            .any(|e| matches!(e, AppEvent::Sasl { ok: false, .. })));
+        assert!(s.out_now.contains(&"CAP END".to_string()));
+    }
+
+    #[test]
+    fn sasl_mechanism_choice_and_908_fallback() {
+        // SCRAM wanted but the server lists only PLAIN: PLAIN right away.
+        sasl_started(sasl_net(true, false), "sasl=PLAIN,EXTERNAL", "PLAIN");
+        // PLAIN wanted, the server only does SCRAM: SCRAM.
+        sasl_started(
+            sasl_net(false, false),
+            "sasl=SCRAM-SHA-256",
+            "SCRAM-SHA-256",
+        );
+        // No list in CAP LS: 908 + 904 → the next mechanism it lists.
+        let (mut s, mut m) = sasl_started(sasl_net(true, false), "sasl", "SCRAM-SHA-256");
+        feed(
+            &mut s,
+            &mut m,
+            &[
+                ":srv 908 me PLAIN :are available SASL mechanisms",
+                ":srv 904 me :SASL authentication failed",
+            ],
+        );
+        assert_eq!(s.out_now, vec!["AUTHENTICATE PLAIN"]);
+        s.out_now.clear();
+        feed(&mut s, &mut m, &["AUTHENTICATE +"]);
+        assert_eq!(
+            s.out_now,
+            vec![format!("AUTHENTICATE {}", base64(b"user\0user\0pencil"))]
+        );
+        s.out_now.clear();
+        // PLAIN fails as well: nothing left to try.
+        feed(&mut s, &mut m, &[":srv 904 me :SASL authentication failed"]);
+        assert_eq!(s.out_now, vec!["CAP END"]);
+        // A plain 904 (wrong password) is not retried with another mechanism.
+        let (mut s, mut m) = sasl_started(sasl_net(false, false), "sasl", "PLAIN");
+        feed(&mut s, &mut m, &[":srv 904 me :SASL authentication failed"]);
+        assert_eq!(s.out_now, vec!["CAP END"]);
+    }
+
+    #[test]
+    fn sasl_required_disconnects_instead_of_continuing() {
+        let (mut s, mut m) = sasl_started(sasl_net(false, true), "sasl", "PLAIN");
+        feed(&mut s, &mut m, &[":srv 904 me :SASL authentication failed"]);
+        assert!(
+            matches!(&s.end, Some(Ended::Fatal(r)) if r.contains("SASL authentication failed"))
+        );
+        assert!(!s.out_now.contains(&"CAP END".to_string()));
+        // A server without SASL at all.
+        let (mut s, mut m) = session(sasl_net(false, true));
+        s.start();
+        feed(&mut s, &mut m, &[":srv CAP * LS :server-time"]);
+        assert!(matches!(&s.end, Some(Ended::Fatal(_))));
+        // A server that ignores CAP and registers us anyway.
+        let (mut s, mut m) = session(sasl_net(false, true));
+        s.start();
+        feed(&mut s, &mut m, &[":srv 001 me :Welcome"]);
+        assert!(matches!(&s.end, Some(Ended::Fatal(_))) && !s.registered);
+        // Not required: carries on.
+        let (mut s, mut m) = sasl_started(sasl_net(false, false), "sasl", "PLAIN");
+        feed(
+            &mut s,
+            &mut m,
+            &[
+                ":srv 904 me :SASL authentication failed",
+                ":srv 001 me :Welcome",
+            ],
+        );
+        assert!(s.end.is_none() && s.registered);
+    }
+
+    #[test]
+    fn away_message_survives_a_reconnect() {
+        let (mut s, mut m) = registered(Network::default(), "");
+        let codec = Codec::new("UTF-8", "");
+        s.on_command(
+            ClientCommand::Raw("AWAY :gone fishing".into()),
+            &codec,
+            &mut m,
+        );
+        assert_eq!(m.away.as_deref(), Some("gone fishing"));
+        // The next connection (same Memory) marks us away after 001.
+        let mut s2 = Session::new(s.params.clone(), &m);
+        s2.start();
+        feed(&mut s2, &mut m, &[":srv 001 me :Welcome"]);
+        assert!(
+            s2.out_queue.contains(&"AWAY :gone fishing".to_string()),
+            "{:?}",
+            s2.out_queue
+        );
+        s2.on_command(ClientCommand::Raw("AWAY".into()), &codec, &mut m);
+        assert_eq!(m.away, None);
+        let mut s3 = Session::new(s.params.clone(), &m);
+        feed(&mut s3, &mut m, &[":srv 001 me :Welcome"]);
+        assert!(!s3.out_queue.iter().any(|l| l.starts_with("AWAY")));
+    }
+
+    #[test]
+    fn classic_netsplit_quits_are_grouped() {
+        let (mut s, mut m) = registered(Network::default(), "");
+        feed(
+            &mut s,
+            &mut m,
+            &[
+                ":a!u@h QUIT :hub.net leaf.net",
+                ":b!u@h QUIT :hub.net leaf.net",
+                ":c!u@h QUIT :other.net leaf2.net",
+                ":d!u@h QUIT :Quit: bye",
+                ":e!u@h PRIVMSG #c :still here",
+            ],
+        );
+        // Only the ordinary quit and the message so far.
+        assert!(
+            matches!(&s.events[..], [AppEvent::Quit { who, .. }, AppEvent::Privmsg { .. }] if who == "d"),
+            "{:?}",
+            s.events
+        );
+        assert!(s.split_due.is_some());
+        s.events.clear();
+        s.on_tick(Instant::now() + SPLIT_WINDOW);
+        assert!(s.split_due.is_none());
+        let splits: Vec<(String, Vec<String>)> = s
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                AppEvent::Netsplit { servers, nicks } => Some((servers.clone(), nicks.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            splits,
+            vec![
+                (
+                    "hub.net leaf.net".to_string(),
+                    vec!["a".to_string(), "b".to_string()]
+                ),
+                ("other.net leaf2.net".to_string(), vec!["c".to_string()]),
+            ]
+        );
+        // A join (someone coming back) flushes the split first: order kept.
+        s.events.clear();
+        feed(
+            &mut s,
+            &mut m,
+            &[":x!u@h QUIT :hub.net leaf.net", ":x!u@h JOIN #c"],
+        );
+        assert!(
+            matches!(
+                &s.events[..],
+                [AppEvent::Netsplit { .. }, AppEvent::Join { .. }]
+            ),
+            "{:?}",
+            s.events
+        );
+    }
+
+    #[test]
+    fn accounts_from_extended_join_tags_and_account_notify() {
+        let (mut s, mut m) = registered(
+            Network::default(),
+            "extended-join account-tag account-notify",
+        );
+        feed(&mut s, &mut m, &[":bob!b@h JOIN #c bobacc :Bob B"]);
+        // The account comes first, so auto-op on the join can use it.
+        assert!(
+            matches!(&s.events[..], [AppEvent::UserState { nick, account: Some(a), .. }, AppEvent::Join { .. }] if nick == "bob" && a == "bobacc"),
+            "{:?}",
+            s.events
+        );
+        s.events.clear();
+        // The same account in a tag again: nothing new.
+        feed(&mut s, &mut m, &["@account=bobacc :bob!b@h PRIVMSG #c :hi"]);
+        assert!(matches!(&s.events[..], [AppEvent::Privmsg { .. }]));
+        s.events.clear();
+        // Nick change carries it; a tag for a new user is reported once.
+        feed(
+            &mut s,
+            &mut m,
+            &[
+                ":bob!b@h NICK rob",
+                "@account=rob2 :rob!b@h PRIVMSG #c :x",
+                "@account=rob2 :rob!b@h PRIVMSG #c :y",
+            ],
+        );
+        let states = s
+            .events
+            .iter()
+            .filter(|e| matches!(e, AppEvent::UserState { .. }))
+            .count();
+        assert_eq!(states, 1, "{:?}", s.events);
+        s.events.clear();
+        // Logging out (ACCOUNT *), and "*" in extended-join.
+        feed(&mut s, &mut m, &[":rob!b@h ACCOUNT *"]);
+        assert!(
+            matches!(&s.events[..], [AppEvent::UserState { account: Some(a), .. }] if a.is_empty())
+        );
+        s.events.clear();
+        feed(&mut s, &mut m, &[":new!n@h JOIN #c * :Realname"]);
+        assert!(
+            matches!(&s.events[..], [AppEvent::Join { .. }]),
+            "{:?}",
+            s.events
+        );
+        s.events.clear();
+        // The bot tag.
+        feed(&mut s, &mut m, &["@bot :helper!h@h PRIVMSG #c :beep"]);
+        assert!(matches!(
+            &s.events[0],
+            AppEvent::UserState {
+                bot: Some(true),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn setname_tagmsg_and_isupport_extras() {
+        let (mut s, mut m) = registered(Network::default(), "message-tags setname");
+        feed(
+            &mut s,
+            &mut m,
+            &[
+                ":bob!b@h SETNAME :Robert Tables",
+                "@+typing=active :bob!b@h TAGMSG #c",
+                "@+typing=active :me!u@h TAGMSG #c",
+                "@+draft/react=👍;+draft/reply=m1 :bob!b@h TAGMSG #c",
+                "@msgid=zz :bob!b@h TAGMSG #c",
+            ],
+        );
+        assert!(
+            matches!(&s.events[0], AppEvent::Realname { nick, realname } if nick == "bob" && realname == "Robert Tables")
+        );
+        assert!(
+            matches!(&s.events[1], AppEvent::Typing { from, target, state } if from == "bob" && target == "#c" && state == "active")
+        );
+        assert!(
+            matches!(&s.events[2], AppEvent::React { reaction, reply_to: Some(r), .. } if reaction == "👍" && r == "m1")
+        );
+        assert_eq!(s.events.len(), 3, "{:?}", s.events);
+        s.events.clear();
+        feed(
+            &mut s,
+            &mut m,
+            &[":srv 005 me UTF8ONLY BOT=B :are supported"],
+        );
+        assert!(s.extras.utf8_only && s.extras.bot_mode == Some('B'));
+        // Our own WHO after joining (away-notify) reports the bot flag.
+        s.caps.push("away-notify".into());
+        feed(
+            &mut s,
+            &mut m,
+            &[
+                ":me!u@h JOIN #c",
+                ":srv 366 me #c :End",
+                ":srv 352 me #c u h srv bot1 HB :0 Bot",
+            ],
+        );
+        assert!(s.events.iter().any(|e| matches!(
+            e,
+            AppEvent::UserState {
+                bot: Some(true),
+                ..
+            }
+        )));
     }
 }

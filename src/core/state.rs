@@ -86,6 +86,14 @@ impl NetTrack {
         nick.eq_ignore_ascii_case(&self.nick)
     }
 
+    /// Drop what we know about `nick` (account …) once no channel has them.
+    fn forget_if_gone(&mut self, nick: &str) {
+        let k = nick.to_lowercase();
+        if !self.chans.values().any(|c| c.users.contains_key(&k)) {
+            self.info.forget_user(nick);
+        }
+    }
+
     fn remove_everywhere(&mut self, nick: &str) {
         let k = nick.to_lowercase();
         for c in self.chans.values_mut() {
@@ -123,6 +131,7 @@ impl NetTrack {
                     self.chans.remove(&channel.to_lowercase());
                 } else {
                     self.chan(channel).users.remove(&who.to_lowercase());
+                    self.forget_if_gone(who);
                 }
             }
             AppEvent::Kick { channel, who, .. } => {
@@ -133,6 +142,7 @@ impl NetTrack {
                     c.users.clear();
                 } else {
                     c.users.remove(&who.to_lowercase());
+                    self.forget_if_gone(who);
                 }
             }
             AppEvent::Quit { who, .. } => self.remove_everywhere(who),

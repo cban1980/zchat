@@ -2,7 +2,7 @@
 
 use gtk::glib;
 
-use crate::automation::is_ignored;
+use crate::automation::is_ignored_acct;
 use crate::event::{AppEvent, ClientCommand, NetId};
 use crate::irc::is_channel;
 
@@ -111,10 +111,11 @@ pub(super) fn privmsg(cx: &Cx, ev: AppEvent) {
             ns.hosts.insert(from.to_lowercase(), uh.to_string());
         }
     }
-    if is_ignored(bh, &from, &mask) {
+    if ignored(state, net, bh, &from, &mask) {
         return;
     }
     let private = !is_channel(&target);
+    crate::ui::typing::spoke(state, net, if private { &from } else { &target }, &from);
     let buf = if !private {
         target.clone()
     } else if bh.open_query_on_privmsg && crate::ui::activity::may_open_query(state, net, &from) {
@@ -177,6 +178,9 @@ pub(super) fn privmsg(cx: &Cx, ev: AppEvent) {
                 }
                 if eaten {
                     return note(" (handled by a script)");
+                }
+                if upper == "DCC" {
+                    return dcc_offer(state, net, bh, &from, rest, &shown);
                 }
                 if !bh.reply_to_ctcp {
                     return note(" (replies are turned off)");
@@ -242,7 +246,7 @@ pub(super) fn notice(cx: &Cx, ev: AppEvent) {
     else {
         return;
     };
-    if eaten || is_ignored(bh, &from, &mask) {
+    if eaten || ignored(state, net, bh, &from, &mask) {
         return;
     }
     if let Some(ctcp) = text
@@ -369,6 +373,147 @@ pub(super) fn monitor(cx: &Cx, ev: AppEvent) {
 
 /// How a CTCP reply (NOTICE \x01…\x01) is shown. A PING reply carrying the
 /// microsecond timestamp `/ctcp PING` sent shows the round-trip time.
+/// Ignored, by mask or by `account:` entry (the account from NetInfo).
+fn ignored(state: &Shared, net: NetId, bh: &Behavior, from: &str, mask: &str) -> bool {
+    let account = state
+        .borrow()
+        .nets
+        .get(&net)
+        .and_then(|n| n.info.account(from))
+        .map(String::from);
+    is_ignored_acct(bh, from, mask, account.as_deref())
+}
+
+/// DCC isn't supported: say what was offered, and tell the sender (at most
+/// once a minute per network, so it can't be used to make us flood).
+fn dcc_offer(state: &Shared, net: NetId, bh: &Behavior, from: &str, args: &str, shown: &str) {
+    let msg = format!("{from} {}", crate::irc::ctcp::describe_dcc(args));
+    sys(state, net, STATUS, &msg);
+    if shown != STATUS {
+        sys(state, net, shown, &msg);
+    }
+    if !bh.reply_to_ctcp {
+        return;
+    }
+    let now = crate::util::now();
+    let quiet = state
+        .borrow()
+        .act
+        .dcc_notice
+        .get(&net)
+        .is_some_and(|t| now - t < 60);
+    if quiet {
+        return;
+    }
+    state.borrow_mut().act.dcc_notice.insert(net, now);
+    send_to(
+        state,
+        net,
+        ClientCommand::Notice {
+            target: from.to_string(),
+            text: "DCC isn't supported by this client (zchat)".into(),
+        },
+    );
+}
+
+/// The buffer a TAGMSG to `target` from `from` belongs to: the channel, or
+/// the query with them if one is open (no query is opened for this).
+fn tagmsg_buffer(state: &Shared, net: NetId, target: &str, from: &str) -> Option<String> {
+    if is_channel(target) {
+        return state
+            .borrow()
+            .buffer(net, target)
+            .map(|_| target.to_string());
+    }
+    state
+        .borrow()
+        .buffer(net, from)
+        .filter(|b| b.kind == BufKind::Query)
+        .map(|_| from.to_string())
+}
+
+pub(super) fn typing(cx: &Cx, ev: AppEvent) {
+    let Cx {
+        state,
+        net,
+        eaten,
+        replaying,
+        ref bh,
+        ..
+    } = *cx;
+    let AppEvent::Typing {
+        from,
+        target,
+        state: what,
+    } = ev
+    else {
+        return;
+    };
+    if eaten || replaying || !state.borrow().config.interface.show_typing {
+        return;
+    }
+    let mask = format!(
+        "{from}!{}",
+        state
+            .borrow()
+            .nets
+            .get(&net)
+            .and_then(|n| n.hosts.get(&from.to_lowercase()).cloned())
+            .unwrap_or_default()
+    );
+    if ignored(state, net, bh, &from, &mask) {
+        return;
+    }
+    if let Some(buf) = tagmsg_buffer(state, net, &target, &from) {
+        crate::ui::typing::incoming(state, net, &buf, &from, what == "active");
+    }
+}
+
+pub(super) fn react(cx: &Cx, ev: AppEvent) {
+    let Cx {
+        state,
+        net,
+        eaten,
+        ref bh,
+        ..
+    } = *cx;
+    let AppEvent::React {
+        from,
+        target,
+        reaction,
+        ..
+    } = ev
+    else {
+        return;
+    };
+    let mask = format!(
+        "{from}!{}",
+        state
+            .borrow()
+            .nets
+            .get(&net)
+            .and_then(|n| n.hosts.get(&from.to_lowercase()).cloned())
+            .unwrap_or_default()
+    );
+    if eaten || ignored(state, net, bh, &from, &mask) {
+        return;
+    }
+    let buf = tagmsg_buffer(state, net, &target, &from).unwrap_or_else(|| STATUS.into());
+    print(
+        state,
+        net,
+        &buf,
+        &[
+            Part::T("☺", "event"),
+            Part::Tab,
+            Part::Nick(&from),
+            Part::T(" reacted ", "event"),
+            Part::Body(&reaction, ""),
+        ],
+        false,
+    );
+}
+
 fn ctcp_reply_text(from: &str, body: &str, now_us: i64) -> String {
     let (cmd, rest) = body.split_once(' ').unwrap_or((body, ""));
     let cmd = cmd.to_ascii_uppercase();

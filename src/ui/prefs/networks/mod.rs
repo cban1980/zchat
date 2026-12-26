@@ -360,8 +360,20 @@ pub(in crate::ui) fn open_network(ctx: &Rc<NetCtx>, idx: usize) {
         SaslMechanism::label,
         nf!(idx, sasl),
     ));
+    auth.add(&switch_row(
+        cfg,
+        "Use SCRAM-SHA-256",
+        Some("With PLAIN: prove the password without sending it, and check the server knows it (PLAIN is used if the server lacks SCRAM)"),
+        nf!(idx, sasl_scram),
+    ));
     auth.add(&text_row(cfg, "SASL account", None, nf!(idx, sasl_account)));
     auth.add(&password_row(cfg, "SASL password", nf!(idx, sasl_password)));
+    auth.add(&switch_row(
+        cfg,
+        "Require SASL",
+        Some("Disconnect instead of continuing unauthenticated when SASL fails or isn't offered"),
+        nf!(idx, sasl_required),
+    ));
     prefs.add(&auth);
 
     // NickServ (for networks without SASL, such as DALnet)

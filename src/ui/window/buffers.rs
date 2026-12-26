@@ -425,16 +425,34 @@ pub(in crate::ui) fn refresh_users(state: &Shared) {
             }
             let row = gtk::ListBoxRow::builder().child(&row_box).build();
             row.set_widget_name(bare);
-            let away = st.nets.get(&b.net).is_some_and(|n| n.info.is_away(bare));
+            let info = st.nets.get(&b.net).map(|n| &n.info);
+            let away = info.is_some_and(|i| i.is_away(bare));
             if away {
                 row.add_css_class("away");
-                row.set_tooltip_text(Some(&format!("{u} (away)")));
-            } else {
-                row.set_tooltip_text(Some(u));
             }
+            row.set_tooltip_text(Some(&member_tooltip(u, away, info, bare)));
             list.append(&row);
         }
     }
+}
+
+/// "@bob (away)", then what else we know: "logged in as bob", "🤖 bot",
+/// the realname.
+fn member_tooltip(
+    entry: &str,
+    away: bool,
+    info: Option<&crate::irc::NetInfo>,
+    bare: &str,
+) -> String {
+    let mut tip = entry.to_string();
+    if away {
+        tip.push_str(" (away)");
+    }
+    for line in info.map(|i| i.describe(bare)).unwrap_or_default() {
+        tip.push('\n');
+        tip.push_str(&line);
+    }
+    tip
 }
 
 pub(in crate::ui) fn apply_view_settings(state: &Shared) {
@@ -549,6 +567,7 @@ pub(in crate::ui) fn forget_host_if_gone(state: &Shared, net: NetId, nick: &str)
     if let Some(ns) = st.nets.get_mut(&net) {
         if !seen {
             ns.hosts.remove(&k);
+            ns.info.forget_user(nick);
         }
         // Hard cap (WHO on huge channels, nick churn).
         if ns.hosts.len() > 50_000 {

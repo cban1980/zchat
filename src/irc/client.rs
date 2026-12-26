@@ -158,6 +158,10 @@ async fn session(
                     .await;
                 return Some(*p);
             }
+            Ended::Fatal(reason) => {
+                let _ = ui_tx.send(AppEvent::Disconnected { reason }).await;
+                return None;
+            }
             Ended::Lost(reason) => {
                 let _ = ui_tx.send(AppEvent::Disconnected { reason }).await;
                 // Failover: next attempt uses the next server in the list.
@@ -499,7 +503,8 @@ where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     let net = &params.network;
-    let codec = Codec::new(&net.encoding, &net.fallback_encoding);
+    let mut codec = Codec::new(&net.encoding, &net.fallback_encoding);
+    let mut forced_utf8 = false;
     let (read_half, mut w) = tokio::io::split(stream);
     let mut reader = BufReader::new(read_half);
     let mut buf: Vec<u8> = Vec::with_capacity(1024);
@@ -524,6 +529,15 @@ where
                     if !std::mem::take(&mut discarding) {
                         if let Some(msg) = IrcMessage::parse(&codec.decode(&buf)) {
                             s.on_message(&msg, mem);
+                            // UTF8ONLY: the server takes nothing but UTF-8.
+                            if s.extras.utf8_only && !forced_utf8 {
+                                forced_utf8 = true;
+                                if !codec.is_utf8() {
+                                    log::info!("{}: UTF8ONLY, sending UTF-8", net.name);
+                                    // Lines that aren't UTF-8 after all: the configured one.
+                                    codec = Codec::new("UTF-8", &net.encoding);
+                                }
+                            }
                         }
                     }
                     buf.clear();
@@ -550,6 +564,10 @@ where
 
             _ = sleep_until(ready_at.unwrap_or_else(Instant::now)), if ready_at.is_some() => {
                 s.on_ready(mem);
+            }
+
+            _ = sleep_until(s.split_due.map(Instant::from_std).unwrap_or_else(Instant::now)), if s.split_due.is_some() => {
+                s.flush_splits();
             }
 
             _ = tick.tick() => s.on_tick(std::time::Instant::now()),

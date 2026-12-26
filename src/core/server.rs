@@ -447,8 +447,36 @@ impl Core {
             _ => 0,
         };
         let l = line(msg);
+        // Clients older than revision 1 don't know Netsplit: they get the
+        // quits it stands for.
+        let as_quits: Vec<String> = match msg {
+            FromCore::Event {
+                net,
+                ts,
+                ev: AppEvent::Netsplit { servers, nicks },
+            } => nicks
+                .iter()
+                .map(|n| {
+                    line(&FromCore::Event {
+                        net: *net,
+                        ts: *ts,
+                        ev: AppEvent::Quit {
+                            who: n.clone(),
+                            reason: Some(servers.clone()),
+                        },
+                    })
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
         self.clients.retain(|id, c| {
-            if Some(*id) == except || c.revision < need {
+            if Some(*id) == except {
+                return true;
+            }
+            if c.revision < need {
+                if c.revision == 0 && !as_quits.is_empty() {
+                    return as_quits.iter().all(|q| c.tx.send(q.clone()));
+                }
                 return true;
             }
             let ok = c.tx.send(l.clone());
@@ -950,7 +978,9 @@ impl Core {
                 let Some(netcfg) = self.config.network(&t.name) else {
                     return;
                 };
-                if let Some(m) = automation::auto_mode_for(netcfg, channel, who, mask) {
+                let account = t.info.account(who);
+                if let Some(m) = automation::auto_mode_for_acct(netcfg, channel, who, mask, account)
+                {
                     if automation::can_set(&t.my_prefix(channel), m) {
                         self.send_irc(
                             net,
@@ -996,7 +1026,9 @@ impl Core {
             return;
         }
         let bh = self.config.behavior_for(&t.name);
-        if from.eq_ignore_ascii_case(&t.nick) || automation::is_ignored(&bh, from, mask) {
+        if from.eq_ignore_ascii_case(&t.nick)
+            || automation::is_ignored_acct(&bh, from, mask, t.info.account(from))
+        {
             return;
         }
         let private = !crate::irc::is_channel(target);

@@ -105,6 +105,23 @@ pub(in crate::ui) fn handle_event(state: &Shared, engine: &Engine, net: NetId, e
     if messages::echo_own(state, net, &ev) {
         return;
     }
+    // Scripts know quits, not netsplits: each nick that split is a :quit.
+    if let (AppEvent::Netsplit { servers, nicks }, false) = (&ev, replaying) {
+        if let Some(eng) = engine.borrow().as_ref() {
+            let network = state.borrow().net_name(net);
+            for who in nicks {
+                let q = AppEvent::Quit {
+                    who: who.clone(),
+                    reason: Some(servers.clone()),
+                };
+                if let Some((name, mut fields)) = script_view(&q) {
+                    fields.push(("network", network.clone()));
+                    set_script_context(state, eng, net, STATUS);
+                    eng.dispatch(name, &fields);
+                }
+            }
+        }
+    }
     let eaten = if replaying {
         false
     } else if let Some((name, mut fields)) = script_view(&ev) {
@@ -173,6 +190,9 @@ pub(in crate::ui) fn handle_event(state: &Shared, engine: &Engine, net: NetId, e
         ev @ AppEvent::UserState { .. } => membership::user_state(&cx, ev),
         ev @ AppEvent::Monitor { .. } => messages::monitor(&cx, ev),
         ev @ AppEvent::Netsplit { .. } => membership::netsplit(&cx, ev),
+        ev @ AppEvent::Typing { .. } => messages::typing(&cx, ev),
+        ev @ AppEvent::React { .. } => messages::react(&cx, ev),
+        ev @ AppEvent::Realname { .. } => membership::realname(&cx, ev),
         ev @ AppEvent::Script { .. } => script::script(&cx, ev),
         ev @ AppEvent::ScriptCommand { .. } => script::script_command(&cx, ev),
         ev @ AppEvent::Error(_) => connection::error(&cx, ev),

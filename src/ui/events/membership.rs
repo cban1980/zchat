@@ -33,7 +33,7 @@ pub(super) fn join(cx: &Cx, ev: AppEvent) {
     }
     // Auto-op list (the core does this itself in bouncer mode).
     if !mine && !replaying && !state.borrow().remote {
-        let (netcfg, my_prefix) = {
+        let (netcfg, my_prefix, account) = {
             let st = state.borrow();
             let my = st
                 .buffer(net, &channel)
@@ -42,11 +42,16 @@ pub(super) fn join(cx: &Cx, ev: AppEvent) {
             (
                 st.config.network(&st.net_name(net)).cloned(),
                 members::prefix(&my).to_string(),
+                // extended-join / account-tag arrive just before the join.
+                st.nets
+                    .get(&net)
+                    .and_then(|n| n.info.account(&who))
+                    .map(String::from),
             )
         };
-        if let Some(m) =
-            netcfg.and_then(|n| crate::automation::auto_mode_for(&n, &channel, &who, &mask))
-        {
+        if let Some(m) = netcfg.and_then(|n| {
+            crate::automation::auto_mode_for_acct(&n, &channel, &who, &mask, account.as_deref())
+        }) {
             if crate::automation::can_set(&my_prefix, m) {
                 send_to(
                     state,
@@ -406,8 +411,13 @@ pub(super) fn netsplit(cx: &Cx, ev: AppEvent) {
         return;
     };
     let keys: Vec<String> = nicks.iter().map(|n| n.to_lowercase()).collect();
+    let collapse = state.borrow().config.interface.collapse_netsplits;
     let chans: Vec<(String, Vec<String>)> = {
         let mut st = state.borrow_mut();
+        // Those coming back soon are a netjoin (one line, see `activity`).
+        for n in &nicks {
+            st.act.split_nick(net, n);
+        }
         st.buffers
             .values_mut()
             .filter(|b| b.net == net)
@@ -422,19 +432,58 @@ pub(super) fn netsplit(cx: &Cx, ev: AppEvent) {
             .collect()
     };
     if !eaten && bh.show_quits {
+        let shown =
+            crate::ui::activity::netsplit_servers(&servers).unwrap_or_else(|| servers.clone());
         for (ch, gone) in &chans {
+            if !collapse {
+                for who in gone {
+                    ev_line(state, net, ch, "←", &format!("{who} quit ({servers})"));
+                }
+                continue;
+            }
+            let n = gone.len();
+            let list = if n > 12 {
+                format!("{}, … (+{})", gone[..12].join(", "), n - 12)
+            } else {
+                gone.join(", ")
+            };
             ev_line(
                 state,
                 net,
                 ch,
                 "⇹",
-                &format!(
-                    "Netsplit {servers}: {} quit ({})",
-                    gone.len(),
-                    gone.join(", ")
-                ),
+                &format!("Netsplit {shown} — {n} quit: {list}"),
             );
         }
     }
+    for n in &nicks {
+        forget_host_if_gone(state, net, n);
+    }
     refresh_users(state);
+}
+
+/// SETNAME: noted quietly in the network's status buffer (the member list
+/// tooltip shows the new realname).
+pub(super) fn realname(cx: &Cx, ev: AppEvent) {
+    let Cx {
+        state,
+        net,
+        eaten,
+        replaying,
+        ..
+    } = *cx;
+    let AppEvent::Realname { nick, realname } = ev else {
+        return;
+    };
+    if eaten || replaying {
+        return;
+    }
+    let real = format::strip(&realname);
+    ev_line(
+        state,
+        net,
+        STATUS,
+        "•",
+        &format!("{nick} changed their realname to “{real}”"),
+    );
 }

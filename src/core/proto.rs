@@ -20,7 +20,9 @@ pub const PROTOCOL: u32 = 1;
 /// 2: `NetSnap::queries`; the core echoes a client's own messages back to it
 ///    (with the core's timestamp), and replays up to `backlog` lines of
 ///    each buffer instead of the newest `backlog` of the whole network.
-pub const REVISION: u32 = 2;
+///
+/// 3: Typing, React and Realname events; `UserState::bot`; `NetInfo::users`.
+pub const REVISION: u32 = 3;
 
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Serialize, Deserialize)]
