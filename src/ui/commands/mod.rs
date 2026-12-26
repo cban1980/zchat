@@ -308,8 +308,8 @@ pub(super) const COMMANDS: &[Cmd] = &[
         names: &["ban", "b"],
         help: &[
             (
-                "/ban <nick|mask>  /unban <mask>",
-                "ban or unban",
+                "/ban <nick|mask> [type]  /unban <mask>",
+                "ban (*!*@host; type: host user domain nick full) or unban",
             ),
         ],
         run: moderation::ban,
@@ -323,11 +323,26 @@ pub(super) const COMMANDS: &[Cmd] = &[
         names: &["kickban", "kb"],
         help: &[
             (
-                "/kickban <nick> [reason]  (/kb)",
+                "/kickban <nick> [type] [reason]  (/kb)",
                 "ban *!*@host and kick",
             ),
         ],
         run: moderation::kickban,
+    },
+    Cmd {
+        names: &["quiet"],
+        help: &[
+            (
+                "/quiet <nick|mask> [type]  /unquiet <nick|mask>",
+                "quiet (+q, or the mute extban) or unquiet",
+            ),
+        ],
+        run: moderation::quiet,
+    },
+    Cmd {
+        names: &["unquiet"],
+        help: &[],
+        run: moderation::unquiet,
     },
     Cmd {
         names: &["invite"],
@@ -870,6 +885,8 @@ mod tests {
             "unban",
             "kickban",
             "kb",
+            "quiet",
+            "unquiet",
             "invite",
             "whois",
             "wi",

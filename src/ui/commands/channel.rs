@@ -253,6 +253,8 @@ pub(super) fn topic(r: &Run) {
     if text.is_empty() {
         raw(format!("TOPIC {chan}"))
     } else {
+        let max = crate::ui::window::net_isupport(net).topiclen;
+        let text = super::moderation::fit_len(state, ctx, "The topic", &text, max);
         raw(format!("TOPIC {chan} :{text}"))
     }
 }

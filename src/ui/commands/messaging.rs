@@ -214,10 +214,10 @@ pub(super) fn away(r: &Run) {
     } else {
         args.to_string()
     };
-    raw(format!(
-        "AWAY :{}",
-        if msg.is_empty() { "Away" } else { &msg }
-    ));
+    let msg = if msg.is_empty() { "Away".into() } else { msg };
+    let max = net_isupport(net).awaylen;
+    let msg = super::moderation::fit_len(state, ctx, "The away message", &msg, max);
+    raw(format!("AWAY :{msg}"));
 }
 
 pub(super) fn back(r: &Run) {
