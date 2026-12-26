@@ -23,7 +23,7 @@
 %{!?_metainfodir:%global _metainfodir %{_datadir}/metainfo}
 
 Name:           zchat
-Version:        0.2.11
+Version:        0.2.12
 Release:        1%{?dist}
 Summary:        XChat/HexChat-style IRC client with Ruby scripting
 License:        GPL-2.0-or-later
@@ -142,6 +142,13 @@ cargo test --release --offline --locked --no-default-features --lib
 %{_unitdir}/zchat-core@.service
 
 %changelog
+* Sat Dec 26 2026 cban1980 - 0.2.12-1
+- CTCP fixes; client settings synced to the bouncer on attach
+- Server replies shown in words where they belong; casemapping, STATUSMSG, PREFIX, ISUPPORT limits
+- Accounts, SCRAM-SHA-256, require-SASL, typing/reactions/SETNAME, netsplit grouping, away restored
+- Ban/except/invex/quiet lists, /quiet, host ban masks
+- IRC operator commands, server notices buffer and filter rules
+
 * Thu Dec 24 2026 cban1980 - 0.2.11-1
 - Bouncer: re-attach keeps buffers and adds only missed lines
 - Bouncer: backlog kept per channel/query; open queries restored on attach

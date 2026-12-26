@@ -56,6 +56,11 @@
     <content_attribute id="social-chat">intense</content_attribute>
   </content_rating>
   <releases>
+    <release version="0.2.12" date="2026-12-26">
+      <description>
+        <p>Much fuller IRC support: CTCP fixes, server replies in plain words where they belong, the network's own nick and channel rules, account tracking, SCRAM-SHA-256 and a require-SASL option, typing notifications and reactions, netsplit grouping, ban exception and quiet lists, IRC operator commands, and a filterable server notices buffer.</p>
+      </description>
+    </release>
     <release version="0.2.11" date="2026-12-24">
       <description>
         <p>Bouncer mode: re-attaching keeps your buffers and only adds what you missed, so queries no longer lose their history to a busy channel; backlog is kept per channel and query; open queries are restored on attach; and the client notices at once when the bouncer restarts.</p>
