@@ -292,6 +292,7 @@ pub struct BehaviorOverrides {
     pub show_quits: Option<bool>,
     pub show_nick_changes: Option<bool>,
     pub server_notices_to_status: Option<bool>,
+    pub server_notices_buffer: Option<bool>,
     pub open_query_on_privmsg: Option<bool>,
     pub highlight_words: Option<Vec<String>>,
     pub highlight_ignore_nicks: Option<Vec<String>>,
@@ -317,7 +318,7 @@ impl BehaviorOverrides {
         let mut out = global.clone();
         let ov = self;
         overlay!(out, ov; show_joins_parts, show_quits, show_nick_changes, server_notices_to_status,
-            open_query_on_privmsg, highlight_words, highlight_ignore_nicks, notify_on_highlight,
+            server_notices_buffer, open_query_on_privmsg, highlight_words, highlight_ignore_nicks, notify_on_highlight,
             notify_on_private, beep_on_highlight, ignore, ctcp_version_reply, reply_to_ctcp,
             auto_away_minutes, replace_emoji_shortcodes);
         out
@@ -904,6 +905,9 @@ pub struct Behavior {
     pub show_nick_changes: bool,
     /// Send server notices to the status buffer instead of the current one.
     pub server_notices_to_status: bool,
+    /// Put server notices (and WALLOPS) in a "*snotices*" buffer per
+    /// network, tagged by kind; see [`crate::snotice`].
+    pub server_notices_buffer: bool,
     /// Open a query buffer when someone messages you privately.
     pub open_query_on_privmsg: bool,
     /// Extra words (case-insensitive, whole-word) that count as a highlight.
@@ -975,6 +979,7 @@ impl Default for Behavior {
             show_quits: true,
             show_nick_changes: true,
             server_notices_to_status: true,
+            server_notices_buffer: false,
             open_query_on_privmsg: true,
             highlight_words: vec![],
             highlight_ignore_nicks: vec![],
@@ -1396,6 +1401,9 @@ pub struct Config {
     pub identd: Identd,
     /// Client-only interface settings (see [`crate::interface`]).
     pub interface: crate::interface::Interface,
+    /// Rules for server notices (`[[snotice_filters]]`), first match wins.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub snotice_filters: Vec<crate::snotice::SnoticeFilter>,
 }
 
 impl Default for Config {
@@ -1411,6 +1419,7 @@ impl Default for Config {
             identd: Identd::default(),
             interface: Default::default(),
             networks: preset_networks(),
+            snotice_filters: Vec::new(),
         }
     }
 }

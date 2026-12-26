@@ -38,6 +38,7 @@ pub(super) fn numeric(cx: &Cx, ev: AppEvent) {
     }
     if crate::ui::chan_settings::on_numeric(state, net, code, &text)
         || crate::ui::chanlist::on_numeric(state, net, code, &text)
+        || crate::ui::commands::oper::on_numeric(state, net, code, &text)
     {
         return;
     }

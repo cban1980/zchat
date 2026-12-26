@@ -74,7 +74,7 @@ Each `[[networks]]` entry supports:
 - **Overrides** (unset = use the global value):
   - identity: `nick`, `alt_nicks`, `username`, `realname`, `quit_message`, `part_message`, `away_message`
   - `logging_enabled` (overrides `[logging] enabled`)
-  - `[networks.behavior]` table, with any of: `show_joins_parts`, `show_quits`, `show_nick_changes`, `server_notices_to_status`, `open_query_on_privmsg`, `highlight_words`, `highlight_ignore_nicks`, `notify_on_highlight`, `notify_on_private`, `beep_on_highlight`, `ignore`, `ctcp_version_reply`, `reply_to_ctcp`, `auto_away_minutes`, `replace_emoji_shortcodes`
+  - `[networks.behavior]` table, with any of: `show_joins_parts`, `show_quits`, `show_nick_changes`, `server_notices_to_status`, `server_notices_buffer`, `open_query_on_privmsg`, `highlight_words`, `highlight_ignore_nicks`, `notify_on_highlight`, `notify_on_private`, `beep_on_highlight`, `ignore`, `ctcp_version_reply`, `reply_to_ctcp`, `auto_away_minutes`, `replace_emoji_shortcodes`
 
 ```toml
 [identity]                      # global defaults

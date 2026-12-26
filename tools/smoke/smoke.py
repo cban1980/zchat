@@ -504,6 +504,80 @@ SCENARIOS = {
         ("rb::dcc", None, 1.0),
         ("rb::dcc2", "dcc-status", 1.0),
     ], "expect": [":dcc", ":dcc2"]},
+    # IRC operator commands: the raw lines they build (default ircd family:
+    # fakeircd's 004 says "fakeircd-1"), a nick resolved to *@host (known or
+    # via USERHOST), /die refused without -yes.
+    "oper-commands": {"steps": [
+        ("/buffer #test", None, 0.5),
+        ("/kline 60 *@bad.example spam bot", None, 0.3),
+        ("sent:^KLINE 60 \\*@bad\\.example :spam bot$", None, 3),
+        ("/kline 1d alice too much", None, 0.8),
+        ("sent:^KLINE 1440 \\*@alice\\.users\\.test :too much$", None, 3),
+        ("/unkline *@bad.example", None, 0.3),
+        ("sent:^UNKLINE \\*@bad\\.example$", None, 3),
+        ("/dline 30 192.0.2.0/24 scanner", None, 0.3),
+        ("sent:^DLINE 30 192\\.0\\.2\\.0/24 :scanner$", None, 3),
+        ("/gline nobody_here", None, 1.0),
+        ("/sajoin alice #elsewhere", None, 0.3),
+        ("sent:^SAJOIN alice #elsewhere$", None, 3),
+        ("/chgname alice A New Name", None, 0.3),
+        ("sent:^CHGNAME alice :A New Name$", None, 3),
+        ("/globops maintenance at 10", None, 0.3),
+        ("sent:^GLOBOPS :maintenance at 10$", None, 3),
+        ("/sconnect leaf.fake.test 6667", None, 0.3),
+        ("sent:^CONNECT leaf\\.fake\\.test 6667$", None, 3),
+        ("/squit leaf.fake.test bye", None, 0.3),
+        ("sent:^SQUIT leaf\\.fake\\.test :bye$", None, 3),
+        ("/die", None, 0.5),
+        ("/restart now", "oper-refusals", 1.0),
+        ("rb:l = Dir.glob(File.join(ENV['XDG_CONFIG_HOME'], '..', 'logs', '*', '*.log')).map { |f| File.read(f) }.join; "
+         "{die: 'To do it: /die -yes', restart: 'To do it: /restart -yes', nobody: 'nobody_here: no such nick'}"
+         ".reject { |_, v| l.include?(v) }.keys", None, 0.2),
+        ("/die -yes irc.fake.test", None, 0.3),
+        ("sent:^DIE irc\\.fake\\.test$", None, 3),
+    ], "expect": ["[]"]},
+    # Server notices: routed to *snotices* with [category] tags; a hide rule
+    # (from the config) hides some connects, /snfilter rules make kills a
+    # highlight and put K-lines in *lines*; WALLOPS go there too.
+    "snotices": {"config": {"behavior": {"server_notices_buffer": True},
+                            "snotice_filters": [{"category": "connect", "regex": "quiet\\.example",
+                                                 "action": "hide"},
+                                                {"regex": "([", "action": "status"}]},
+     "steps": [
+        ("/snfilter add highlight category=kill", None, 0.3),
+        ("/snfilter add buffer category=xline target=lines", None, 0.3),
+        ("/snfilter add status regex=([", None, 0.3),
+        ("/snfilter list", None, 0.3),
+        ("inject::irc.fake.test NOTICE zq :*** Notice -- Client connecting: alice2 (a@h.example) [192.0.2.1] {users} [Alice]", None, 0.2),
+        ("inject::irc.fake.test NOTICE zq :*** Notice -- Client connecting: shy (s@quiet.example) [192.0.2.2] {users} [Shy]", None, 0.2),
+        ("inject::irc.fake.test NOTICE zq :*** Notice -- Client exiting: bob2 (b@h.example) [Quit: bye] [192.0.2.3]", None, 0.2),
+        ("inject::irc.fake.test NOTICE zq :*** Notice -- Nick change: From alice2 to alice3 [a@h.example]", None, 0.2),
+        ("inject::irc.fake.test NOTICE zq :*** Notice -- Received KILL message for spammer!s@h.example. From oper Path: irc.fake.test!oper (spam)", None, 0.2),
+        ("inject::irc.fake.test NOTICE zq :*** Notice -- oper{irc.fake.test} added temporary 60 min. K-Line for [*@bad.example] [spam]", None, 0.2),
+        ("inject::irc.fake.test NOTICE zq :*** Notice -- Netsplit hub.fake.test <-> leaf.fake.test (1S 2C)", None, 0.2),
+        ("inject::irc.fake.test NOTICE zq :*** Notice -- Possible Flooder bob[b@h] on irc.fake.test target: #test", None, 0.2),
+        ("inject::irc.fake.test NOTICE zq :*** Notice -- oper is rehashing server config file", None, 0.2),
+        ("inject::oper!o@h WALLOPS :maintenance tonight", None, 0.5),
+        ("rb:Zchat.buffers.select { |b| b[:name].start_with?('*') }.map { |b| [b[:name], b[:highlights]] }.sort",
+         None, 0.2),
+        ("rb:l = File.read(File.join(ENV['XDG_CONFIG_HOME'], '..', 'logs', 'alpha', '_snotices_.log')); "
+         "{c: '[connect] Client connecting: alice2', e: '[exit] ', n: '[nick] ', k: '[kill] ', s: '[link] ', "
+         "f: '[flood] ', r: '[rehash] ', w: '[wallops] !oper! maintenance tonight'}.reject { |_, v| l.include?(v) }.keys "
+         "+ (l.include?('quiet.example') || l.include?('K-Line') ? [:leak] : [])", None, 0.2),
+        ("rb:File.read(File.join(ENV['XDG_CONFIG_HOME'], '..', 'logs', 'alpha', '_lines_.log')).include?('[xline] ')",
+         None, 0.2),
+        ("/buffer *snotices*", None, 0.5),
+        ("/buffer *snotices*", "snotices-buffer", 1.0),
+    ], "expect": ['[["*lines*", 0], ["*snotices*", 1]]', "[]", "true"]},
+    # (A dialog opened after earlier screenshots doesn't always show in the
+    # next one, so the Preferences page is a scenario of its own.)
+    "prefs-snotices": {"config": {"behavior": {"server_notices_buffer": True},
+                                  "snotice_filters": [
+                                      {"regex": "([", "action": "status", "network": "alpha"},
+                                      {"category": "connect", "regex": "quiet\\.example", "action": "hide"},
+                                      {"category": "kill", "action": "highlight"},
+                                      {"category": "xline", "action": "buffer", "target": "*lines*"}]},
+                       "steps": [("/prefs snotices", "prefs-snotices", 1.2)]},
     "chanlist": {"steps": [("/list", "channel-list", 1.5)]},
     "help": {"steps": [("/help", "help", 1.0)]},
     "statusfile": {"config": {"behavior": {"tray_icon": True}},
@@ -589,6 +663,8 @@ def zchat_config(sb: Path, alpha_port: int, beta_port: int, beta_host: str, over
         # "networks": {"alpha": {...}} adds settings to a network.
         out += [f"{k} = {toml_value(v)}" for k, v in over.get("networks", {}).get(name, {}).items()]
         out += ["[[networks.servers]]", f'host = "{host}"', f"port = {port}", "tls = false"]
+    for f in over.get("snotice_filters", []):
+        out += ["\n[[snotice_filters]]"] + [f"{k} = {toml_value(v)}" for k, v in f.items()]
     return "\n".join(out) + "\n"
 
 

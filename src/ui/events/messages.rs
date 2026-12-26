@@ -276,6 +276,14 @@ pub(super) fn notice(cx: &Cx, ev: AppEvent) {
         return;
     }
     let server_notice = from.is_empty() || from.contains('.');
+    if crate::ui::snotices::is_snotice(&from, &target) {
+        let fallback = if bh.server_notices_to_status {
+            STATUS.to_string()
+        } else {
+            cx.current_name()
+        };
+        return crate::ui::snotices::show(state, net, bh, &from, &text, false, &fallback);
+    }
     let (chan, mark) = split_target(net, &target);
     let buf = if is_chan(net, &chan) {
         chan

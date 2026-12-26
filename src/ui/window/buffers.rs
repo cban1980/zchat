@@ -333,6 +333,9 @@ pub(in crate::ui) fn switch_to_key(state: &Shared, k: &str) {
             BufKind::Status if net == GLOBAL => "home".into(),
             BufKind::Status if st.connected(net) => format!("connected as {}", st.nick(net)),
             BufKind::Status => "not connected".into(),
+            BufKind::Query if crate::snotice::is_notice_buffer(&display) => {
+                format!("server notices · {}", st.net_name(net))
+            }
             BufKind::Query => format!("private conversation · {}", st.net_name(net)),
         };
         st.w.title.set_title(&display);

@@ -2,7 +2,7 @@
 //! map to one IRC line each (replies are made readable in `events`).
 
 use crate::event::ClientCommand;
-use crate::irc::is_channel;
+use crate::ui::window::is_chan;
 use crate::ui::window::send_to;
 
 use super::*;
@@ -97,7 +97,7 @@ pub(super) fn wallops(r: &Run) {
 
 pub(super) fn knock(r: &Run) {
     let (chan, msg) = r.args.split_once(' ').unwrap_or((r.args, ""));
-    if !is_channel(chan) {
+    if !is_chan(r.ctx.net, chan) {
         return usage(r.state, r.ctx, "/knock <#channel> [message]");
     }
     let msg = msg.trim();

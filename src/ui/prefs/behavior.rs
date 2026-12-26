@@ -9,6 +9,9 @@ pub(in crate::ui) fn behavior_page(cfg: &Cfg) -> adw::PreferencesPage {
 
     page.add(&messages_group(cfg));
 
+    page.add(&super::snotices::buffer_group(cfg));
+    page.add(&super::snotices::filters_group(cfg));
+
     page.add(&ignore_group(cfg));
 
     page.add(&super::links::links_group(cfg));

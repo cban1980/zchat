@@ -10,7 +10,8 @@
 // Shared with the headless core (see lib.rs); re-exported so `crate::config`
 // etc. keep working inside the GUI modules.
 pub(crate) use zchat::{
-    automation, config, core, event, format, interface, irc, links, logging, sshauth, util,
+    automation, config, core, event, format, interface, irc, links, logging, oper, snotice,
+    sshauth, util,
 };
 
 mod scripting;
