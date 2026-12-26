@@ -20,12 +20,14 @@ class CoreTestBase(unittest.TestCase):
                 {"name": "#other", "topic": "", "members": ["carol"]}]
     behavior = None
     net_extra: dict = {}
+    isupport = None  # the fake network's 005 tokens (None: fakeircd's defaults)
 
     def setUp(self):
         self.sb = Sandbox()
         self.irc = FakeIrcd()
         self.net = self.irc.add_network("alpha", [("127.0.0.1", 0, False)], channels=self.channels,
-                                        taken_nicks=getattr(self, "taken", None))
+                                        taken_nicks=getattr(self, "taken", None),
+                                        isupport=self.isupport)
         self.irc.start()
         self.port = self.net.ports[0]
         netcfg = fake_network("alpha", self.port, autojoin=["#test", "#other"], **self.net_extra)
@@ -274,6 +276,46 @@ class TestCoreBasics(CoreTestBase):
         self.core.start()
         self.net.wait_sent(r"^PRIVMSG NickServ :identify sekrit$")
         self.net.wait_sent(r"^PRIVMSG ChanServ :hi$")
+
+class TestCoreIsupport(CoreTestBase):
+    """The core follows the network's STATUSMSG, CASEMAPPING and PREFIX."""
+    channels = [{"name": "#test", "topic": "t",
+                 "members": ["@ChanServ", "alice", {"nick": "yuri", "prefix": "!"}]},
+                {"name": "#other", "topic": "", "members": ["carol"]}]
+
+    def setUp(self):
+        from fakeircd import DEFAULT_ISUPPORT
+        self.isupport = [t for t in DEFAULT_ISUPPORT if not t.startswith("PREFIX=")] + ["PREFIX=(Yov)!@+"]
+        super().setUp()
+
+    def test_statusmsg_is_a_channel_line_not_a_query(self):
+        self.start_and_join()
+        self.net.user_msg("alice", "@#test", "ops only")
+        self.net.user_ctcp("alice", "@#test", "VERSION")
+        self.net.user_msg("bob", "zq", "a real query")
+        time.sleep(1.0)
+        # Channel CTCPs (STATUSMSG ones too) are not answered.
+        self.assertFalse([line for line in self.net.sent() if line.startswith("NOTICE alice :\x01VERSION")])
+        c = self.attach(backlog=10, revision=2)
+        w = c.welcome()
+        self.assertEqual(w["nets"][0]["queries"], ["bob"])
+        self.assertNotIn("ops only", [m["text"] for m in w["missed"]])
+        c.backlog_done()
+        texts = [ev["Privmsg"]["text"] for _, ev in c.events("Privmsg", t="Backlog")]
+        self.assertIn("ops only", texts)
+
+    def test_members_follow_prefix_and_casemapping(self):
+        self.start_and_join()
+        self.net.user_join("[x]", "#test")
+        time.sleep(0.3)
+        # rfc1459: {X} is [x].
+        self.net.inject(":{X}!x@h PART #test :bye")
+        time.sleep(0.5)
+        w = self.attach().welcome()
+        users = next(ch["users"] for ch in w["nets"][0]["channels"] if ch["name"] == "#test")
+        self.assertIn("!yuri", users)
+        self.assertNotIn("[x]", users)
+
 
 class TestBouncerClients(CoreTestBase):
     def test_two_clients_both_get_events_and_backlog_survives_one_leaving(self):

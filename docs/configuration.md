@@ -151,11 +151,12 @@ command = "spotify --uri={spotify_uri}"
 
 ## Channel settings and auto-op
 
-**Channel Settings…** in a channel's right-click menu (or `/chanset [#chan] [members|autoop|bans]`) opens a window for that channel. It asks the server for the modes, the member list (WHO) and the ban list, and updates as things change:
+**Channel Settings…** in a channel's right-click menu (or `/chanset [#chan] [members|autoop|bans|exceptions]`) opens a window for that channel. It asks the server for the modes, the member list (WHO) and the channel's lists, and updates as things change:
 
 - **Channel:** topic; switches for `+n +t +i +m +s +p`, the key and the user limit. Apply sends only what changed.
 - **Members:** every member with their `user@host`. The **⋯** menu adds them to this channel's auto-op list by nick, by `*!*@host` or by exact mask (op, half-op or voice), or ops/voices/kicks/bans them now.
 - **Auto-op:** this channel's list; add a nick (wildcards allowed) or mask with a mode, or remove entries.
-- **Bans:** the ban list with who set each ban; add or unban.
+- **Bans:** the ban list with who set each ban, and the quiet list (`+q`) on servers that have one; add or remove entries.
+- **Exceptions** (on servers announcing EXCEPTS / INVEX): ban exceptions (`+e`) and invite exceptions (`+I`); add or remove entries.
 
 Auto-op lists are **per channel** and stored per network (`[[networks.auto_modes]]` with `channel`, `mask`, `mode`). When a matching user joins and you hold enough channel status, zchat (or the bouncer core) gives them the mode. From the input line: `/autoop [list|add <nick|mask> [o|h|v]|del <n|mask>] [#chan]`. The channel defaults to the one you are in.
