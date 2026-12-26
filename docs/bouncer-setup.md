@@ -172,7 +172,13 @@ Besides staying connected and keeping backlog, the core:
   [Channel settings and auto-op](configuration.md#channel-settings-and-auto-op)),
 - marks you away while no client is attached (`behavior.away_on_detach`),
 - regains your nick when it frees up (`behavior.keep_nick`),
-- answers CTCP while detached, runs connect commands and writes chat logs.
+- answers CTCP while detached, runs connect commands and writes chat logs,
+- remembers your away message across reconnects (an `AWAY :…` you sent is
+  set again after the next registration).
+
+Typing notifications are relayed live but never kept in the backlog;
+reactions are. Clients older than core protocol revision 3 don't get
+either.
 
 Ruby scripts run in the client only.
 
