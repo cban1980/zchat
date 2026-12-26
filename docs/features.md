@@ -9,6 +9,7 @@ An overview of what zchat does, with links to the pages that describe each part.
 - A notify list using MONITOR, with an ISON fallback.
 - Lag meter, away members dimmed, netsplits summarised, channels rejoined after a reconnect.
 - Server replies in plain words, in the buffer they concern: a failed join (full, invite only, banned, wrong key, registered nicks only, TLS only) or a message the channel refused shows in that channel or where you are, `/whois` answers where you asked, `/names` and another channel's `/topic` print there too. Commands for server queries and IRC operators (`/links`, `/time`, `/stats`, `/knock`, `/oper`, …), see [Commands](commands.md).
+- For IRC operators: K/G/Z/D-lines and shuns in the syntax of the network's ircd (a nick bans its host), the SA* and CHG* commands, `/rehash`, `/squit`, `/die -yes`…, see [IRC operator commands](commands.md#irc-operator-commands). Server notices can go to a `*snotices*` buffer per network, tagged by kind (`[connect]`, `[kill]`, `[xline]`…), with filter rules that hide them, move them to other buffers or make them highlights, see [Server notices](configuration.md#server-notices).
 - TLS with four trust modes (system, TOFU, pinned, insecure), client certificates (CertFP, SASL EXTERNAL), SASL PLAIN, STS, and SOCKS5 or HTTP proxies.
 - UTF-8 by default, any WHATWG encoding per network, with a fallback for invalid UTF-8.
 - Channel and query buffers, member list, nick colouring, mIRC colour and formatting codes, highlights, an ignore list, desktop notifications and optional logging.

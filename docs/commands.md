@@ -41,7 +41,8 @@ Type `/help` in the app for the list. Anything not recognized as a built-in or s
 | `/ison <nick…>`, `/userhost <nick…>` | Which nicks are online / their user@host (up to 5) |
 | `/monitor <+\|-> <nick,…>`, `/monitor L\|S\|C` | Raw MONITOR list (prefer `/notify`, which zchat restores on reconnect) |
 | `/silence [+mask\|-mask]`, `/accept [nick\|-nick,…]` | Server-side ignore list / who may message you while you're `+g` (caller ID) |
-| `/oper <name> <password>`, `/kill <nick> [reason]`, `/wallops <text>` | IRC operator commands |
+| `/oper <name> <password>`, `/kill <nick> [reason]`, `/wallops <text>` | IRC operator commands (more [below](#irc-operator-commands)) |
+| `/snfilter [list\|add\|del\|up\|down]` | Server notice filter rules, see [Server notices](configuration.md#server-notices) |
 | `/raw <line>` (`/quote`) | Send a raw IRC line |
 | `/close`, `/clear` | Close / clear the current buffer |
 | `/buffer <n\|name>` (`/buf`), `/buffer move <n>` | Jump to a buffer / move the current one |
@@ -54,3 +55,35 @@ Type `/help` in the app for the list. Anything not recognized as a built-in or s
 | `/scripts`, `/script [list\|load\|unload\|reload\|enable\|disable\|install\|edit] [name]` | Script Manager / manage scripts from the input line |
 | `/load <file.rb>`, `/reload` | Load a script file / reload all scripts |
 | `/help` | List commands, including script commands |
+
+## IRC operator commands
+
+These send one IRC line each; the server decides whether you may. Anything not covered (or spelled differently on your server) works with `/quote`.
+
+| Command | Sends |
+|---|---|
+| `/kline [duration] <nick\|user@host> [reason]`, `/unkline <nick\|mask>` | A server ban / its removal |
+| `/gline …`, `/ungline …` | A network-wide ban (hybrid, UnrealIRCd, InspIRCd) |
+| `/zline [duration] <nick\|ip[/cidr]> [reason]`, `/unzline …` (also `/dline`, `/undline`) | An IP ban: `DLINE` on Solanum/charybdis/hybrid, `ZLINE` on UnrealIRCd/InspIRCd |
+| `/shun …`, `/unshun …` | Let a user stay connected but do nothing (UnrealIRCd, InspIRCd) |
+| `/testline <mask>`, `/testmask <mask>` | Which ban matches / how many users match (Solanum, charybdis) |
+| `/rehash [what]` | `REHASH` |
+| `/squit <server> [reason]`, `/sconnect <server> [port] [remote]` | Unlink / link a server (`/connect` is zchat's own, so IRC `CONNECT` is `/sconnect`) |
+| `/samode <target> <modes>`, `/sajoin <nick> <#chan>`, `/sapart <nick> <#chan> [reason]`, `/sanick <nick> <new>` | Act as the server |
+| `/chghost`, `/chgident`, `/chgname <nick> <value>` | Change a user's host, ident or real name (UnrealIRCd, InspIRCd) |
+| `/locops`, `/globops`, `/operwall <text>` | Message the operators of this server / of the network |
+| `/trace [target]`, `/etrace [args]`, `/opermotd` | `TRACE`, `ETRACE`, `OPERMOTD` |
+| `/die -yes [args]`, `/restart -yes [args]` | Shut down / restart the server; without `-yes` zchat only says how (whatever follows `-yes`, e.g. the server name or a password, is passed on) |
+
+**Ban syntax.** The ircds disagree on the order of the arguments, so zchat picks it from the server software named in the server's welcome (RPL_MYINFO) or a `/version` reply:
+
+| Server | `/kline 1d *@bad.example spam` sends | `/unkline *@bad.example` sends |
+|---|---|---|
+| Solanum, charybdis, ircd-seven, hybrid, ratbox, Bahamut (the default) | `KLINE 1440 *@bad.example :spam` | `UNKLINE *@bad.example` |
+| UnrealIRCd | `KLINE *@bad.example 1d :spam` | `KLINE -*@bad.example` |
+| InspIRCd | `KLINE *@bad.example 1d :spam` | `KLINE *@bad.example` |
+
+- The duration may come before or after the mask. With units (`30m`, `2h`, `1d`, `1w`, combined as `1d12h`) it is converted to minutes for the default family; a plain number is passed on as typed (minutes there, seconds on UnrealIRCd/InspIRCd). No duration: permanent (`0` where the server needs one).
+- A nick instead of a mask bans `*@` its host: the one zchat knows from the channels you share, else it asks the server (`USERHOST`) first and then sends the ban, printing the mask it used. IP bans (`/zline`, `/dline`) need an IP address: if the host is a name, zchat says so.
+- In bouncer mode the server software is only known after a reconnect or a `/version`; until then the default syntax is used.
+
