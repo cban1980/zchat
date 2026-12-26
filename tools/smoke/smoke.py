@@ -42,7 +42,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "fakeircd"))
-from fakeircd import FakeIrcd  # noqa: E402
+from fakeircd import DEFAULT_ISUPPORT, FakeIrcd  # noqa: E402
 
 APP_ID = "io.github.cban1980.zchat"
 SCRIPT = Path(__file__).with_name("smoke_script.rb")
@@ -59,6 +59,19 @@ CHANNELS = [
      "bans": ["*!*@spam.example", "troll!*@*"], "modes": "+nt"},
     {"name": "#second", "topic": "Second channel", "members": ["alice", "erin"]},
 ]
+
+
+def isupport(*over: str) -> list:
+    """The fake server's default ISUPPORT with some tokens replaced/added (KEY=… or KEY)."""
+    keys = {t.split("=", 1)[0] for t in over}
+    return [t for t in DEFAULT_ISUPPORT if t.split("=", 1)[0] not in keys] + list(over)
+
+
+def channels(**test) -> list:
+    """CHANNELS with #test's definition updated."""
+    return [dict(c, **test) if c["name"] == "#test" else c for c in CHANNELS]
+
+
 CHANNELS_B = [{"name": "#beta", "topic": "On the beta network", "members": ["@betabot", "zed"]}]
 
 PRIVATE_BUS_CONF = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
@@ -347,6 +360,84 @@ SCENARIOS = {
         ("inject::bob!b@h PRIVMSG #test :\x01VERSION\x01", None, 1.0),
         ("/buffer status", "ctcp-status", 1.0),
     ]},
+    # STATUSMSG: a message to @#test is shown in #test (marked [@]), not
+    # as a query with the sender or a "@#test" buffer.
+    "statusmsg": {"steps": [
+        ("/buffer #test", None, 0.5),
+        ("inject::alice!a@h PRIVMSG @#test :ops only hello", None, 0.5),
+        ("inject::bob!b@h NOTICE +#test :voiced notice", None, 0.5),
+        ("/msg @#test to the ops", None, 0.3),
+        (r"sent:^PRIVMSG @#test :to the ops$", None, 3.0),
+        ("rb:Zchat.buffers.map { |b| b[:name] }.grep(/alice|bob|@|\\+/)", None, 0.2),
+        ("rb:File.read(File.join(ENV['XDG_CONFIG_HOME'], '..', 'logs', 'alpha', '#test.log'))"
+         ".scan(/ops only hello|voiced notice|to the ops/).size", None, 0.2),
+        ("rb::shot", "statusmsg-in-channel", 1.0),
+    ], "expect": ["[]", "3"]},
+    # CASEMAPPING=rfc1459 (the default): [nick] and {NICK} are one person.
+    "casemap-rfc1459": {"steps": [
+        ("inject::[nick]!n@h PRIVMSG zq :first line", None, 0.5),
+        ("inject::{NICK}!n@h PRIVMSG zq :second line", None, 0.5),
+        ("inject::a~b!n@h PRIVMSG zq :tilde", None, 0.5),
+        ("inject::A^B!n@h PRIVMSG zq :caret", None, 0.5),
+        ("rb:Zchat.buffers.map { |b| b[:name] }.grep(/nick|a.b/i).sort", None, 0.2),
+        ("/buffer {nick}", "casemap-rfc1459-query", 1.0),
+    ], "expect": ['["[nick]", "a~b"]']},
+    # CASEMAPPING=ascii: they are two.
+    "casemap-ascii": {"isupport": isupport("CASEMAPPING=ascii"), "steps": [
+        ("inject::[nick]!n@h PRIVMSG zq :first line", None, 0.5),
+        ("inject::{NICK}!n@h PRIVMSG zq :second line", None, 0.5),
+        ("rb:Zchat.buffers.map { |b| b[:name] }.grep(/nick/i).sort", None, 0.2),
+    ], "expect": ['["[nick]", "{NICK}"]']},
+    # A PREFIX with a symbol of its own ('!' above '~'), CHANTYPES with '+'.
+    "custom-prefix": {"isupport": isupport("PREFIX=(Yqaohv)!~&@%+", "CHANTYPES=#+"),
+                      "channels": channels(members=["@ChanServ", "@smokebot", "alice", "+bob", "carol",
+                                                    {"nick": "yuri", "user": "yuri", "host": "yuri.users.test",
+                                                     "prefix": "!"}]),
+                      "steps": [
+        ("/buffer #test", None, 0.8),
+        ("rb:Zchat.users('#test').find { |u| u[:nick] == 'yuri' }&.[](:prefix)", None, 0.2),
+        ("inject::yuri!yuri@yuri.users.test PRIVMSG #test :I rank highest", None, 0.5),
+        ("inject::alice!a@h PRIVMSG +plus :plus channel", None, 0.5),
+        ("rb:Zchat.buffers.find { |b| b[:name] == '+plus' }&.[](:kind)", None, 0.2),
+        ("rb::shot", "custom-prefix-members", 1.0),
+    ], "expect": ['"!"', None]},
+    # /quiet where q is a list mode (charybdis), /ban and /kickban with the host.
+    # MODES=2: /op of four nicks takes two lines.
+    "quiet-ban": {"isupport": isupport("PREFIX=(ov)@+", "CHANMODES=eIbq,k,flj,imnpst", "MODES=2"), "steps": [
+        ("/buffer #test", None, 1.5),
+        ("/quiet alice", None, 0.3),
+        (r"sent:^MODE #test \+q \*!\*@alice\.users\.test$", None, 3.0),
+        ("/unquiet alice", None, 0.3),
+        (r"sent:^MODE #test -q \*!\*@alice\.users\.test$", None, 3.0),
+        ("/ban alice", None, 0.3),
+        (r"sent:^MODE #test \+b \*!\*@alice\.users\.test$", None, 3.0),
+        ("/ban carol nick", None, 0.3),
+        (r"sent:^MODE #test \+b carol!\*@\*$", None, 3.0),
+        ("/ban nobody", None, 0.3),
+        (r"sent:^MODE #test \+b nobody!\*@\*$", None, 3.0),
+        ("/kickban bob user go away", None, 0.3),
+        (r"sent:^MODE #test \+b \*!\*bob@bob\.users\.test$", None, 3.0),
+        (r"sent:^KICK #test bob :go away$", None, 3.0),
+        ("/op alice bob carol dave", None, 0.3),
+        (r"sent:^MODE #test \+oo alice bob$", None, 3.0),
+        (r"sent:^MODE #test \+oo carol dave$", None, 3.0),
+    ]},
+    # /quiet via the mute extban where q is a prefix mode (InspIRCd).
+    "quiet-extban": {"isupport": isupport("EXTBAN=,ABCMNOQRSTUcjmprsz"), "steps": [
+        ("/buffer #test", None, 1.5),
+        ("/quiet alice", None, 0.3),
+        (r"sent:^MODE #test \+b m:\*!\*@alice\.users\.test$", None, 3.0),
+    ]},
+    # No +q list mode (q is the owner prefix) and no extban: an error.
+    "quiet-none": {"steps": [("/buffer #test", None, 1.0), ("/quiet alice", "quiet-unsupported", 1.0)]},
+    # The Exceptions page of Channel Settings: ban and invite exceptions.
+    "chanset-exceptions": {"channels": channels(excepts=["*!*@trusted.example", "friend!*@*"],
+                                                invex=["*!*@invited.example"]),
+                           # The list requests go out at the flood-control pace.
+                           "steps": [("/chanset #test exceptions", "chanset-exceptions", 9.0)]},
+    "chanset-quiets": {"isupport": isupport("PREFIX=(ov)@+", "CHANMODES=eIbq,k,flj,imnpst"),
+                       "channels": channels(quiets=["*!*@noisy.example"]),
+                       "steps": [("/chanset #test bans", "chanset-quiets", 9.0)]},
     "chanlist": {"steps": [("/list", "channel-list", 1.5)]},
     "help": {"steps": [("/help", "help", 1.0)]},
     "statusfile": {"config": {"behavior": {"tray_icon": True}},
@@ -581,7 +672,8 @@ class Runner:
             "x-scheme-handler/https=smoke-browser.desktop\n")
 
         irc = FakeIrcd(log_path=str(sb / "irc.jsonl"))
-        alpha = irc.add_network("alpha", [("127.0.0.1", 0, False)], channels=CHANNELS,
+        alpha = irc.add_network("alpha", [("127.0.0.1", 0, False)], channels=sc.get("channels", CHANNELS),
+                                isupport=sc.get("isupport"),
                                 whois={"alice": {"account": "alice", "realname": "Alice Liddell"}})
         try:
             import socket as _s

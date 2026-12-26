@@ -1393,12 +1393,16 @@ impl Session {
                         .get(n.saturating_sub(2))
                         .cloned()
                         .unwrap_or_default(),
-                    // userhost-in-names sends nick!user@host; keep just the nick.
+                    // userhost-in-names sends nick!user@host; keep just the
+                    // (prefixed) nick. A PREFIX symbol may be '!' itself.
                     names: msg
                         .last_param()
                         .unwrap_or("")
                         .split_whitespace()
-                        .map(|n| n.split('!').next().unwrap_or(n).to_string())
+                        .map(|n| {
+                            let (pfx, rest) = self.isupport.split_prefixes(n);
+                            format!("{pfx}{}", rest.split('!').next().unwrap_or(rest))
+                        })
                         .collect(),
                 }
             }
@@ -2118,6 +2122,27 @@ mod tests {
             &[":me!u@h PRIVMSG NickServ@services.dal.net :IDENTIFY me secret"],
         );
         assert!(s.events.is_empty(), "{:?}", s.events);
+    }
+
+    #[test]
+    fn names_with_userhosts_and_custom_prefixes() {
+        let (mut s, mut m) = registered(Network::default(), "userhost-in-names multi-prefix");
+        feed(
+            &mut s,
+            &mut m,
+            &[
+                ":srv 005 me PREFIX=(Yov)!@+ :are supported",
+                ":srv 353 me = #rust :!@yuri!y@h.test +bob!b@h me",
+            ],
+        );
+        let names = s.events.iter().find_map(|e| match e {
+            AppEvent::Names { names, .. } => Some(names.clone()),
+            _ => None,
+        });
+        assert_eq!(
+            names,
+            Some(vec!["!@yuri".to_string(), "+bob".into(), "me".into()])
+        );
     }
 
     #[test]
