@@ -16,6 +16,7 @@ pub mod scripts_ui;
 pub mod search;
 pub mod theme;
 pub mod themes;
+mod typing;
 pub mod urls;
 pub mod view_css;
 pub mod window;

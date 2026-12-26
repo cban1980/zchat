@@ -49,11 +49,28 @@ fn glob_match(pattern: &str, text: &str) -> bool {
     pi == p.len()
 }
 
-/// Does `pattern` (a nick glob, or a `nick!user@host` glob) match?
-fn mask_matches(pattern: &str, nick: &str, mask: &str) -> bool {
+/// The account glob of an `account:NAME` / `$a:NAME` entry.
+fn account_pattern(p: &str) -> Option<&str> {
+    let lower = p.get(..8).map(str::to_ascii_lowercase);
+    if lower.as_deref() == Some("account:") {
+        return Some(&p[8..]);
+    }
+    p.strip_prefix("$a:").or_else(|| p.strip_prefix("$A:"))
+}
+
+/// Does `pattern` match? A nick glob, a `nick!user@host` glob, or
+/// `account:NAME` / `$a:NAME` (a glob on the services account, which only
+/// matches when the account is known: `account` is None or empty otherwise).
+fn mask_matches(pattern: &str, nick: &str, mask: &str, account: Option<&str>) -> bool {
     let p = pattern.trim();
     if p.is_empty() {
         return false;
+    }
+    if let Some(a) = account_pattern(p) {
+        return match account.filter(|x| !x.is_empty()) {
+            Some(acc) => !a.is_empty() && glob_match(a, acc),
+            None => false,
+        };
     }
     if p.contains('!') || p.contains('@') {
         glob_match(p, mask)
@@ -63,7 +80,14 @@ fn mask_matches(pattern: &str, nick: &str, mask: &str) -> bool {
 }
 
 pub fn is_ignored(bh: &Behavior, nick: &str, mask: &str) -> bool {
-    bh.ignore.iter().any(|p| mask_matches(p, nick, mask))
+    is_ignored_acct(bh, nick, mask, None)
+}
+
+/// [`is_ignored`], also matching `account:` entries against `account`.
+pub fn is_ignored_acct(bh: &Behavior, nick: &str, mask: &str, account: Option<&str>) -> bool {
+    bh.ignore
+        .iter()
+        .any(|p| mask_matches(p, nick, mask, account))
 }
 
 pub fn is_highlight(bh: &Behavior, me: &str, from: &str, text: &str) -> bool {
@@ -85,9 +109,23 @@ pub fn is_highlight(bh: &Behavior, me: &str, from: &str, text: &str) -> bool {
 /// Mode to give someone joining `channel` per the network's auto-op list
 /// ('o', 'h' or 'v'), if any entry matches.
 pub fn auto_mode_for(net: &Network, channel: &str, nick: &str, mask: &str) -> Option<char> {
+    auto_mode_for_acct(net, channel, nick, mask, None)
+}
+
+/// [`auto_mode_for`], also matching `account:` entries against `account`
+/// (the safe kind of entry: a bare nick can be taken by anyone).
+pub fn auto_mode_for_acct(
+    net: &Network,
+    channel: &str,
+    nick: &str,
+    mask: &str,
+    account: Option<&str>,
+) -> Option<char> {
     let mut best: Option<char> = None;
     for e in &net.auto_modes {
-        if !e.channel.trim().eq_ignore_ascii_case(channel) || !mask_matches(&e.mask, nick, mask) {
+        if !e.channel.trim().eq_ignore_ascii_case(channel)
+            || !mask_matches(&e.mask, nick, mask, account)
+        {
             continue;
         }
         let m = e
@@ -234,6 +272,23 @@ mod tests {
         assert!(!glob_match("bot?", "bot12"));
         assert!(glob_match("*", ""));
     }
+    #[test]
+    fn ignore_by_account() {
+        let bh = Behavior {
+            ignore: vec!["account:spammer".into(), "troll!*@*".into()],
+            ..Behavior::default()
+        };
+        assert!(is_ignored_acct(
+            &bh,
+            "anyone",
+            "anyone!u@h",
+            Some("Spammer")
+        ));
+        assert!(!is_ignored_acct(&bh, "spammer", "spammer!u@h", None));
+        assert!(is_ignored(&bh, "troll", "troll!x@y"));
+        assert!(!is_ignored_acct(&bh, "bob", "bob!u@h", Some("bob")));
+    }
+
     use crate::config::AutoMode;
 
     #[test]
@@ -263,6 +318,19 @@ mod tests {
         );
         assert_eq!(auto_mode_for(&n, "#other", "bob", "bob!b@else"), Some('v'));
         assert_eq!(auto_mode_for(&n, "#ops", "bob", "bob!b@else"), None);
+        // Account entries match the services account only.
+        let n = Network {
+            auto_modes: vec![e("#acc", "account:Alice*", "o"), e("#acc", "$a:bob", "v")],
+            ..Network::default()
+        };
+        let m = |nick: &str, acc: Option<&str>| {
+            auto_mode_for_acct(&n, "#acc", nick, &format!("{nick}!u@h"), acc)
+        };
+        assert_eq!(m("anyone", Some("alice_main")), Some('o'));
+        assert_eq!(m("alice", None), None, "a nick is not an account");
+        assert_eq!(m("alice", Some("")), None);
+        assert_eq!(m("x", Some("BOB")), Some('v'));
+        assert_eq!(auto_mode_for(&n, "#acc", "bob", "bob!u@h"), None);
         assert!(can_set("@", 'o') && can_set("%", 'v') && !can_set("%", 'o') && !can_set("", 'v'));
     }
 

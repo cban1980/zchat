@@ -5,12 +5,15 @@ An overview of what zchat does, with links to the pages that describe each part.
 ## IRC
 
 - Several networks connected at once. The sidebar groups buffers per network, and each network has its own server list with failover and its own overrides of the global settings. See [Networks](networks.md).
-- IRCv3: server-time, batch, echo-message, away-notify, account-notify, extended-join, chghost, invite-notify, cap-notify and message-tags. CHATHISTORY is fetched on join where the server supports it (soju, Ergo and others).
+- IRCv3: server-time, batch, echo-message, away-notify, account-notify, account-tag, extended-join, chghost, invite-notify, cap-notify, setname and message-tags. CHATHISTORY is fetched on join where the server supports it (soju, Ergo and others).
+- Accounts: who is logged in as whom (extended-join, account-notify, account-tag, WHOX) shows in the member list tooltip, together with bots (the `bot` tag / ISUPPORT `BOT`) and realnames; ignore and auto-op entries can name an account (`account:NAME`).
+- Typing notifications ("bob is typing…" in the status bar; your own are sent too, see `interface.send_typing`), reactions (`+draft/react`, shown as "bob reacted 👍"), and SETNAME (a quiet line in the status buffer). `UTF8ONLY` servers always get UTF-8.
 - A notify list using MONITOR, with an ISON fallback.
-- Lag meter, away members dimmed, netsplits summarised, channels rejoined after a reconnect.
+- Lag meter, away members dimmed, netsplits summarised (IRCv3 netsplit batches, and classic "hub.net leaf.net" quits grouped per server pair; the netjoin after it is one line too), channels rejoined and your away message restored after a reconnect.
 - Server replies in plain words, in the buffer they concern: a failed join (full, invite only, banned, wrong key, registered nicks only, TLS only) or a message the channel refused shows in that channel or where you are, `/whois` answers where you asked, `/names` and another channel's `/topic` print there too. Commands for server queries and IRC operators (`/links`, `/time`, `/stats`, `/knock`, `/oper`, …), see [Commands](commands.md).
-- TLS with four trust modes (system, TOFU, pinned, insecure), client certificates (CertFP, SASL EXTERNAL), SASL PLAIN, STS, and SOCKS5 or HTTP proxies.
+- TLS with four trust modes (system, TOFU, pinned, insecure), client certificates (CertFP, SASL EXTERNAL), SASL PLAIN and SCRAM-SHA-256 (with a "require SASL" switch), STS, and SOCKS5 or HTTP proxies.
 - UTF-8 by default, any WHATWG encoding per network, with a fallback for invalid UTF-8.
+- CTCP VERSION, PING, TIME, SOURCE and CLIENTINFO are answered (rate-limited, never to channels). DCC isn't supported: an offer is shown as "alice offers a file via DCC: song.mp3 (3.2 MB) — zchat doesn't support DCC" (or "wants a DCC chat"), and the sender is told so in a NOTICE at most once a minute per network.
 - Channel and query buffers, member list, nick colouring, mIRC colour and formatting codes, highlights, an ignore list, desktop notifications and optional logging.
 
 ## Interface

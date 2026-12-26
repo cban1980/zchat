@@ -18,7 +18,7 @@ or as a standalone program with a JSON control socket (see ``main``)::
     fakeircd.py --config scenario.json --ready ready.json --control ctl.sock --log log.jsonl
 
 Features: CAP LS 302 / REQ / ACK / END with configurable caps, ISUPPORT,
-SASL PLAIN + EXTERNAL, TLS (self-signed cert generated with the openssl CLI),
+SASL PLAIN + EXTERNAL + SCRAM-SHA-256, TLS (self-signed cert generated with the openssl CLI),
 several networks on different ports, IPv6 listeners (``::1``), channels with
 scripted members (NAMES / WHO / WHOX-less 352), MODE query (324/329) and ban
 lists (367/368), WHOIS / WHOWAS, ISON, AWAY, MONITOR (730/731), LINKS,
@@ -30,6 +30,8 @@ assertion log of every line in both directions.
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -111,6 +113,7 @@ class Member:
     host: str = "host.test"
     prefix: str = ""  # "@", "+", "%", "@+" ...
     realname: str = "Fake User"
+    account: str = ""  # services account ("" = not logged in)
 
     @property
     def mask(self) -> str:
@@ -205,6 +208,7 @@ class Conn:
         self.account = None
         self.sasl_mech = None
         self.sasl_buf = ""
+        self.scram = None  # SCRAM-SHA-256 server state
         self.away = None
         self.monitor: set = set()
         self.modes = ""
@@ -278,7 +282,8 @@ class Network:
     def __init__(self, server: "FakeIrcd", name: str, listen, caps=None, isupport=None,
                  sasl_accounts=None, taken_nicks=None, online_nicks=None, channels=None,
                  motd=None, cert=None, sts_port=None, require_pass=None,
-                 cap_ls_multiline=False, whois=None, on_register=None):
+                 cap_ls_multiline=False, whois=None, on_register=None,
+                 sasl_mechs=("PLAIN", "EXTERNAL"), scram_bad_signature=False):
         self.server = server
         self.name = name
         self.listen_spec = list(listen)
@@ -287,6 +292,11 @@ class Network:
             self.caps.append(f"sts=port={sts_port},duration=60")
         self.isupport = [s.format(name=name) for s in (isupport or DEFAULT_ISUPPORT)]
         self.sasl_accounts = dict(sasl_accounts or {"zuser": "zpass"})
+        # Mechanisms AUTHENTICATE accepts (and 908 lists); add
+        # "SCRAM-SHA-256" to test SCRAM. scram_bad_signature makes the server
+        # sign with a wrong key (an impostor that doesn't know the password).
+        self.sasl_mechs = [m.upper() for m in sasl_mechs]
+        self.scram_bad_signature = scram_bad_signature
         self.taken_nicks = {n.lower() for n in (taken_nicks or [])}
         self.online_nicks = {n.lower() for n in (online_nicks or [])}
         self.channels: dict = {}
@@ -407,17 +417,47 @@ class Network:
         for c in conns or self.registered_clients():
             c.send_raw(data)
 
-    def user_join(self, nick, channel, user=None, host=None, prefix="", realname="Fake User"):
+    def user_join(self, nick, channel, user=None, host=None, prefix="", realname="Fake User",
+                  account=""):
         ch = self.channels.get(channel.lower()) or self.add_channel(channel)
         m = Member(nick=nick, user=user or nick.lower()[:8], host=host or f"{nick.lower()}.users.test",
-                   prefix=prefix, realname=realname)
+                   prefix=prefix, realname=realname, account=account)
         ch.members[nick.lower()] = m
         for c in self._in_channel(ch):
+            tag = f"@account={account} " if account and "account-tag" in c.caps else ""
             if "extended-join" in c.caps:
-                c.send(f":{m.mask} JOIN {ch.name} * :{realname}")
+                c.send(f"{tag}:{m.mask} JOIN {ch.name} {account or '*'} :{realname}")
             else:
-                c.send(f":{m.mask} JOIN {ch.name}")
+                c.send(f"{tag}:{m.mask} JOIN {ch.name}")
         return m
+
+    def user_account(self, nick, account):
+        """account-notify: `nick` logged in to `account` ("" = logged out)."""
+        m = self._find_member(nick)
+        if m is None:
+            return
+        m.account = account
+        for c in self.registered_clients():
+            if "account-notify" in c.caps:
+                c.send(f":{m.mask} ACCOUNT {account or '*'}")
+
+    def user_tagmsg(self, nick, target, tags):
+        """A TAGMSG (typing, reactions) from `nick`, to clients with message-tags."""
+        m = self._find_member(nick) or Member(nick=nick, user=nick.lower()[:8], host=f"{nick.lower()}.users.test")
+        tag = ";".join(f"{k}={v}" if v is not None else k for k, v in tags.items())
+        for c in self.registered_clients():
+            if "message-tags" in c.caps:
+                c.send(f"@{tag} :{m.mask} TAGMSG {target}")
+
+    def user_setname(self, nick, realname):
+        """SETNAME from `nick`, to clients with the setname capability."""
+        m = self._find_member(nick)
+        if m is None:
+            return
+        m.realname = realname
+        for c in self.registered_clients():
+            if "setname" in c.caps:
+                c.send(f":{m.mask} SETNAME :{realname}")
 
     def user_part(self, nick, channel, reason="bye"):
         ch = self.channels[channel.lower()]
@@ -440,9 +480,10 @@ class Network:
     def user_msg(self, nick, target, text, command="PRIVMSG", tags=None):
         m = self._find_member(nick) or Member(nick=nick, user=nick.lower()[:8], host=f"{nick.lower()}.users.test")
         for c in self.registered_clients():
-            tag = ""
-            if tags is not None and "message-tags" in c.caps:
-                tag = "@" + ";".join(f"{k}={v}" for k, v in tags.items()) + " "
+            t = dict(tags or {}) if "message-tags" in c.caps else {}
+            if m.account and "account-tag" in c.caps:
+                t.setdefault("account", m.account)
+            tag = "@" + ";".join(f"{k}={v}" for k, v in t.items()) + " " if t else ""
             c.send(f"{tag}:{m.mask} {command} {target} :{text}")
 
     def user_ctcp(self, nick, target, ctcp):
@@ -675,12 +716,13 @@ class Network:
         arg = p[0] if p else ""
         if c.sasl_mech is None:
             mech = arg.upper()
-            if mech not in ("PLAIN", "EXTERNAL"):
-                c.num("908", "PLAIN,EXTERNAL", "are available SASL mechanisms")
+            if mech not in self.sasl_mechs:
+                c.num("908", ",".join(self.sasl_mechs), "are available SASL mechanisms")
                 c.num("904", "SASL authentication failed")
                 return
             c.sasl_mech = mech
             c.sasl_buf = ""
+            c.scram = None
             c.send("AUTHENTICATE +")
             return
         if arg == "*":
@@ -691,6 +733,10 @@ class Network:
             c.sasl_buf += arg
             if len(arg) == 400:
                 return
+        if c.sasl_mech == "SCRAM-SHA-256":
+            data, c.sasl_buf = c.sasl_buf, ""
+            self._scram(c, data)
+            return
         mech, c.sasl_mech = c.sasl_mech, None
         if mech == "PLAIN":
             try:
@@ -717,6 +763,65 @@ class Network:
                 c.num("903", "SASL authentication successful")
             else:
                 c.num("904", "SASL authentication failed (no client certificate)")
+
+    def _scram(self, c, data):
+        """Server side of SCRAM-SHA-256 (RFC 5802 / 7677)."""
+        def fail(why="SASL authentication failed"):
+            c.sasl_mech, c.scram = None, None
+            c.num("904", why)
+
+        def hm(k, d):
+            return hmac.new(k, d, hashlib.sha256).digest()
+
+        try:
+            msg = base64.b64decode(data).decode() if data else ""
+        except Exception:
+            return fail()
+        st = c.scram
+        if st is None:  # client-first: "n,,n=user,r=nonce"
+            if not msg.startswith("n,,"):
+                return fail()
+            bare = msg[3:]
+            attrs = dict(a.split("=", 1) for a in bare.split(",") if "=" in a)
+            user = attrs.get("n", "").replace("=2C", ",").replace("=3D", "=")
+            pw = self.sasl_accounts.get(user)
+            if pw is None or "r" not in attrs:
+                return fail()
+            salt, iters = b"fakeircd-salt", 4096
+            nonce = attrs["r"] + "fakeircdNONCE"
+            first = f"r={nonce},s={base64.b64encode(salt).decode()},i={iters}"
+            c.scram = {"user": user, "pw": pw, "bare": bare, "first": first, "nonce": nonce,
+                       "salted": hashlib.pbkdf2_hmac("sha256", pw.encode(), salt, iters)}
+            c.send("AUTHENTICATE " + base64.b64encode(first.encode()).decode())
+            return
+        if "final" in st:  # the client's "+" after our server-final
+            c.account = st["user"]
+            c.sasl_mech, c.scram = None, None
+            c.num("900", f"{c.nick or '*'}!u@h", st["user"], f"You are now logged in as {st['user']}")
+            c.num("903", "SASL authentication successful")
+            return
+        # client-final: "c=biws,r=nonce,p=proof"
+        without, _, proof = msg.rpartition(",p=")
+        if f"r={st['nonce']}" not in without.split(","):
+            return fail()
+        auth = f"{st['bare']},{st['first']},{without}".encode()
+        ck = hm(st["salted"], b"Client Key")
+        sig = hm(hashlib.sha256(ck).digest(), auth)
+        expect = bytes(a ^ b for a, b in zip(ck, sig))
+        try:
+            got = base64.b64decode(proof)
+        except Exception:
+            return fail()
+        if got != expect:
+            return fail()
+        sk = hm(st["salted"], b"Server Key")
+        if self.scram_bad_signature:
+            sk = hm(b"not the password", b"Server Key")
+        st["final"] = True
+        c.send("AUTHENTICATE " + base64.b64encode(b"v=" + base64.b64encode(hm(sk, auth))).decode())
+
+    def cmd_TAGMSG(self, c, p, tags):
+        """Accepted and dropped (the log keeps what the client sent)."""
 
     def cmd_PING(self, c, p, tags):
         c.send(f":{SERVER_NAME} PONG {SERVER_NAME} :{p[0] if p else ''}")

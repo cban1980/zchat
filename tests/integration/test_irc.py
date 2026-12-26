@@ -13,7 +13,7 @@ import unittest
 
 from harness import (CoreProcess, FakeIrcd, Sandbox, config_toml, fake_network, make_cert,
                      wait_until)
-from fakeircd import make_ca_and_leaf
+from fakeircd import DEFAULT_CAPS, Member, make_ca_and_leaf
 
 IDENT = {"nick": "zq", "username": "zqu", "realname": "Zed Q"}
 CHANS = [{"name": "#test", "topic": "Fake topic", "members": ["@ChanServ", "alice", "+bob"]}]
@@ -657,6 +657,171 @@ class TestModernFeatures(IrcBase):
             return None
         m = c.wait(lambda m: stamp_of(m) is not None, what="timed message")
         self.assertEqual(stamp_of(m), 1577934245, "server-time tag ignored (stamped with arrival time)")
+
+
+def caps_with(*extra, sasl=None):
+    """fakeircd's default caps plus `extra`, with `sasl` as the sasl cap value."""
+    caps = [c for c in DEFAULT_CAPS if not c.startswith("sasl")] + list(extra)
+    if sasl is not None:
+        caps.append(sasl)
+    return caps
+
+
+class TestSaslScram(IrcBase):
+    """SCRAM-SHA-256, mechanism fallback and sasl_required."""
+
+    def tls(self, **kw):
+        return self.network(listen=[("127.0.0.1", 0, True)], cert=self.cert(), **kw)
+
+    def core_for(self, net, **kw):
+        cfg = dict(tls=True, tls_verify="insecure", sasl="plain", sasl_account="acct")
+        cfg.update(kw)
+        self.run_core([lambda t: fake_network("alpha", net.ports[0], **cfg)])
+
+    def test_scram_success(self):
+        net = self.tls(sasl_accounts={"acct": "pässword"}, sasl_mechs=("PLAIN", "SCRAM-SHA-256"),
+                       caps=caps_with(sasl="sasl=PLAIN,SCRAM-SHA-256"))
+        self.core_for(net, sasl_password="pässword", sasl_scram=True)
+        net.wait_sent(r"^AUTHENTICATE SCRAM-SHA-256$")
+        net.wait_sent(r"903 zq", direction="out")
+        net.wait_registered()
+        # The password itself never went out.
+        for l in net.sent():
+            if l.startswith("AUTHENTICATE ") and len(l) > 15:
+                self.assertNotIn("pässword".encode(), base64.b64decode(l.split()[1] + "=="))
+
+    def test_scram_impostor_is_refused_and_required_disconnects(self):
+        net = self.tls(sasl_accounts={"acct": "pw"}, sasl_mechs=("SCRAM-SHA-256",),
+                       caps=caps_with(sasl="sasl=SCRAM-SHA-256"), scram_bad_signature=True)
+        self.core_for(net, sasl_password="pw", sasl_scram=True, sasl_required=True,
+                      auto_reconnect=True, reconnect_delay_secs=1)
+        net.wait_sent(r"^AUTHENTICATE \*$")
+        net.wait_sent(r"^QUIT ")
+        m = net.mark()
+        net.assert_not_sent(r"^NICK ", within=2.5, since=m)  # no reconnect
+        self.assertFalse(net.registered_clients())
+        c = self.core.attach(backlog=50)
+        self.clients.append(c)
+        c.backlog_done()
+        self.assertFalse(c.welcome()["nets"][0]["connected"])
+        disc = [ev["Disconnected"]["reason"] for _, ev in c.events("Disconnected", t="Backlog")]
+        self.assertTrue(any("sasl_required" in r for r in disc), disc)
+
+    def test_908_falls_back_to_plain(self):
+        # SCRAM wanted, the server's CAP value lists nothing: 908 tells.
+        net = self.tls(sasl_accounts={"acct": "pw"}, sasl_mechs=("PLAIN",), caps=caps_with(sasl="sasl"))
+        self.core_for(net, sasl_password="pw", sasl_scram=True)
+        net.wait_sent(r"^AUTHENTICATE SCRAM-SHA-256$")
+        net.wait_sent(r"908 zq PLAIN", direction="out")
+        net.wait_sent(r"^AUTHENTICATE PLAIN$")
+        net.wait_sent(r"903 zq", direction="out")
+        net.wait_registered()
+
+    def test_required_wrong_password_disconnects(self):
+        net = self.tls(sasl_accounts={"acct": "right"})
+        self.core_for(net, sasl_password="wrong", sasl_required=True)
+        net.wait_sent(r"904 ", direction="out")
+        net.wait_sent(r"^QUIT ")
+        net.assert_not_sent(r"^CAP END$", within=1.0)
+        self.assertFalse(net.registered_clients())
+
+    def test_not_required_wrong_password_still_registers(self):
+        net = self.tls(sasl_accounts={"acct": "right"})
+        self.core_for(net, sasl_password="wrong", sasl_required=False)
+        net.wait_sent(r"904 ", direction="out")
+        net.wait_registered()
+
+
+class TestSessionMemoryAndIrcv3(IrcBase):
+    def start(self, **kw):
+        self.net = self.network(caps=caps_with("account-tag"),
+                                channels=[{"name": "#test", "members": ["@ChanServ", "alice", "+bob"]}])
+        self.run_core([lambda t: fake_network("alpha", self.net.ports[0], autojoin=["#test"], **kw)])
+        self.net.wait_registered()
+        self.net.wait_sent(r"^JOIN #test")
+        time.sleep(0.2)
+        self.c = self.core.attach(backlog=0, revision=3)
+        self.clients.append(self.c)
+        self.c.backlog_done()
+        self.nid = self.c.welcome()["nets"][0]["id"]
+
+    def test_away_is_resent_after_reconnect(self):
+        self.start(auto_reconnect=True, reconnect_delay_secs=1)
+        self.c.raw(self.nid, "AWAY :brb, lunch")
+        self.net.wait_sent(r"^AWAY :brb, lunch$")
+        m = self.net.mark()
+        self.net.drop_clients()
+        self.net.wait_sent(r"^NICK zq", since=m, timeout=15)
+        self.net.wait_sent(r"^AWAY :brb, lunch$", since=m, timeout=10)
+        # Back: not resent on the next reconnect.
+        self.c.raw(self.nid, "AWAY")
+        self.net.wait_sent(r"^AWAY$", since=m)
+        m = self.net.mark()
+        self.net.drop_clients()
+        self.net.wait_sent(r"^JOIN #test", since=m, timeout=15)
+        self.net.assert_not_sent(r"^AWAY :", within=1.0, since=m)
+
+    def test_classic_netsplit_is_one_event(self):
+        self.start()
+        self.net.netsplit(["alice", "bob"])
+        ev = self.c.wait_event("Netsplit", lambda e: sorted(e["nicks"]) == ["alice", "bob"])
+        self.assertEqual(ev["ev"]["Netsplit"]["servers"], "hub.fake.test leaf.fake.test")
+        self.assertFalse(self.c.events("Quit"), "split quits also came one by one")
+        # The core's member list lost both.
+        c2 = self.core.attach(backlog=0, revision=3)
+        self.clients.append(c2)
+        users = c2.welcome()["nets"][0]["channels"][0]["users"]
+        self.assertFalse([u for u in users if u.lstrip("@+") in ("alice", "bob")], users)
+
+    def test_accounts_are_tracked(self):
+        self.start()
+        self.assertIn("account-tag", " ".join(l for l in self.net.sent() if l.startswith("CAP REQ")))
+        self.net.user_join("carol", "#test", account="carolacc")
+        self.c.wait_event("UserState", lambda e: e["nick"] == "carol" and e["account"] == "carolacc")
+        # The account tag on a message of someone we never saw join.
+        self.net.channels["#test"].members["dave"] = Member(nick="dave", account="daveacc")
+        self.net.user_msg("dave", "#test", "tagged")
+        self.c.wait_event("UserState", lambda e: e["nick"] == "dave" and e["account"] == "daveacc")
+        self.net.user_account("carol", "")
+        self.c.wait_event("UserState", lambda e: e["nick"] == "carol" and e["account"] == "")
+        self.net.user_account("carol", "carol2")
+        self.c.wait_event("UserState", lambda e: e["nick"] == "carol" and e["account"] == "carol2")
+        # The snapshot carries them (folded nick → facts).
+        c2 = self.core.attach(backlog=0, revision=3)
+        self.clients.append(c2)
+        users = c2.welcome()["nets"][0]["info"]["users"]
+        self.assertEqual(users.get("carol", {}).get("account"), "carol2", users)
+        self.assertEqual(users.get("dave", {}).get("account"), "daveacc", users)
+        # Quitting forgets.
+        self.net.user_quit("carol")
+        self.c.wait_event("Quit", lambda e: e["who"] == "carol")
+        c3 = self.core.attach(backlog=0, revision=3)
+        self.clients.append(c3)
+        self.assertNotIn("carol", c3.welcome()["nets"][0]["info"]["users"])
+
+    def test_typing_reactions_and_setname(self):
+        self.start()
+        self.net.user_tagmsg("alice", "#test", {"+typing": "active"})
+        self.c.wait_event("Typing", lambda e: e["from"] == "alice" and e["state"] == "active")
+        self.net.user_tagmsg("alice", "#test", {"+draft/react": "👍", "+draft/reply": "msg1"})
+        self.c.wait_event("React", lambda e: e["reaction"] == "👍" and e["reply_to"] == "msg1")
+        self.net.user_setname("bob", "Robert Tables")
+        self.c.wait_event("Realname", lambda e: e["nick"] == "bob" and e["realname"] == "Robert Tables")
+        # Typing is not kept in the backlog; the reaction is. Old clients get neither.
+        c2 = self.core.attach(backlog=100, revision=3)
+        self.clients.append(c2)
+        c2.backlog_done()
+        kinds = {next(iter(ev["Replay"]["ev"] if "Replay" in ev else ev)) for _, ev in c2.events(t="Backlog")}
+        self.assertIn("React", kinds)
+        self.assertNotIn("Typing", kinds)
+        old = self.core.attach(backlog=100, revision=2)
+        self.clients.append(old)
+        old.backlog_done()
+        self.net.user_tagmsg("alice", "#test", {"+typing": "active"})
+        self.c.wait_event("Typing", lambda e: e["from"] == "alice", since=self.c.mark())
+        time.sleep(0.3)
+        self.assertFalse([1 for _, ev in old.events() if "Typing" in ev or "React" in ev])
+        self.assertFalse([1 for _, ev in old.events(t="Backlog") if "React" in ev])
 
 
 if __name__ == "__main__":

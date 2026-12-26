@@ -207,7 +207,7 @@ and `:event`. Return `:eat` to stop zchat's default display/handling.
 | `:notice` | `from`, `mask`, `target`, `text` |
 | `:join` | `who`, `channel` |
 | `:part` | `who`, `channel`, `reason` |
-| `:quit` | `who`, `reason` |
+| `:quit` | `who`, `reason` (a netsplit gives one `:quit` per nick, with the two servers as `reason`) |
 | `:kick` | `channel`, `who`, `by`, `reason` |
 | `:mode` | `target`, `by`, `modes` |
 | `:nick` | `old`, `new` |

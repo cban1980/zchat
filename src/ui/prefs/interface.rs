@@ -212,6 +212,18 @@ fn events_group(cfg: &Cfg) -> adw::PreferencesGroup {
         Some("One line per channel for a netsplit and for the netjoin after it"),
         g!(interface.collapse_netsplits),
     ));
+    events.add(&switch_row(
+        cfg,
+        "Show who is typing",
+        Some("“bob is typing…” in the status bar (IRCv3 typing notifications)"),
+        g!(interface.show_typing),
+    ));
+    events.add(&switch_row(
+        cfg,
+        "Tell others when you type",
+        Some("Send typing notifications to channels and queries while the input has text"),
+        g!(interface.send_typing),
+    ));
     events
 }
 

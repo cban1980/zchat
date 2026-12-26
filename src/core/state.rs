@@ -90,6 +90,14 @@ impl NetTrack {
         self.fold(nick) == self.fold(&self.nick)
     }
 
+    /// Drop what we know about `nick` (account …) once no channel has them.
+    fn forget_if_gone(&mut self, nick: &str) {
+        let k = self.fold(nick);
+        if !self.chans.values().any(|c| c.users.contains_key(&k)) {
+            self.info.forget_user(nick);
+        }
+    }
+
     fn remove_everywhere(&mut self, nick: &str) {
         let k = self.fold(nick);
         for c in self.chans.values_mut() {
@@ -144,6 +152,7 @@ impl NetTrack {
                 } else {
                     let k = self.fold(who);
                     self.chan(channel).users.remove(&k);
+                    self.forget_if_gone(who);
                 }
             }
             AppEvent::Kick { channel, who, .. } => {
@@ -155,6 +164,7 @@ impl NetTrack {
                     c.users.clear();
                 } else {
                     c.users.remove(&k);
+                    self.forget_if_gone(who);
                 }
             }
             AppEvent::Quit { who, .. } => self.remove_everywhere(who),

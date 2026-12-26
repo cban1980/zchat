@@ -153,6 +153,8 @@ pub fn build(
     );
     crate::ui::core_setup::first_run_hint(&state);
 
+    // Before the command handler: it clears the entry on Enter.
+    crate::ui::typing::wire(&state);
     crate::ui::commands::wire(&state, &engine);
     crate::ui::menus::wire(&state, &engine);
     crate::ui::search::wire(&state);

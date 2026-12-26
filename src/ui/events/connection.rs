@@ -210,6 +210,7 @@ pub(super) fn disconnected(cx: &Cx, ev: AppEvent) {
             n.away = false;
         }
         st.act.forget_net(net);
+        crate::ui::typing::forget_net(&mut st, net);
         for b in st.buffers.values_mut().filter(|b| b.net == net) {
             b.users.clear();
             if b.kind == BufKind::Channel {

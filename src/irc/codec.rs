@@ -18,6 +18,10 @@ impl Codec {
         }
     }
 
+    pub fn is_utf8(&self) -> bool {
+        self.enc == encoding_rs::UTF_8
+    }
+
     pub fn decode(&self, bytes: &[u8]) -> String {
         let trimmed = bytes.strip_suffix(b"\n").unwrap_or(bytes);
         let trimmed = trimmed.strip_suffix(b"\r").unwrap_or(trimmed);
@@ -166,6 +170,39 @@ pub fn base64(input: &[u8]) -> String {
     out
 }
 
+/// Decode standard base64 (padding optional, no whitespace); None if invalid.
+pub fn base64_decode(input: &str) -> Option<Vec<u8>> {
+    let val = |c: u8| -> Option<u32> {
+        Some(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        } as u32)
+    };
+    let s = input.trim_end_matches('=').as_bytes();
+    if s.len() % 4 == 1 || input.len() - s.len() > 2 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    for chunk in s.chunks(4) {
+        let mut n = 0u32;
+        for (i, c) in chunk.iter().enumerate() {
+            n |= val(*c)? << (18 - 6 * i);
+        }
+        out.push((n >> 16) as u8);
+        if chunk.len() > 2 {
+            out.push((n >> 8) as u8);
+        }
+        if chunk.len() > 3 {
+            out.push(n as u8);
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,6 +217,11 @@ mod tests {
             base64(b"jilles\0jilles\0sesame"),
             "amlsbGVzAGppbGxlcwBzZXNhbWU="
         );
+        for t in [&b""[..], b"f", b"fo", b"foo", b"foob", b"\0\xff\x10zchat"] {
+            assert_eq!(base64_decode(&base64(t)).as_deref(), Some(t));
+        }
+        assert_eq!(base64_decode("Zm9v").as_deref(), Some(&b"foo"[..]));
+        assert!(base64_decode("Zm9v!").is_none() && base64_decode("Z").is_none());
     }
 
     #[test]

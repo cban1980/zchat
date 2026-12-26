@@ -469,6 +469,41 @@ SCENARIOS = {
     "chanset-quiets": {"isupport": isupport("PREFIX=(ov)@+", "CHANMODES=eIbq,k,flj,imnpst"),
                        "channels": channels(quiets=["*!*@noisy.example"]),
                        "steps": [("/chanset #test bans", "chanset-quiets", 9.0)]},
+    # IRCv3 extras: someone typing (status bar), a reaction, a classic
+    # netsplit (one line per channel) and the netjoin after it, SETNAME.
+    "ircv3": {"config": {"core": {"setup_hint": False}}, "steps": [
+        ("/buffer #test", None, 0.5),
+        ("inject:@+typing=active :alice!a@h TAGMSG #test", None, 0.3),
+        ("rb::typing", "typing-indicator", 1.0),
+        ("inject:@+draft/react=\U0001F44D;+draft/reply=abc :bob!b@h TAGMSG #test", None, 0.3),
+        ("inject::alice!a@h PRIVMSG #test :done typing now", None, 0.3),
+        ("rb::reacted", "reaction-typing-cleared", 1.0),
+        ("inject::alice!a@h QUIT :hub.fake.test leaf.fake.test", None, 0.0),
+        ("inject::bob!b@h QUIT :hub.fake.test leaf.fake.test", None, 0.0),
+        ("inject::carol!c@h QUIT :hub.fake.test leaf.fake.test", None, 2.5),
+        ("rb:Zchat.users('#test').map(&:nick) & %w[alice bob carol]", "netsplit-line", 1.0),
+        ("inject::alice!a@h JOIN #test", None, 0.0),
+        ("inject::bob!b@h JOIN #test", None, 0.0),
+        ("inject::carol!c@h JOIN #test", None, 2.5),
+        ("rb:(Zchat.users('#test').map(&:nick) & %w[alice bob carol]).sort", None, 1.0),
+        # Broadway can show the frame before the last step: shoot after another.
+        ("rb::joined", "netjoin-line", 1.0),
+        ("inject::dave!d@h SETNAME :Dave the Brave", None, 0.5),
+        ("/buffer 2", None, 1.0),
+        ("rb:Zchat.buffers.find { |b| b[:current] }[:name]", None, 1.0),
+        ("rb::status", "setname-status", 1.0),
+    ], "expect": [":typing", ":reacted", "[]", '["alice", "bob", "carol"]', ":joined", None, ":status"]},
+    # DCC offers are described, not accepted; the sender is told once.
+    "dcc": {"config": {"core": {"setup_hint": False}}, "steps": [
+        ("/buffer 2", None, 0.5),
+        ("inject::alice!a@h PRIVMSG zq :\x01DCC SEND song.mp3 3232235777 5000 3200000\x01", None, 0.5),
+        ("sent:^NOTICE alice :DCC isn't supported", None, 3.0),
+        ("inject::bob!b@h PRIVMSG zq :\x01DCC CHAT chat 3232235777 5001\x01", None, 0.5),
+        ("inject::alice!a@h PRIVMSG zq :\x01SOURCE\x01", None, 0.5),
+        ("sent:^NOTICE alice :\x01SOURCE https://github.com/cban1980/zchat", None, 3.0),
+        ("rb::dcc", None, 1.0),
+        ("rb::dcc2", "dcc-status", 1.0),
+    ], "expect": [":dcc", ":dcc2"]},
     "chanlist": {"steps": [("/list", "channel-list", 1.5)]},
     "help": {"steps": [("/help", "help", 1.0)]},
     "statusfile": {"config": {"behavior": {"tray_icon": True}},
@@ -542,6 +577,9 @@ def zchat_config(sb: Path, alpha_port: int, beta_port: int, beta_host: str, over
     scripting.update(over.get("scripting", {}))
     out.append("\n[scripting]")
     out += [f"{k} = {toml_value(v)}" for k, v in scripting.items()]
+    if over.get("core"):
+        out.append("\n[core]")
+        out += [f"{k} = {toml_value(v)}" for k, v in over["core"].items()]
     # Port 113 needs permission: the built-in identd listens on a free port.
     out += ["\n[identd]", f"enabled = {toml_value(identd_port > 0)}", f"port = {identd_port or 113}"]
     for name, port, host, chans in (("alpha", alpha_port, "127.0.0.1", ["#test", "#second"]),

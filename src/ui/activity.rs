@@ -36,11 +36,21 @@ pub(super) struct Activity {
     pub users_pending: bool,
     /// When query buffers were opened by incoming messages (rate limit).
     new_queries: std::collections::VecDeque<i64>,
+    /// Typing notifications (see `ui::typing`).
+    pub typing: super::typing::TypingState,
+    /// Per network: when we last told someone DCC isn't supported.
+    pub dcc_notice: HashMap<NetId, i64>,
 }
 
 impl Activity {
     pub fn forget_net(&mut self, net: NetId) {
         self.split_nicks.retain(|(n, _), _| *n != net);
+    }
+
+    /// `nick` left in a netsplit (for netjoin detection).
+    pub fn split_nick(&mut self, net: NetId, nick: &str) {
+        self.split_nicks
+            .insert((net, nick.to_lowercase()), crate::util::now());
     }
 }
 
@@ -176,20 +186,7 @@ pub(super) fn apply_filter_visibility(st: &State) {
 
 /// "irc.a.net irc.b.net" → Some(that), the quit message of a netsplit.
 pub(super) fn netsplit_servers(reason: &str) -> Option<String> {
-    let mut it = reason.split(' ');
-    let (Some(a), Some(b), None) = (it.next(), it.next(), it.next()) else {
-        return None;
-    };
-    let host = |h: &str| {
-        let parts: Vec<&str> = h.split('.').collect();
-        parts.len() >= 2
-            && parts.iter().all(|p| {
-                !p.is_empty()
-                    && p.chars()
-                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '*')
-            })
-    };
-    (host(a) && host(b) && a != b).then(|| format!("{a} ↮ {b}"))
+    crate::irc::ircv3::netsplit_reason(reason).map(|(a, b)| format!("{a} ↮ {b}"))
 }
 
 /// A user quit in a netsplit: collect them, print one line per channel soon.

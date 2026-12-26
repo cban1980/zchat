@@ -371,6 +371,15 @@ pub struct Network {
     /// Allow SASL PLAIN on a connection without TLS (sends the password in
     /// clear; off by default).
     pub allow_plaintext_sasl: bool,
+    /// With `sasl = "plain"` (account + password): authenticate with
+    /// SCRAM-SHA-256 instead, which never sends the password and checks
+    /// that the server knows it. Falls back to PLAIN only if the server
+    /// lacks SCRAM-SHA-256 (a separate flag so older cores, which don't
+    /// know it, keep using PLAIN).
+    pub sasl_scram: bool,
+    /// Disconnect (and don't reconnect) when SASL fails or isn't possible,
+    /// instead of carrying on unauthenticated.
+    pub sasl_required: bool,
     /// NickServ password: identify after connecting and whenever NickServ
     /// asks (also done by the bouncer while no client is attached).
     pub nickserv_password: Option<String>,
@@ -474,6 +483,8 @@ impl Default for Network {
             nickserv_nick: String::new(),
             nickserv_reclaim: true,
             allow_plaintext_sasl: false,
+            sasl_scram: false,
+            sasl_required: false,
             bind_host: String::new(),
             ip_family: IpFamily::Any,
             proxy: ProxyType::None,
@@ -812,7 +823,8 @@ pub struct Layout {
     pub buffer_order: Vec<String>,
     pub show_status_bar: bool,
     /// Vars: ${time} ${number} ${buffer} ${network} ${nick} ${usermodes}
-    /// ${modes} ${users} ${hotlist} ${lag} ${away}
+    /// ${modes} ${users} ${hotlist} ${lag} ${away} ${typing} (who is typing;
+    /// added at the end when the format doesn't place it)
     pub status_format: String,
 }
 

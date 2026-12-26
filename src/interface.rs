@@ -88,6 +88,10 @@ pub struct Interface {
     pub smart_filter_minutes: u32,
     /// Collapse netsplit quits and netjoins into one line per channel.
     pub collapse_netsplits: bool,
+    /// Show "bob is typing…" (IRCv3 typing notifications) in the status bar.
+    pub show_typing: bool,
+    /// Send our own typing notifications (needs the server's message-tags).
+    pub send_typing: bool,
 
     // ---- highlights & notifications ----
     /// Extra highlight patterns (GLib/PCRE regular expressions, case-insensitive).
@@ -137,6 +141,8 @@ impl Default for Interface {
             smart_filter: false,
             smart_filter_minutes: 10,
             collapse_netsplits: true,
+            show_typing: true,
+            send_typing: true,
             highlight_regex: Vec::new(),
             sound: false,
             sound_file: String::new(),

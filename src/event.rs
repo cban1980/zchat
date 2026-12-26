@@ -300,16 +300,43 @@ pub enum AppEvent {
         userhost: Option<String>,
         away: Option<bool>,
         account: Option<String>,
+        /// Marked as a bot (`bot` message tag, or the ISUPPORT `BOT` flag in
+        /// WHO replies). Absent from older cores.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot: Option<bool>,
     },
     /// A nick on the notify list came online / went offline.
     Monitor {
         nick: String,
         online: bool,
     },
-    /// A netsplit (IRCv3 `netsplit` batch): these nicks quit at once.
+    /// A netsplit (IRCv3 `netsplit` batch, or quits with a "a.net b.net"
+    /// reason within a second): these nicks quit at once.
     Netsplit {
         servers: String,
         nicks: Vec<String>,
+    },
+
+    // ---- Since core protocol revision 3 ----
+    /// Someone is typing to `target` (IRCv3 `+typing` on TAGMSG): `state`
+    /// is "active", "paused" or "done". Never stored in the backlog.
+    Typing {
+        from: String,
+        target: String,
+        state: String,
+    },
+    /// Someone reacted to a message (`+draft/react` on TAGMSG); `reply_to`
+    /// is the msgid of the message reacted to, if given.
+    React {
+        from: String,
+        target: String,
+        reaction: String,
+        reply_to: Option<String>,
+    },
+    /// Someone changed their realname (IRCv3 SETNAME).
+    Realname {
+        nick: String,
+        realname: String,
     },
 
     /// Printed by a Ruby script via `Zchat.print`.
@@ -345,6 +372,7 @@ impl AppEvent {
                 | AppEvent::Mode { .. }
                 | AppEvent::Invite { .. }
                 | AppEvent::Netsplit { .. }
+                | AppEvent::React { .. }
                 | AppEvent::Registered { .. }
                 | AppEvent::Disconnected { .. }
                 | AppEvent::Error(_)
@@ -362,6 +390,7 @@ impl AppEvent {
             | AppEvent::UserState { .. }
             | AppEvent::Monitor { .. }
             | AppEvent::Netsplit { .. } => 1,
+            AppEvent::Typing { .. } | AppEvent::React { .. } | AppEvent::Realname { .. } => 3,
             _ => 0,
         }
     }
