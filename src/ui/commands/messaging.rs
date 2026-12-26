@@ -4,7 +4,8 @@ use gtk::glib;
 
 use crate::event::ClientCommand;
 use crate::ui::window::{
-    ensure_buffer, print, send_to, switch_to, sys, sys_err, BufKind, Part, GLOBAL,
+    ensure_buffer, net_isupport, print, send_to, split_target, switch_to, sys, sys_err, BufKind,
+    Part, GLOBAL,
 };
 
 use super::*;
@@ -17,22 +18,38 @@ pub(super) fn msg(r: &Run) {
     let Some((target, text)) = args.split_once(' ') else {
         return usage(state, ctx, "/msg <target> <text>");
     };
-    send_to(
-        state,
-        net,
-        ClientCommand::Privmsg {
-            target: target.into(),
-            text: text.into(),
-        },
-    );
+    let targets: Vec<&str> = target.split(',').filter(|t| !t.is_empty()).collect();
+    // Several targets: as many per line as the server takes (TARGMAX).
+    let per_line = net_isupport(net)
+        .max_targets("PRIVMSG")
+        .unwrap_or(targets.len().max(1));
+    for chunk in targets.chunks(per_line.max(1)) {
+        send_to(
+            state,
+            net,
+            ClientCommand::Privmsg {
+                target: chunk.join(","),
+                text: text.into(),
+            },
+        );
+    }
     let nick = state.borrow().nick(net);
-    print(
-        state,
-        net,
-        target,
-        &[Part::Nick(&nick), Part::Tab, Part::Body(text, "self")],
-        false,
-    );
+    for t in targets {
+        // "@#chan" (STATUSMSG) is shown in #chan, marked.
+        let (buf, mark) = split_target(net, t);
+        print(
+            state,
+            net,
+            &buf,
+            &[
+                Part::Nick(&nick),
+                Part::Tab,
+                Part::T(&mark, "notice"),
+                Part::Body(text, "self"),
+            ],
+            false,
+        );
+    }
 }
 
 pub(super) fn query(r: &Run) {

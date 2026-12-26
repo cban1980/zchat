@@ -1,8 +1,7 @@
 //! Channel commands: joining, parting, topics, invites, auto-op lists.
 
 use crate::event::{ClientCommand, NetId};
-use crate::irc::is_channel;
-use crate::ui::window::{send_to, sys, sys_err, Engine, Shared};
+use crate::ui::window::{is_chan, send_to, sys, sys_err, Engine, Shared};
 
 use super::*;
 
@@ -35,9 +34,9 @@ fn autoop_command(state: &Shared, engine: &Engine, net: NetId, cur: &str, args: 
     // A channel argument anywhere overrides the current buffer.
     let chan_arg = words
         .iter()
-        .position(|w| is_channel(w))
+        .position(|w| is_chan(net, w))
         .map(|i| words.remove(i).to_string());
-    let channel = chan_arg.or_else(|| is_channel(cur).then(|| cur.to_string()));
+    let channel = chan_arg.or_else(|| is_chan(net, cur).then(|| cur.to_string()));
     let same = |e: &crate::config::AutoMode, c: &str| e.channel.trim().eq_ignore_ascii_case(c);
     match sub.as_str() {
         "list" | "ls" => {
@@ -176,7 +175,7 @@ pub(super) fn join(r: &Run) {
     let Some(ch) = words.next() else {
         return usage(state, ctx, "/join #channel [key]");
     };
-    let ch = if is_channel(ch) {
+    let ch = if is_chan(net, ch) {
         ch.to_string()
     } else {
         format!("#{ch}")
@@ -195,13 +194,13 @@ pub(super) fn part(r: &Run) {
     let cur = ctx.buffer.clone();
     let mut words = args.split_whitespace();
     let (channel, reason) = match words.clone().next() {
-        Some(w) if is_channel(w) => {
+        Some(w) if is_chan(net, w) => {
             words.next();
             (w.to_string(), words.collect::<Vec<_>>().join(" "))
         }
         _ => (cur.clone(), args.to_string()),
     };
-    if !is_channel(&channel) {
+    if !is_chan(net, &channel) {
         return sys_err(state, net, &cur, "Not in a channel.");
     }
     let reason = if reason.is_empty() {
@@ -232,7 +231,7 @@ pub(super) fn cycle(r: &Run) {
     let mut words = args.split_whitespace();
     let raw = |l: String| send_to(state, net, ClientCommand::Raw(l));
     let ch = words.next().map(String::from).unwrap_or(cur.clone());
-    if !is_channel(&ch) {
+    if !is_chan(net, &ch) {
         return sys_err(state, net, &cur, "Not in a channel.");
     }
     raw(format!("PART {ch}"));
@@ -248,7 +247,7 @@ pub(super) fn topic(r: &Run) {
     let words = args.split_whitespace();
     let raw = |l: String| send_to(state, net, ClientCommand::Raw(l));
     let (chan, text) = match words.clone().next() {
-        Some(w) if is_channel(w) => (w.to_string(), args[w.len()..].trim().to_string()),
+        Some(w) if is_chan(net, w) => (w.to_string(), args[w.len()..].trim().to_string()),
         _ => (cur.clone(), args.to_string()),
     };
     if text.is_empty() {
@@ -321,13 +320,13 @@ pub(super) fn chanset(r: &Run) {
     let mut chan = cur.clone();
     let mut page = None;
     for w in args.split_whitespace() {
-        if is_channel(w) {
+        if is_chan(net, w) {
             chan = w.to_string();
         } else {
             page = Some(w);
         }
     }
-    if !is_channel(&chan) {
+    if !is_chan(net, &chan) {
         return usage(
             state,
             &Ctx {

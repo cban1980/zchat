@@ -1,15 +1,14 @@
 //! Modes, member status, kicks and bans, WHOIS, the ignore list.
 
 use crate::event::ClientCommand;
-use crate::irc::is_channel;
-use crate::ui::window::{send_to, sys, sys_err, Shared};
+use crate::ui::window::{is_chan, send_to, sys, sys_err, Shared};
 
 use super::*;
 
 /// Apply a member-status mode (+o, -v, …) to several nicks, max 4 per line.
 fn member_mode(state: &Shared, ctx: &Ctx, sign: char, letter: char, nicks: &str) {
     let cur = ctx.buffer.as_str();
-    if !is_channel(cur) {
+    if !is_chan(ctx.net, cur) {
         sys_err(state, ctx.net, cur, "Not in a channel.");
         return;
     }

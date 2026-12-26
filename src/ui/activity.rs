@@ -113,7 +113,7 @@ pub(super) fn spoke(state: &Shared, net: NetId, buffer: &str, nick: &str) {
     if b.kind != BufKind::Channel {
         return;
     }
-    let k = nick.to_lowercase();
+    let k = crate::ui::window::fold(net, nick);
     b.spoke.insert(k.clone(), crate::util::now());
     // Unmask lines hidden for this nick (their join, nick change).
     let table = b.text.tag_table();
@@ -141,19 +141,19 @@ pub(super) fn spoke(state: &Shared, net: NetId, buffer: &str, nick: &str) {
 
 /// Should a join/part/quit/nick line for `nick` in `chan` be hidden?
 pub(super) fn smart_filtered(st: &State, net: NetId, chan: &str, nick: &str) -> bool {
-    if net == GLOBAL || !crate::irc::is_channel(chan) {
+    if net == GLOBAL || !crate::ui::window::is_chan(net, chan) {
         return false;
     }
     let i = &st.config.interface;
     if !i.smart_filter_for(&st.net_name(net), chan) {
         return false;
     }
-    if st.nick(net).eq_ignore_ascii_case(nick) {
+    if crate::ui::window::same_name(net, &st.nick(net), nick) {
         return false;
     }
     let window = i64::from(i.smart_filter_minutes.max(1)) * 60;
     !st.buffer(net, chan)
-        .and_then(|b| b.spoke.get(&nick.to_lowercase()))
+        .and_then(|b| b.spoke.get(&crate::ui::window::fold(net, nick)))
         .is_some_and(|t| crate::util::now() - t <= window)
 }
 
@@ -198,7 +198,7 @@ pub(super) fn split_quit(state: &Shared, net: NetId, who: &str, servers: &str, c
         let mut st = state.borrow_mut();
         st.act
             .split_nicks
-            .insert((net, who.to_lowercase()), crate::util::now());
+            .insert((net, crate::ui::window::fold(net, who)), crate::util::now());
         let p = st.act.splits.entry(net).or_default();
         let first = p.chans.is_empty();
         p.servers = servers.to_string();
@@ -220,7 +220,7 @@ pub(super) fn netjoin(state: &Shared, net: NetId, who: &str, chan: &str) -> bool
         if !st.config.interface.collapse_netsplits {
             return false;
         }
-        let k = (net, who.to_lowercase());
+        let k = (net, crate::ui::window::fold(net, who));
         let recent = st
             .act
             .split_nicks

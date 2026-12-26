@@ -2,7 +2,6 @@
 //! display modifiers, and where script output goes.
 
 use crate::event::{AppEvent, NetId};
-use crate::irc::is_channel;
 
 use super::*;
 
@@ -132,8 +131,9 @@ pub(in crate::ui) fn display_modifier(
             target,
             text,
         } if !text.starts_with('\x01') || text.starts_with("\x01ACTION ") => {
-            let buffer = if is_channel(&target) {
-                target.clone()
+            let (chan, _) = split_target(net, &target);
+            let buffer = if is_chan(net, &chan) {
+                chan
             } else {
                 from.clone()
             };
@@ -181,11 +181,12 @@ pub(in crate::ui) fn display_modifier(
     }
 }
 
-pub(in crate::ui) fn script_buffer_for(ev: &AppEvent) -> Option<String> {
+pub(in crate::ui) fn script_buffer_for(net: NetId, ev: &AppEvent) -> Option<String> {
     match ev {
         AppEvent::Privmsg { from, target, .. } | AppEvent::Notice { from, target, .. } => {
-            Some(if is_channel(target) {
-                target.clone()
+            let (chan, _) = split_target(net, target);
+            Some(if is_chan(net, &chan) {
+                chan
             } else {
                 from.clone()
             })

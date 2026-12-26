@@ -98,7 +98,7 @@ impl Host for UiHost {
             b.users
                 .iter()
                 .map(|(lc, u)| {
-                    let nick = strip_prefix(u);
+                    let nick = strip_prefix(net, u);
                     UserInfo {
                         nick: nick.to_string(),
                         prefix: u[..u.len() - nick.len()].to_string(),

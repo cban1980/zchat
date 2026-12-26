@@ -1,9 +1,9 @@
 //! Buffer commands: closing, switching, clearing, notification levels.
 
 use crate::event::ClientCommand;
-use crate::irc::is_channel;
 use crate::ui::window::{
-    close_buffer, close_network, open_url_with, send_to, sys, sys_err, BufKind, Shared, GLOBAL,
+    close_buffer, close_network, is_chan, open_url_with, send_to, sys, sys_err, BufKind, Shared,
+    GLOBAL,
 };
 
 use super::*;
@@ -124,7 +124,7 @@ fn notify_level(state: &Shared, ctx: &Ctx, arg: &str) {
 
 /// `/filter [on|off|default|toggle]`: this buffer's smart filter.
 fn filter_command(state: &Shared, ctx: &Ctx, arg: &str) {
-    if !is_channel(&ctx.buffer) {
+    if !is_chan(ctx.net, &ctx.buffer) {
         return sys_err(
             state,
             ctx.net,

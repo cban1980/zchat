@@ -350,7 +350,7 @@ impl Session {
         };
         for entry in &self.params.network.autojoin {
             for (c, k) in parse_join(entry) {
-                if !mem.parted.contains(&c.to_lowercase()) {
+                if !mem.parted.contains(&self.isupport.casefold(&c)) {
                     add(&c, k, &mut chans);
                 }
             }
@@ -361,7 +361,7 @@ impl Session {
         }
         for (c, k) in &chans {
             if let Some(k) = k {
-                mem.keys.insert(c.to_lowercase(), k.clone());
+                mem.keys.insert(self.isupport.casefold(c), k.clone());
             }
         }
         self.out_queue
@@ -401,7 +401,7 @@ impl Session {
             }
             other => {
                 if let Some(line) = other.to_line() {
-                    remember_join_keys(&line, mem);
+                    remember_join_keys(&self.isupport, &line, mem);
                     // A raw PRIVMSG/NOTICE (scripts' Zchat.raw, /quote) is
                     // ours too: don't show the server's echo of it, which
                     // would open a query with whatever it said (a script
@@ -788,14 +788,14 @@ impl Session {
             "PART" => {
                 if msg.source_nick().is_some_and(|n| self.is_me(n)) {
                     mem.forget_channel(p(0));
-                    mem.parted.insert(p(0).to_lowercase());
+                    mem.parted.insert(self.isupport.casefold(p(0)));
                 }
             }
             "KICK" => {
                 if self.is_me(p(1)) {
                     let chan = p(0).to_string();
                     if self.params.network.rejoin_on_kick {
-                        let key = mem.keys.get(&chan.to_lowercase()).cloned();
+                        let key = mem.keys.get(&self.isupport.casefold(&chan)).cloned();
                         self.out_queue.extend(join_lines(&[(chan, key)], 0));
                     } else {
                         mem.forget_channel(&chan);
@@ -892,7 +892,7 @@ impl Session {
     }
 
     fn on_own_join(&mut self, chan: &str, msg: &IrcMessage, mem: &mut Memory) {
-        let lower = chan.to_lowercase();
+        let lower = self.isupport.casefold(chan);
         mem.parted.remove(&lower);
         if !mem
             .channels
@@ -1233,9 +1233,12 @@ impl Session {
             _ => None,
         };
         if let Some(target) = &message_target {
-            if self.isupport.is_channel(target) {
+            if let Some(chan) = self.isupport.target_channel(target) {
                 let ms = time_ms.unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
-                let e = mem.last_seen.entry(target.to_lowercase()).or_insert(ms);
+                let e = mem
+                    .last_seen
+                    .entry(self.isupport.casefold(chan))
+                    .or_insert(ms);
                 *e = (*e).max(ms);
             }
         }
@@ -1575,7 +1578,7 @@ fn parse_join(entry: &str) -> Vec<(String, Option<String>)> {
 }
 
 /// Remember channel keys from an outgoing JOIN line so rejoins can use them.
-fn remember_join_keys(line: &str, mem: &mut Memory) {
+fn remember_join_keys(isup: &Isupport, line: &str, mem: &mut Memory) {
     let Some(rest) = line
         .get(..5)
         .filter(|v| v.eq_ignore_ascii_case("JOIN "))
@@ -1585,7 +1588,7 @@ fn remember_join_keys(line: &str, mem: &mut Memory) {
     };
     for (c, k) in parse_join(rest) {
         if let Some(k) = k {
-            mem.keys.insert(c.to_lowercase(), k);
+            mem.keys.insert(isup.casefold(&c), k);
         }
     }
 }

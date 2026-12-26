@@ -13,12 +13,11 @@ use gtk::{gdk, gio, glib};
 
 use super::commands::{handle_input, Ctx};
 use super::window::{
-    iter_at, set_script_context, strip_prefix, switch_to_key, url_at, BufKind, Engine, Shared,
-    STATUS,
+    fold, is_chan, iter_at, set_script_context, strip_prefix, switch_to_key, url_at, BufKind,
+    Engine, Shared, STATUS,
 };
 use crate::config::MenuItem;
 use crate::event::NetId;
-use crate::irc::is_channel;
 
 /// What the popup was opened on.
 #[derive(Clone, Debug, Default)]
@@ -518,11 +517,15 @@ pub(super) fn wire(state: &Shared, engine: &Engine) {
                     let shown = state
                         .borrow()
                         .buffer(c.net, &c.buffer)
-                        .and_then(|b| b.users.get(&nick).map(|u| strip_prefix(u).to_string()))
+                        .and_then(|b| {
+                            b.users
+                                .get(&nick)
+                                .map(|u| strip_prefix(c.net, u).to_string())
+                        })
                         .unwrap_or(if word.is_empty() {
                             nick
                         } else {
-                            strip_prefix(&word).to_string()
+                            strip_prefix(c.net, &word).to_string()
                         });
                     Some(MenuCtx {
                         kind: "nick",
@@ -530,7 +533,7 @@ pub(super) fn wire(state: &Shared, engine: &Engine) {
                         channel: c.buffer.clone(),
                         ..base
                     })
-                } else if is_channel(&word) {
+                } else if is_chan(c.net, &word) {
                     Some(MenuCtx {
                         kind: "channel",
                         channel: word,
@@ -540,10 +543,10 @@ pub(super) fn wire(state: &Shared, engine: &Engine) {
                     let known = state
                         .borrow()
                         .buffer(c.net, &c.buffer)
-                        .and_then(|b| b.users.get(&word.to_lowercase()).cloned());
+                        .and_then(|b| b.users.get(&fold(c.net, &word)).cloned());
                     known.map(|u| MenuCtx {
                         kind: "nick",
-                        nick: strip_prefix(&u).to_string(),
+                        nick: strip_prefix(c.net, &u).to_string(),
                         channel: c.buffer.clone(),
                         ..base
                     })

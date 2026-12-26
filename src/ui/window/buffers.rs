@@ -363,22 +363,25 @@ pub(in crate::ui) fn refresh_users(state: &Shared) {
     let list = &st.w.user_list;
     crate::ui::clear_rows(list);
     let Some(b) = st.cur() else { return };
+    let net = b.net;
+    let isup = net_isupport(net);
+    let syms = isup.prefix_symbols();
     let mut users: Vec<&String> = b.users.values().collect();
-    users.sort_by_key(|u| (rank(u), strip_prefix(u).to_lowercase()));
+    users.sort_by_key(|u| {
+        let bare = members::strip_prefix(&syms, u);
+        (members::rank(&syms, u), isup.casefold(bare))
+    });
     st.w.members_title
         .set_label(&format!("Members · {}", users.len()));
     let a = &st.config.appearance;
     let colors = theme::colors();
 
-    // Ranks: ~ & @ = 0..=2, % = 3, + = 4, none = 5.
-    let groups: [(&str, std::ops::RangeInclusive<u8>); 4] = [
-        ("Operators", 0..=2),
-        ("Half-ops", 3..=3),
-        ("Voiced", 4..=4),
-        ("Users", 5..=5),
-    ];
-    for (title, ranks) in groups {
-        let members: Vec<&&String> = users.iter().filter(|u| ranks.contains(&rank(u))).collect();
+    let groups = ["Operators", "Half-ops", "Voiced", "Users"];
+    for (group, title) in groups.iter().enumerate() {
+        let members: Vec<&&String> = users
+            .iter()
+            .filter(|u| members::group(&isup, u) == group)
+            .collect();
         if members.is_empty() {
             continue;
         }
@@ -394,7 +397,7 @@ pub(in crate::ui) fn refresh_users(state: &Shared) {
             .build();
         list.append(&hrow);
         for u in members {
-            let bare = strip_prefix(u);
+            let bare = members::strip_prefix(&syms, u);
             let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             if a.show_avatars {
                 row_box.append(&adw::Avatar::new(24, Some(bare), true));
@@ -417,7 +420,7 @@ pub(in crate::ui) fn refresh_users(state: &Shared) {
             }
             row_box.append(&name);
 
-            let prefix = members::prefix(u);
+            let prefix = members::prefix(&syms, u);
             if !prefix.is_empty() {
                 let p = gtk::Label::new(Some(prefix));
                 p.add_css_class("member-mode");
@@ -539,12 +542,11 @@ pub(in crate::ui) fn refresh_if_current(state: &Shared, net: NetId, channel: &st
 
 /// Forget `nick`'s user@host once they share no channel (or query) with us.
 pub(in crate::ui) fn forget_host_if_gone(state: &Shared, net: NetId, nick: &str) {
-    let k = nick.to_lowercase();
+    let k = fold(net, nick);
     let mut st = state.borrow_mut();
     let seen = st.buffers.values().any(|b| {
         b.net == net
-            && (b.users.contains_key(&k)
-                || (b.kind == BufKind::Query && b.name.eq_ignore_ascii_case(nick)))
+            && (b.users.contains_key(&k) || (b.kind == BufKind::Query && fold(net, &b.name) == k))
     });
     if let Some(ns) = st.nets.get_mut(&net) {
         if !seen {
@@ -576,4 +578,67 @@ pub(in crate::ui) fn refresh_users_soon(state: &Shared) {
         }
         refresh_users(&s);
     });
+}
+
+/// Record `net`'s ISUPPORT; if its CASEMAPPING changed, re-key the
+/// network's buffers, member lists and host table so lookups keep working.
+pub(in crate::ui) fn update_net_isupport(state: &Shared, net: NetId, isup: &crate::irc::Isupport) {
+    if net == GLOBAL || !set_net_isupport(net, isup) {
+        return;
+    }
+    let mut dropped = Vec::new();
+    let mut st = state.borrow_mut();
+    let prefix = format!("{net}:");
+    let keys: Vec<String> = st
+        .buffers
+        .iter()
+        .filter(|(_, b)| b.net == net)
+        .map(|(k, _)| k.clone())
+        .collect();
+    for old in keys {
+        let Some(mut b) = st.buffers.remove(&old) else {
+            continue;
+        };
+        let new = bkey(net, &b.name);
+        crate::irc::members::refold(isup, &mut b.users);
+        b.spoke = std::mem::take(&mut b.spoke)
+            .into_iter()
+            .map(|(k, v)| (isup.casefold(&k), v))
+            .collect();
+        b.row.set_widget_name(&new);
+        if st.current == old {
+            st.current = new.clone();
+        }
+        if let Some(p) = st.popups.remove(&old) {
+            st.popups.insert(new.clone(), p);
+        }
+        // Two buffers that now fold the same: keep the first one.
+        match st.buffers.entry(new) {
+            std::collections::hash_map::Entry::Occupied(_) => dropped.push(b.row),
+            std::collections::hash_map::Entry::Vacant(v) => {
+                v.insert(b);
+            }
+        }
+    }
+    // Only the folded names are known here; folding them again is right
+    // for everything but the rfc1459-only equivalences.
+    let refold = |k: &str| match k.strip_prefix(&prefix) {
+        Some(n) => format!("{prefix}{}", isup.casefold(n)),
+        None => k.to_string(),
+    };
+    st.closed_queries = std::mem::take(&mut st.closed_queries)
+        .into_iter()
+        .map(|(k, v)| (refold(&k), v))
+        .collect();
+    if let Some(ns) = st.nets.get_mut(&net) {
+        ns.hosts = std::mem::take(&mut ns.hosts)
+            .into_iter()
+            .map(|(k, v)| (isup.casefold(&k), v))
+            .collect();
+    }
+    let list = st.w.buffer_list.clone();
+    drop(st);
+    for row in dropped {
+        list.remove(&row);
+    }
 }

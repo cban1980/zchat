@@ -18,7 +18,7 @@ pub(super) fn numeric(cx: &Cx, ev: AppEvent) {
         if f.len() >= 5 {
             if let Some(ns) = state.borrow_mut().nets.get_mut(&net) {
                 ns.hosts
-                    .insert(f[4].to_lowercase(), format!("{}@{}", f[1], f[2]));
+                    .insert(fold(net, f[4]), format!("{}@{}", f[1], f[2]));
             }
         }
         // Flags H(ere) / G(one): NetInfo (applied above) tracks away.

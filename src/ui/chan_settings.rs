@@ -12,7 +12,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::glib;
 
-use super::window::{apply_config, rank, send_to, strip_prefix, Engine, Shared};
+use super::window::{apply_config, fold, is_op_entry, rank, send_to, strip_prefix, Engine, Shared};
 use crate::config::AutoMode;
 use crate::event::{ClientCommand, NetId};
 
@@ -130,7 +130,7 @@ fn snapshot(state: &Shared, h: &Handle) -> Option<Snap> {
     let st = state.borrow();
     let b = st.buffer(h.net, &h.channel)?;
     let ns = st.nets.get(&h.net);
-    let me = st.nick(h.net).to_lowercase();
+    let me = fold(h.net, &st.nick(h.net));
     let mut members: Vec<(String, String)> = b
         .users
         .iter()
@@ -141,11 +141,8 @@ fn snapshot(state: &Shared, h: &Handle) -> Option<Snap> {
             )
         })
         .collect();
-    members.sort_by_key(|(n, _)| (rank(n), strip_prefix(n).to_lowercase()));
-    let i_am_op = b
-        .users
-        .get(&me)
-        .is_some_and(|u| u.starts_with(['~', '&', '@', '%']));
+    members.sort_by_key(|(n, _)| (rank(h.net, n), fold(h.net, strip_prefix(h.net, n))));
+    let i_am_op = b.users.get(&me).is_some_and(|u| is_op_entry(h.net, u));
     let auto = st
         .config
         .network(&st.net_name(h.net))
@@ -562,7 +559,7 @@ pub(super) fn open(state: &Shared, engine: &Engine, net: NetId, channel: &str, p
                     .network(&state.borrow().net_name(h.net))
                     .cloned();
                 for (pnick, uh) in &snap.members {
-                    let nick = strip_prefix(pnick).to_string();
+                    let nick = strip_prefix(h.net, pnick).to_string();
                     let full = format!("{nick}!{uh}");
                     let auto = netcfg.as_ref().and_then(|n| {
                         crate::automation::auto_mode_for(n, &h.channel, &nick, &full)

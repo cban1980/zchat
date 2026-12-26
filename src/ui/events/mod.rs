@@ -101,6 +101,11 @@ pub(in crate::ui) fn handle_event(state: &Shared, engine: &Engine, net: NetId, e
             .nets
             .get_mut(&net)
             .is_some_and(|n| n.info.apply(&ev));
+    if let AppEvent::Isupport(i) = &ev {
+        if net != GLOBAL {
+            update_net_isupport(state, net, i);
+        }
+    }
     // Own messages echoed by the core (sent from another client, or replayed).
     if messages::echo_own(state, net, &ev) {
         return;
@@ -108,7 +113,7 @@ pub(in crate::ui) fn handle_event(state: &Shared, engine: &Engine, net: NetId, e
     let eaten = if replaying {
         false
     } else if let Some((name, mut fields)) = script_view(&ev) {
-        let buffer = script_buffer_for(&ev).unwrap_or_else(|| STATUS.into());
+        let buffer = script_buffer_for(net, &ev).unwrap_or_else(|| STATUS.into());
         fields.push(("network", state.borrow().net_name(net)));
         match engine.borrow().as_ref() {
             Some(eng) => {
@@ -201,7 +206,7 @@ fn backlog_to_scripts(state: &Shared, engine: &Engine, net: NetId, ev: &AppEvent
         return;
     }
     let ts = state.borrow().replay_ts.unwrap_or_default();
-    let buffer = script_buffer_for(ev).unwrap_or_else(|| STATUS.into());
+    let buffer = script_buffer_for(net, ev).unwrap_or_else(|| STATUS.into());
     fields.push(("type", name.to_string()));
     fields.push(("ts", ts.to_string()));
     fields.push(("network", state.borrow().net_name(net)));

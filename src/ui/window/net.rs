@@ -8,14 +8,10 @@ use crate::irc::tls::{normalize_fp, pretty_fp};
 
 use super::*;
 
-/// The server's ISUPPORT settings for `net` (defaults if unknown).
-pub(in crate::ui) fn isupport(state: &Shared, net: NetId) -> crate::irc::Isupport {
-    state
-        .borrow()
-        .nets
-        .get(&net)
-        .map(|n| n.info.isupport.clone())
-        .unwrap_or_default()
+/// The server's ISUPPORT settings for `net` (defaults if unknown), as
+/// last announced: the same ones buffer and member keys are folded with.
+pub(in crate::ui) fn isupport(_state: &Shared, net: NetId) -> crate::irc::Isupport {
+    (*net_isupport(net)).clone()
 }
 
 /// Remember that zchat itself asked for `target`'s modes, so the reply
@@ -24,14 +20,14 @@ pub(in crate::ui) fn quiet_query(state: &Shared, net: NetId, target: &str) {
     state
         .borrow_mut()
         .quiet_modes
-        .insert(format!("{net}/{}", target.to_lowercase()));
+        .insert(format!("{net}/{}", fold(net, target)));
 }
 
 pub(in crate::ui) fn take_quiet(state: &Shared, net: NetId, target: &str) -> bool {
     state
         .borrow_mut()
         .quiet_modes
-        .remove(&format!("{net}/{}", target.to_lowercase()))
+        .remove(&format!("{net}/{}", fold(net, target)))
 }
 
 pub(in crate::ui) fn send_to(state: &Shared, net: NetId, cmd: ClientCommand) {
@@ -84,7 +80,7 @@ fn expect_echo(state: &Shared, net: NetId, cmd: &ClientCommand) {
     while q.front().is_some_and(|e| e.3.elapsed().as_secs() > 60) || q.len() >= 64 {
         q.pop_front();
     }
-    q.push_back((net, target.to_lowercase(), shown, Instant::now()));
+    q.push_back((net, fold(net, target), shown, Instant::now()));
 }
 
 /// Connect `params`. `net`: reuse that network slot (reconnect/switch server);

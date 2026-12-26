@@ -253,7 +253,7 @@ fn complete_nick(state: &Shared, entry: &gtk::Entry) {
             let Some(b) = st.cur() else { return };
             b.users
                 .values()
-                .map(|u| crate::ui::window::strip_prefix(u).to_string())
+                .map(|u| crate::ui::window::strip_prefix(b.net, u).to_string())
                 .filter(|u| u.to_lowercase().starts_with(&prefix))
                 .collect()
         };

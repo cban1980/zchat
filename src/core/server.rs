@@ -166,12 +166,12 @@ struct Stored {
 /// The buffer an event is shown in: a lowercase channel or query peer; ""
 /// for the status buffer and events that concern the whole network.
 fn buffer_key(ev: &AppEvent) -> String {
-    use crate::irc::message::is_channel;
+    use crate::irc::message::{is_channel, message_channel};
     let key = match ev {
         AppEvent::Privmsg { target, .. } | AppEvent::Notice { target, .. }
-            if is_channel(target) =>
+            if message_channel(target).is_some() =>
         {
-            target
+            message_channel(target).unwrap_or(target)
         }
         AppEvent::Privmsg { .. } | AppEvent::Notice { .. } => {
             return query_peer(ev).unwrap_or_default().to_lowercase()
@@ -190,11 +190,11 @@ fn buffer_key(ev: &AppEvent) -> String {
 /// The other side of a private message: our own lines (recorded with an
 /// empty mask) go to their target, everyone else's come from them.
 fn query_peer(ev: &AppEvent) -> Option<&str> {
-    use crate::irc::message::is_channel;
+    use crate::irc::message::message_channel;
     match ev {
         AppEvent::Privmsg {
             from, mask, target, ..
-        } if !is_channel(target) => Some(if mask.is_empty() { target } else { from }),
+        } if message_channel(target).is_none() => Some(if mask.is_empty() { target } else { from }),
         _ => None,
     }
 }
@@ -999,7 +999,8 @@ impl Core {
         if from.eq_ignore_ascii_case(&t.nick) || automation::is_ignored(&bh, from, mask) {
             return;
         }
-        let private = !crate::irc::is_channel(target);
+        let chan = t.info.isupport.target_channel(target);
+        let private = chan.is_none();
         if private || automation::is_highlight(&bh, &t.nick, from, text) {
             let text = text
                 .trim_start_matches("\x01ACTION ")
@@ -1008,11 +1009,7 @@ impl Core {
             self.missed.push(Missed {
                 net,
                 network: t.name.clone(),
-                buffer: if private {
-                    from.clone()
-                } else {
-                    target.clone()
-                },
+                buffer: chan.unwrap_or(from).to_string(),
                 from: from.clone(),
                 text,
                 ts,
@@ -1032,7 +1029,10 @@ impl Core {
             return;
         };
         // Channel-wide CTCPs are not answered (amplification).
-        if crate::irc::is_channel(target) {
+        let isup = self.nets.get(&net).map(|t| &t.info.isupport);
+        if crate::irc::is_channel(target)
+            || isup.is_some_and(|i| i.target_channel(target).is_some())
+        {
             return;
         }
         let Some(body) = text
@@ -1558,6 +1558,9 @@ mod tests {
         assert_eq!(buffer_key(&pm("Bob", "#Rust", "x", false)), "#rust");
         assert_eq!(buffer_key(&pm("Alice", "me", "x", false)), "alice");
         assert_eq!(buffer_key(&pm("me", "Alice", "x", true)), "alice");
+        // A STATUSMSG line belongs to its channel, not the sender's query.
+        assert_eq!(buffer_key(&pm("Bob", "@#Rust", "x", false)), "#rust");
+        assert_eq!(query_peer(&pm("Bob", "@#Rust", "x", false)), None);
         assert_eq!(
             buffer_key(&AppEvent::Quit {
                 who: "a".into(),
