@@ -1,8 +1,9 @@
 //! Channel Settings window: topic and channel modes, the member list with
 //! user@host (fetched with WHO), the channel's auto-op list — fillable
-//! straight from a member — and the ban list.
+//! straight from a member — and the channel's lists: bans and quiets, ban
+//! and invite exceptions (those the server announces in ISUPPORT).
 //!
-//! Opening it asks the server for MODE, WHO and the ban list; the replies
+//! Opening it asks the server for MODE, WHO and the lists; the replies
 //! are routed here (not printed) and the window refreshes itself as state
 //! changes.
 
@@ -38,10 +39,90 @@ const FLAGS: &[(char, &str, &str)] = &[
     ('p', "Private", "Hidden from /list (+p)"),
 ];
 
+/// The channel's mask lists.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ListKind {
+    Ban,
+    Quiet,
+    Except,
+    Invex,
+}
+
+const LISTS: [ListKind; 4] = [
+    ListKind::Ban,
+    ListKind::Quiet,
+    ListKind::Except,
+    ListKind::Invex,
+];
+
+impl ListKind {
+    fn idx(self) -> usize {
+        self as usize
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            ListKind::Ban => "Ban List",
+            ListKind::Quiet => "Quiet List",
+            ListKind::Except => "Ban Exceptions",
+            ListKind::Invex => "Invite Exceptions",
+        }
+    }
+
+    fn description(self) -> &'static str {
+        match self {
+            ListKind::Ban => "Matching users can't join.",
+            ListKind::Quiet => "Matching users can join but not speak.",
+            ListKind::Except => "Matching users can join despite a ban.",
+            ListKind::Invex => "Matching users can join an invite-only (+i) channel.",
+        }
+    }
+
+    /// (entry, end) numerics of the list reply.
+    fn numerics(self) -> (u16, u16) {
+        match self {
+            ListKind::Ban => (367, 368),
+            ListKind::Quiet => (728, 729),
+            ListKind::Except => (348, 349),
+            ListKind::Invex => (346, 347),
+        }
+    }
+
+    /// The list's mode letter on this server, None if it has no such list.
+    fn mode(self, isup: &crate::irc::Isupport) -> Option<char> {
+        match self {
+            ListKind::Ban => Some('b'),
+            ListKind::Quiet => isup.is_list_mode('q').then_some('q'),
+            ListKind::Except => isup.excepts,
+            ListKind::Invex => isup.invex,
+        }
+    }
+
+    /// The dialog page the list is on.
+    fn page(self) -> &'static str {
+        match self {
+            ListKind::Ban | ListKind::Quiet => "bans",
+            ListKind::Except | ListKind::Invex => "exceptions",
+        }
+    }
+
+    /// (mask, set by) from an entry reply: "<chan> <mask> [by ts]", and
+    /// for quiets (728) "<chan> q <mask> [by ts]".
+    fn parse_entry(self, text: &str) -> Option<(String, String)> {
+        let f: Vec<&str> = text.split_whitespace().collect();
+        let at = if self == ListKind::Quiet { 2 } else { 1 };
+        let mask = f.get(at)?;
+        Some((mask.to_string(), f.get(at + 1).unwrap_or(&"").to_string()))
+    }
+}
+
+/// One list per [`ListKind`], indexed by `ListKind::idx`.
+type Lists = [Vec<(String, String)>; 4];
+
 #[derive(Default)]
 struct Pending {
     who: bool,
-    bans: bool,
+    lists: [bool; 4],
     modes: bool,
 }
 
@@ -50,9 +131,9 @@ pub(super) struct Handle {
     net: NetId,
     channel: String,
     pending: Rc<RefCell<Pending>>,
-    bans: Rc<RefCell<Vec<(String, String)>>>,
-    /// Bans being collected while the 367 replies arrive.
-    incoming: Rc<RefCell<Vec<(String, String)>>>,
+    lists: Rc<RefCell<Lists>>,
+    /// Entries being collected while the list replies arrive.
+    incoming: Rc<RefCell<Lists>>,
 }
 
 /// Route WHO / ban-list / mode replies for the open window. Returns true if
@@ -67,36 +148,42 @@ pub(super) fn on_numeric(state: &Shared, net: NetId, code: u16, text: &str) -> b
     }
     let mut p = h.pending.borrow_mut();
     match code {
-        352 => p.who,
-        315 => std::mem::take(&mut p.who),
-        324 => std::mem::take(&mut p.modes),
-        367 if p.bans => {
-            let f: Vec<&str> = text.split_whitespace().collect();
-            if let Some(mask) = f.get(1) {
-                h.incoming
-                    .borrow_mut()
-                    .push((mask.to_string(), f.get(2).unwrap_or(&"").to_string()));
-            }
-            true
-        }
-        368 if p.bans => {
-            p.bans = false;
-            *h.bans.borrow_mut() = std::mem::take(&mut *h.incoming.borrow_mut());
-            true
-        }
-        _ => false,
+        352 => return p.who,
+        315 => return std::mem::take(&mut p.who),
+        324 => return std::mem::take(&mut p.modes),
+        _ => {}
     }
+    for kind in LISTS {
+        let (entry, end) = kind.numerics();
+        let i = kind.idx();
+        if !p.lists[i] {
+            continue;
+        }
+        if code == entry {
+            if let Some(e) = kind.parse_entry(text) {
+                h.incoming.borrow_mut()[i].push(e);
+            }
+            return true;
+        }
+        if code == end {
+            p.lists[i] = false;
+            h.lists.borrow_mut()[i] = std::mem::take(&mut h.incoming.borrow_mut()[i]);
+            return true;
+        }
+    }
+    false
 }
 
 fn raw(state: &Shared, net: NetId, line: String) {
     send_to(state, net, ClientCommand::Raw(line));
 }
 
-fn request(state: &Shared, h: &Handle, who: bool, bans: bool, modes: bool) {
+/// Ask for WHO, channel modes and/or the lists in `lists` (those the
+/// server has).
+fn request(state: &Shared, h: &Handle, who: bool, lists: &[ListKind], modes: bool) {
     {
         let mut p = h.pending.borrow_mut();
         p.who |= who;
-        p.bans |= bans;
         p.modes |= modes;
     }
     if modes {
@@ -105,10 +192,23 @@ fn request(state: &Shared, h: &Handle, who: bool, bans: bool, modes: bool) {
     if who {
         raw(state, h.net, format!("WHO {}", h.channel));
     }
-    if bans {
-        h.incoming.borrow_mut().clear();
-        raw(state, h.net, format!("MODE {} +b", h.channel));
+    let isup = crate::ui::window::net_isupport(h.net);
+    for kind in lists {
+        let Some(m) = kind.mode(&isup) else {
+            continue;
+        };
+        h.pending.borrow_mut().lists[kind.idx()] = true;
+        h.incoming.borrow_mut()[kind.idx()].clear();
+        raw(state, h.net, format!("MODE {} +{m}", h.channel));
     }
+}
+
+/// Re-read one list shortly after changing it.
+fn rerequest(state: &Shared, h: &Handle, kind: ListKind) {
+    let (state, h) = (state.clone(), h.clone());
+    glib::timeout_add_local_once(std::time::Duration::from_millis(700), move || {
+        request(&state, &h, false, &[kind], false)
+    });
 }
 
 /// Member rows (prefixed nick, user@host) plus the auto-op entries they were tagged with.
@@ -122,7 +222,7 @@ struct Snap {
     /// (prefixed nick, user@host)
     members: Vec<(String, String)>,
     auto: Vec<AutoMode>,
-    bans: Vec<(String, String)>,
+    lists: Lists,
     i_am_op: bool,
 }
 
@@ -163,7 +263,7 @@ fn snapshot(state: &Shared, h: &Handle) -> Option<Snap> {
         },
         members,
         auto,
-        bans: h.bans.borrow().clone(),
+        lists: h.lists.borrow().clone(),
         i_am_op,
     })
 }
@@ -303,11 +403,16 @@ pub(super) fn open(state: &Shared, engine: &Engine, net: NetId, channel: &str, p
         net,
         channel: channel.clone(),
         pending: Default::default(),
-        bans: Default::default(),
+        lists: Default::default(),
         incoming: Default::default(),
     };
     state.borrow_mut().chan_dialog = Some(h.clone());
-    request(state, &h, true, true, true);
+    request(state, &h, true, &LISTS, true);
+    let isup = crate::ui::window::net_isupport(net);
+    let available: Vec<ListKind> = LISTS
+        .into_iter()
+        .filter(|k| k.mode(&isup).is_some())
+        .collect();
 
     let dialog = adw::PreferencesDialog::new();
     dialog.set_title(&format!("{channel} — Channel Settings"));
@@ -379,7 +484,7 @@ pub(super) fn open(state: &Shared, engine: &Engine, net: NetId, channel: &str, p
     page_chan.add(&op_note);
     {
         let (state, h) = (state.clone(), h.clone());
-        reload_btn.connect_clicked(move |_| request(&state, &h, true, true, true));
+        reload_btn.connect_clicked(move |_| request(&state, &h, true, &LISTS, true));
     }
     {
         let (state, h) = (state.clone(), h.clone());
@@ -401,7 +506,7 @@ pub(super) fn open(state: &Shared, engine: &Engine, net: NetId, channel: &str, p
                 return;
             };
             raw(&state, h.net, format!("MODE {} {change}", h.channel));
-            request(&state, &h, false, false, true);
+            request(&state, &h, false, &[], true);
         });
     }
 
@@ -453,30 +558,62 @@ pub(super) fn open(state: &Shared, engine: &Engine, net: NetId, channel: &str, p
         entry.connect_entry_activated(move |_| add());
     }
 
-    // ---------------- Bans page ----------------
+    // ---------------- Bans and Exceptions pages ----------------
     let page_bans = adw::PreferencesPage::builder()
         .name("bans")
         .title("Bans")
         .icon_name("action-unavailable-symbolic")
         .build();
-    let ban_add = adw::PreferencesGroup::builder().title("Add Ban").build();
-    let ban_row = adw::EntryRow::builder()
-        .title("Mask, e.g. *!*@host.example")
-        .show_apply_button(true)
+    let page_exc = adw::PreferencesPage::builder()
+        .name("exceptions")
+        .title("Exceptions")
+        .icon_name("emblem-ok-symbolic")
         .build();
-    ban_add.add(&ban_row);
-    page_bans.add(&ban_add);
-    {
-        let (state, h) = (state.clone(), h.clone());
-        ban_row.connect_apply(move |r| {
+    let list_page = {
+        let (b, e) = (page_bans.clone(), page_exc.clone());
+        move |kind: ListKind| {
+            if kind.page() == "bans" {
+                b.clone()
+            } else {
+                e.clone()
+            }
+        }
+    };
+    for (page, title) in [(&page_bans, "Add Ban"), (&page_exc, "Add Exception")] {
+        let kinds: Vec<ListKind> = available
+            .iter()
+            .copied()
+            .filter(|k| list_page(*k) == *page)
+            .collect();
+        if kinds.is_empty() {
+            continue;
+        }
+        let g = adw::PreferencesGroup::builder().title(title).build();
+        let row = adw::EntryRow::builder()
+            .title("Mask, e.g. *!*@host.example")
+            .show_apply_button(true)
+            .build();
+        // Which list to add to, when the page has more than one.
+        let pick = adw::ComboRow::builder().title("List").build();
+        let names: Vec<String> = kinds
+            .iter()
+            .map(|k| format!("{} (+{})", k.title(), k.mode(&isup).unwrap_or('?')))
+            .collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        pick.set_model(Some(&gtk::StringList::new(&names)));
+        g.add(&row);
+        if kinds.len() > 1 {
+            g.add(&pick);
+        }
+        page.add(&g);
+        let (state, h, isup) = (state.clone(), h.clone(), isup.clone());
+        row.connect_apply(move |r| {
             let m = r.text().trim().to_string();
-            if !m.is_empty() {
-                raw(&state, h.net, format!("MODE {} +b {m}", h.channel));
+            let kind = kinds[(pick.selected() as usize).min(kinds.len() - 1)];
+            if let (false, Some(letter)) = (m.is_empty(), kind.mode(&isup)) {
+                raw(&state, h.net, format!("MODE {} +{letter} {m}", h.channel));
                 r.set_text("");
-                let (state, h) = (state.clone(), h.clone());
-                glib::timeout_add_local_once(std::time::Duration::from_millis(700), move || {
-                    request(&state, &h, false, true, false)
-                });
+                rerequest(&state, &h, kind);
             }
         });
     }
@@ -485,11 +622,15 @@ pub(super) fn open(state: &Shared, engine: &Engine, net: NetId, channel: &str, p
     dialog.add(&page_members);
     dialog.add(&page_auto);
     dialog.add(&page_bans);
+    if available.iter().any(|k| k.page() == "exceptions") {
+        dialog.add(&page_exc);
+    }
     if let Some(p) = page {
         let p = match p.to_lowercase().as_str() {
             "members" | "users" | "nicks" => "members",
             "autoop" | "auto-op" | "aop" | "auto" => "autoop",
-            "bans" | "ban" => "bans",
+            "bans" | "ban" | "quiets" | "quiet" => "bans",
+            "exceptions" | "excepts" | "except" | "invex" | "invites" => "exceptions",
             _ => "channel",
         };
         dialog.set_visible_page_name(p);
@@ -499,7 +640,7 @@ pub(super) fn open(state: &Shared, engine: &Engine, net: NetId, channel: &str, p
     // Dynamic groups are rebuilt whenever their part of the snapshot changes.
     let members_group: Rc<RefCell<Option<adw::PreferencesGroup>>> = Default::default();
     let auto_group: Rc<RefCell<Option<adw::PreferencesGroup>>> = Default::default();
-    let bans_group: Rc<RefCell<Option<adw::PreferencesGroup>>> = Default::default();
+    let list_groups: Rc<RefCell<[Option<adw::PreferencesGroup>; 4]>> = Default::default();
     let last: Rc<RefCell<Option<Snap>>> = Default::default();
     // What the Members page currently shows (it may lag while hidden).
     let members_shown: Rc<RefCell<Option<MembersView>>> = Default::default();
@@ -628,15 +769,23 @@ pub(super) fn open(state: &Shared, engine: &Engine, net: NetId, channel: &str, p
                 *auto_group.borrow_mut() = Some(g);
             }
 
-            // Bans
-            if first || prev.bans != snap.bans {
-                if let Some(g) = bans_group.borrow_mut().take() {
-                    page_bans.remove(&g);
+            // Bans, quiets, exceptions
+            for &kind in &available {
+                let i = kind.idx();
+                if !first && prev.lists[i] == snap.lists[i] {
+                    continue;
                 }
+                let page = list_page(kind);
+                if let Some(g) = list_groups.borrow_mut()[i].take() {
+                    page.remove(&g);
+                }
+                let letter = kind.mode(&isup).unwrap_or('b');
+                let items = &snap.lists[i];
                 let g = adw::PreferencesGroup::builder()
-                    .title(format!("Ban List ({})", snap.bans.len()))
+                    .title(format!("{} (+{letter}) — {}", kind.title(), items.len()))
+                    .description(kind.description())
                     .build();
-                for (mask, by) in &snap.bans {
+                for (mask, by) in items {
                     let row = adw::ActionRow::builder()
                         .title(super::esc(mask))
                         .subtitle(if by.is_empty() {
@@ -647,24 +796,24 @@ pub(super) fn open(state: &Shared, engine: &Engine, net: NetId, channel: &str, p
                         .build();
                     let del = gtk::Button::builder()
                         .icon_name("user-trash-symbolic")
-                        .tooltip_text("Unban")
+                        .tooltip_text("Remove")
                         .valign(gtk::Align::Center)
                         .build();
                     del.add_css_class("flat");
                     let (state, h, mask) = (state.clone(), h.clone(), mask.clone());
                     del.connect_clicked(move |_| {
-                        raw(&state, h.net, format!("MODE {} -b {mask}", h.channel));
-                        let (state, h) = (state.clone(), h.clone());
-                        glib::timeout_add_local_once(
-                            std::time::Duration::from_millis(700),
-                            move || request(&state, &h, false, true, false),
+                        raw(
+                            &state,
+                            h.net,
+                            format!("MODE {} -{letter} {mask}", h.channel),
                         );
+                        rerequest(&state, &h, kind);
                     });
                     row.add_suffix(&del);
                     g.add(&row);
                 }
-                page_bans.add(&g);
-                *bans_group.borrow_mut() = Some(g);
+                page.add(&g);
+                list_groups.borrow_mut()[i] = Some(g);
             }
             *last.borrow_mut() = Some(snap);
             true
@@ -777,10 +926,7 @@ fn member_menu(
             &format!("Ban {hm}"),
             Box::new(move || {
                 raw(&state, h2.net, format!("MODE {} +b {hm}", h2.channel));
-                let (state, h2) = (state.clone(), h2.clone());
-                glib::timeout_add_local_once(std::time::Duration::from_millis(700), move || {
-                    request(&state, &h2, false, true, false)
-                });
+                rerequest(&state, &h2, ListKind::Ban);
             }),
         ));
     }
@@ -805,6 +951,29 @@ mod tests {
             host_mask("~al@host.example").as_deref(),
             Some("*!*@host.example")
         );
+    }
+
+    #[test]
+    fn list_replies() {
+        assert_eq!(
+            ListKind::Ban.parse_entry("#c *!*@h op 1700000000"),
+            Some(("*!*@h".into(), "op".into()))
+        );
+        assert_eq!(
+            ListKind::Quiet.parse_entry("#c q *!*@h op 1700000000"),
+            Some(("*!*@h".into(), "op".into()))
+        );
+        assert_eq!(
+            ListKind::Except.parse_entry("#c *!*@ok"),
+            Some(("*!*@ok".into(), String::new()))
+        );
+        assert_eq!(ListKind::Invex.parse_entry("#c"), None);
+        let mut i = crate::irc::Isupport::default();
+        assert_eq!(ListKind::Except.mode(&i), None);
+        assert_eq!(ListKind::Quiet.mode(&i), None);
+        i.apply(["EXCEPTS", "INVEX", "CHANMODES=eIbq,k,l,imnpst"]);
+        let modes: Vec<Option<char>> = LISTS.iter().map(|k| k.mode(&i)).collect();
+        assert_eq!(modes, [Some('b'), Some('q'), Some('e'), Some('I')]);
     }
 
     #[test]
