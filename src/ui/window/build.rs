@@ -49,6 +49,7 @@ pub fn build(
         replay_ts: None,
         live_ts: None,
         pending_own: Default::default(),
+        replies: Default::default(),
         closed_queries: Default::default(),
         replay_scripts: None,
         replay_lines: 0,

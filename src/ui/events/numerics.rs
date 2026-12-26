@@ -1,4 +1,6 @@
-//! Numeric replies: WHOIS, modes, away, the rest as raw lines.
+//! Numeric replies: WHOIS, modes, away, errors and other replies (shown
+//! in the buffer they are about, or where the user is), the rest as raw
+//! lines in the status buffer.
 
 use crate::event::AppEvent;
 
@@ -39,11 +41,36 @@ pub(super) fn numeric(cx: &Cx, ev: AppEvent) {
     {
         return;
     }
-    if eaten || matches!(code, 333 | 366) {
+    if eaten {
         return;
     }
+    if code == 366 {
+        // End of a /names the user typed: print what came.
+        let chan = text.split_whitespace().next().unwrap_or("");
+        if let Some((from, names)) = take_names(state, net, chan) {
+            let target = existing_or(state, net, &from, &cx.current_name());
+            let syms = isupport(state, net).prefix_symbols();
+            let line = format_names(chan, &syms, &names);
+            ev_line(state, net, &target, "•", &line);
+        }
+        return;
+    }
+    if code == 329 {
+        // Sent with 324: silent when that was zchat's own mode query.
+        let chan = text.split_whitespace().next().unwrap_or("");
+        if take_quiet(state, net, &format!("{chan} 329")) {
+            return;
+        }
+    }
     if let Some(line) = whois_line(code, &text) {
-        let target = cx.current_name();
+        let nick = text.split_whitespace().next().unwrap_or("");
+        let target = whois_buffer(
+            state,
+            net,
+            nick,
+            matches!(code, 318 | 369),
+            &cx.current_name(),
+        );
         print(
             state,
             net,
@@ -90,7 +117,11 @@ pub(super) fn numeric(cx: &Cx, ev: AppEvent) {
                     b.modes = isup.merge_modes("", modes);
                 }
                 crate::ui::layout::schedule(state);
-                if !take_quiet(state, net, chan) {
+                if take_quiet(state, net, chan) {
+                    // Its creation time (329) is just as unasked for.
+                    quiet_query(state, net, &format!("{chan} 329"));
+                } else {
+                    take_quiet(state, net, &format!("{chan} 329"));
                     let line = text.split_once(' ').map_or("", |x| x.1).trim().to_string();
                     let target = if state.borrow().buffer(net, chan).is_some() {
                         chan.to_string()
@@ -107,21 +138,52 @@ pub(super) fn numeric(cx: &Cx, ev: AppEvent) {
                 }
             }
         }
-        _ => {
-            let tag = if (400..600).contains(&code) {
-                "err"
-            } else {
-                ""
+        _ if readable::readable(code, &text).is_some() => {
+            let Some(r) = readable::readable(code, &text) else {
+                return;
             };
+            if matches!(code, 401 | 406) {
+                // The end of a /whois or /whowas of someone not there.
+                if let Some(nick) = &r.about {
+                    let target = whois_buffer(state, net, nick, true, &cx.current_name());
+                    return reply_line(state, net, &target, &r);
+                }
+            }
+            let fallback = cx.current_name();
+            let target = existing_or(state, net, r.about.as_deref().unwrap_or(""), &fallback);
+            reply_line(state, net, &target, &r);
+        }
+        _ if (400..600).contains(&code) => {
+            // Other errors: in the buffer they are about, else where the user is.
+            let first = text.split_whitespace().next().unwrap_or("");
+            let target = existing_or(state, net, first, &cx.current_name());
+            let code_s = format!("{code:03}");
+            print(
+                state,
+                net,
+                &target,
+                &[Part::T(&code_s, "err"), Part::Tab, Part::Body(&text, "err")],
+                false,
+            );
+        }
+        _ => {
             let code_s = format!("{code:03}");
             print(
                 state,
                 net,
                 STATUS,
-                &[Part::T(&code_s, "ts"), Part::Tab, Part::Body(&text, tag)],
+                &[Part::T(&code_s, "ts"), Part::Tab, Part::Body(&text, "")],
                 false,
             );
         }
+    }
+}
+
+fn reply_line(state: &Shared, net: NetId, target: &str, r: &readable::Reply) {
+    if r.err {
+        sys_err(state, net, target, &r.text);
+    } else {
+        ev_line(state, net, target, "•", &r.text);
     }
 }
 

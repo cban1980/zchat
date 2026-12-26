@@ -211,7 +211,7 @@ and `:event`. Return `:eat` to stop zchat's default display/handling.
 | `:kick` | `channel`, `who`, `by`, `reason` |
 | `:mode` | `target`, `by`, `modes` |
 | `:nick` | `old`, `new` |
-| `:topic` | `channel`, `topic` |
+| `:topic` | `channel`, `topic`, `by` (who changed it; empty for the topic shown on join) |
 | `:invite` | `from`, `channel` |
 | `:away` | `who`, `message` (empty = back) |
 | `:numeric` | `code` (3 digits, e.g. `"433"`), `text` |

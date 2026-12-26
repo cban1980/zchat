@@ -17,6 +17,7 @@ mod membership;
 mod messages;
 mod modes;
 mod numerics;
+mod readable;
 mod script;
 
 use bouncer::*;

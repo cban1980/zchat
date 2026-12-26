@@ -13,6 +13,7 @@ mod messaging;
 mod moderation;
 mod network;
 mod scripting;
+mod server;
 mod settings;
 
 pub(super) use entry::{apply_entry_settings, multiline_safe, wire};
@@ -233,8 +234,8 @@ pub(super) const COMMANDS: &[Cmd] = &[
         names: &["topic"],
         help: &[
             (
-                "/topic [text]",
-                "show or set the topic",
+                "/topic [#chan] [text]",
+                "show or set the topic (of another channel: shown here)",
             ),
         ],
         run: channel::topic,
@@ -364,7 +365,7 @@ pub(super) const COMMANDS: &[Cmd] = &[
         help: &[
             (
                 "/names [#chan]",
-                "list members",
+                "list a channel's members (also of channels you're not in)",
             ),
         ],
         run: channel::names,
@@ -411,6 +412,196 @@ pub(super) const COMMANDS: &[Cmd] = &[
             ),
         ],
         run: network::quit,
+    },
+    Cmd {
+        names: &["links"],
+        help: &[
+            (
+                "/links [mask]",
+                "list the servers of this network (IRC LINKS)",
+            ),
+        ],
+        run: server::links,
+    },
+    Cmd {
+        names: &["motd"],
+        help: &[
+            (
+                "/motd [server]",
+                "show the server's message of the day (in the status buffer)",
+            ),
+        ],
+        run: server::motd,
+    },
+    Cmd {
+        names: &["lusers"],
+        help: &[
+            (
+                "/lusers",
+                "network user and server counts (in the status buffer)",
+            ),
+        ],
+        run: server::lusers,
+    },
+    Cmd {
+        names: &["time"],
+        help: &[
+            (
+                "/time [server]",
+                "the server's local time",
+            ),
+        ],
+        run: server::time,
+    },
+    Cmd {
+        names: &["version"],
+        help: &[
+            (
+                "/version [server]",
+                "the server's software version",
+            ),
+        ],
+        run: server::version,
+    },
+    Cmd {
+        names: &["admin"],
+        help: &[
+            (
+                "/admin [server]",
+                "who runs the server",
+            ),
+        ],
+        run: server::admin,
+    },
+    Cmd {
+        names: &["info"],
+        help: &[
+            (
+                "/info [server]",
+                "information about the server software",
+            ),
+        ],
+        run: server::info,
+    },
+    Cmd {
+        names: &["stats"],
+        help: &[
+            (
+                "/stats <letter> [server]",
+                "server statistics (u: uptime, o: operators, …)",
+            ),
+        ],
+        run: server::stats,
+    },
+    Cmd {
+        names: &["map"],
+        help: &[
+            (
+                "/map",
+                "the network's server tree (where the server offers it)",
+            ),
+        ],
+        run: server::map,
+    },
+    Cmd {
+        names: &["knock"],
+        help: &[
+            (
+                "/knock <#chan> [message]",
+                "ask the operators of an invite-only channel to let you in",
+            ),
+        ],
+        run: server::knock,
+    },
+    Cmd {
+        names: &["setname"],
+        help: &[
+            (
+                "/setname <real name>",
+                "change your real name (servers with the setname capability)",
+            ),
+        ],
+        run: server::setname,
+    },
+    Cmd {
+        names: &["ison"],
+        help: &[
+            (
+                "/ison <nick…>",
+                "which of these nicks are online",
+            ),
+        ],
+        run: server::ison,
+    },
+    Cmd {
+        names: &["userhost"],
+        help: &[
+            (
+                "/userhost <nick…>",
+                "user@host of up to 5 nicks",
+            ),
+        ],
+        run: server::userhost,
+    },
+    Cmd {
+        names: &["monitor"],
+        help: &[
+            (
+                "/monitor <+|-> <nick,…> | L | S | C",
+                "raw MONITOR list (prefer /notify: zchat keeps that one across reconnects)",
+            ),
+        ],
+        run: server::monitor,
+    },
+    Cmd {
+        names: &["silence"],
+        help: &[
+            (
+                "/silence [+mask|-mask]",
+                "server-side ignore list (no mask: show it)",
+            ),
+        ],
+        run: server::silence,
+    },
+    Cmd {
+        names: &["accept"],
+        help: &[
+            (
+                "/accept [nick|-nick,…]",
+                "who may message you while you are +g/caller-id (no nick: list)",
+            ),
+        ],
+        run: server::accept,
+    },
+    Cmd {
+        names: &["oper"],
+        help: &[
+            (
+                "/oper <name> <password>",
+                "become an IRC operator",
+            ),
+        ],
+        run: server::oper,
+    },
+    Cmd {
+        names: &["kill"],
+        help: &[
+            (
+                "/kill <nick> [reason]",
+                "disconnect a user from the network (IRC operators)",
+            ),
+        ],
+        run: server::kill,
+    },
+    Cmd {
+        names: &["wallops"],
+        help: &[
+            (
+                "/wallops <text>",
+                "message every user with +w (IRC operators)",
+            ),
+        ],
+        run: server::wallops,
     },
     Cmd {
         names: &["raw", "quote"],
@@ -519,7 +710,7 @@ pub(super) const COMMANDS: &[Cmd] = &[
         run: buffers::lastlog,
     },
     Cmd {
-        names: &["urls", "links"],
+        names: &["urls"],
         help: &[
             (
                 "/urls",
@@ -882,6 +1073,24 @@ mod tests {
             "search",
             "urls",
             "links",
+            "motd",
+            "lusers",
+            "time",
+            "version",
+            "admin",
+            "info",
+            "stats",
+            "map",
+            "knock",
+            "setname",
+            "ison",
+            "userhost",
+            "monitor",
+            "silence",
+            "accept",
+            "oper",
+            "kill",
+            "wallops",
             "allread",
             "alias",
             "unalias",

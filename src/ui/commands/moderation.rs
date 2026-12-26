@@ -188,6 +188,8 @@ pub(super) fn whois(r: &Run) {
     let Some(nick) = words.next() else {
         return usage(state, ctx, "/whois <nick>");
     };
+    // The replies are shown in this buffer.
+    crate::ui::window::expect_whois(state, net, nick, &ctx.buffer);
     // "nick nick" asks the user's own server for idle time too.
     raw(format!("WHOIS {nick} {nick}"));
 }
@@ -202,6 +204,7 @@ pub(super) fn whowas(r: &Run) {
     let Some(nick) = words.next() else {
         return usage(state, ctx, "/whowas <nick>");
     };
+    crate::ui::window::expect_whois(state, net, nick, &ctx.buffer);
     raw(format!("WHOWAS {nick}"));
 }
 

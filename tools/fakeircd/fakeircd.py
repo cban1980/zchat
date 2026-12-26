@@ -21,7 +21,7 @@ Features: CAP LS 302 / REQ / ACK / END with configurable caps, ISUPPORT,
 SASL PLAIN + EXTERNAL, TLS (self-signed cert generated with the openssl CLI),
 several networks on different ports, IPv6 listeners (``::1``), channels with
 scripted members (NAMES / WHO / WHOX-less 352), MODE query (324/329) and ban
-lists (367/368), WHOIS / WHOWAS, ISON, AWAY, MONITOR (730/731),
+lists (367/368), WHOIS / WHOWAS, ISON, AWAY, MONITOR (730/731), LINKS,
 CHATHISTORY (draft/chathistory inside a BATCH), LIST, CTCP injection, raw byte
 injection (latin-1 etc.), long lines, netsplits, nick collisions (433) and an
 assertion log of every line in both directions.
@@ -951,6 +951,11 @@ class Network:
         for ch in self.channels.values():
             c.send(f":{SERVER_NAME} 322 {c.nick} {ch.name} {len(ch.members)} :{ch.topic}")
         c.num("323", "End of /LIST")
+
+    def cmd_LINKS(self, c, p, tags):
+        c.num("364", SERVER_NAME, SERVER_NAME, "0 Fake test server")
+        c.num("364", "leaf.fake.test", SERVER_NAME, "1 Fake leaf server")
+        c.num("365", "*", "End of /LINKS list.")
 
     def cmd_MONITOR(self, c, p, tags):
         if not p:

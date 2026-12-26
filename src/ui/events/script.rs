@@ -87,9 +87,14 @@ pub(in crate::ui) fn script_view(
             vec![("target", s(target)), ("by", s(by)), ("modes", s(modes))],
         ),
         AppEvent::NickChange { old, new } => ("nick", vec![("old", s(old)), ("new", s(new))]),
-        AppEvent::Topic { channel, topic } => {
-            ("topic", vec![("channel", s(channel)), ("topic", s(topic))])
-        }
+        AppEvent::Topic { channel, topic, by } => (
+            "topic",
+            vec![
+                ("channel", s(channel)),
+                ("topic", s(topic)),
+                ("by", by.clone().unwrap_or_default()),
+            ],
+        ),
         AppEvent::Invite { from, channel } => {
             ("invite", vec![("from", s(from)), ("channel", s(channel))])
         }

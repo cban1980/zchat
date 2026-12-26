@@ -419,7 +419,43 @@ class TestChannelInfo(IrcBase):
         m = self.net.mark()
         self.net.channels["#test"].members.pop("zq", None)
         self.net.inject(":ChanServ!cs@services.test KICK #test zq :bye")
-        self.net.wait_sent(r"^JOIN #test", since=m)
+        # Not instantly (a few seconds later).
+        self.net.assert_not_sent(r"^JOIN #test", within=1.5, since=m)
+        self.net.wait_sent(r"^JOIN #test", since=m, timeout=15)
+
+    def test_topic_change_carries_the_setter(self):
+        self.start()
+        self.net.inject(":alice!a@alice.users.test TOPIC #test :brand new")
+        self.c.wait_event("Topic", lambda e: e["topic"] == "brand new" and e.get("by") == "alice")
+        # The topic sent on request has no setter; 333 says who set it.
+        m = self.c.mark()
+        self.c.raw(self.nid, "TOPIC #test")
+        self.c.wait_event("Topic", lambda e: e["channel"] == "#test" and e.get("by") is None, since=m)
+        self.c.wait_event("Numeric", lambda e: e["code"] == 333, since=m)
+
+    def test_replies_about_other_channels_add_no_channel(self):
+        self.net = self.network(channels=CHANS + [{"name": "#other", "topic": "elsewhere",
+                                                   "members": ["@erin", "frank"]}])
+        self.run_core([lambda t: fake_network("alpha", self.net.ports[0], autojoin=["#test"])])
+        self.net.wait_registered()
+        self.net.wait_sent(r"^JOIN #test")
+        time.sleep(0.2)
+        c = self.attach()
+        nid = c.welcome()["nets"][0]["id"]
+        c.raw(nid, "TOPIC #other")
+        c.wait_event("Topic", lambda e: e["channel"] == "#other")
+        c.raw(nid, "NAMES #other")
+        c.wait_event("Names", lambda e: e["channel"] == "#other" and "@erin" in e["names"])
+        c.wait_event("Numeric", lambda e: e["code"] == 366)
+        d = self.attach()
+        chans = [ch["name"] for ch in d.welcome()["nets"][0]["channels"]]
+        self.assertEqual(chans, ["#test"])
+
+    def test_links(self):
+        self.start()
+        self.c.raw(self.nid, "LINKS")
+        self.c.wait_event("Numeric", lambda e: e["code"] == 364)
+        self.c.wait_event("Numeric", lambda e: e["code"] == 365)
 
     def test_reconnect_and_rejoin_after_drop(self):
         self.net = self.network()

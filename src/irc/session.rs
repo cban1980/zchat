@@ -71,6 +71,8 @@ const BATCH_CAP: usize = 64;
 const WHOX_TOKEN: &str = "152";
 /// Line length budget for lines we assemble ourselves (JOIN, CAP REQ, …).
 const LINE_BUDGET: usize = 400;
+/// Wait before rejoining a channel we were kicked from.
+const REJOIN_DELAY: Duration = Duration::from_secs(3);
 
 /// What a network session remembers across reconnects (and `/reconnect`).
 #[derive(Debug, Default)]
@@ -168,6 +170,8 @@ pub struct Session {
     ison_pending: u32,
     ison_online: Option<HashSet<String>>,
     last_ison: Option<Instant>,
+    /// Kicked with rejoin_on_kick: when to rejoin which channel (with key).
+    rejoin_at: Vec<(Instant, String, Option<String>)>,
 
     // ---- Outputs, drained by the I/O loop ----
     /// Lines to write right away (protocol replies, registration).
@@ -221,6 +225,7 @@ impl Session {
             ison_pending: 0,
             ison_online: None,
             last_ison: None,
+            rejoin_at: Vec::new(),
             out_now: Vec::new(),
             out_queue: Vec::new(),
             out_background: Vec::new(),
@@ -292,6 +297,15 @@ impl Session {
                 self.end_cap();
             }
             return;
+        }
+        if self.rejoin_at.iter().any(|(t, ..)| now >= *t) {
+            let (due, later) = std::mem::take(&mut self.rejoin_at)
+                .into_iter()
+                .partition(|(t, ..)| now >= *t);
+            self.rejoin_at = later;
+            let due: Vec<(String, Option<String>)> =
+                due.into_iter().map(|(_, c, k)| (c, k)).collect();
+            self.out_queue.extend(join_lines(&due, 0));
         }
         if self.ns_reclaim_at.is_some_and(|t| now >= t) {
             self.ns_reclaim_at = None;
@@ -715,7 +729,7 @@ impl Session {
                 self.sasl_done();
                 return true;
             }
-            "433" | "432" | "437" if !self.registered => {
+            "433" | "432" | "436" | "437" if !self.registered => {
                 self.next_nick();
                 return true;
             }
@@ -795,8 +809,11 @@ impl Session {
                 if self.is_me(p(1)) {
                     let chan = p(0).to_string();
                     if self.params.network.rejoin_on_kick {
+                        // Not instantly: that looks like a bot, and often
+                        // gets an instant ban.
                         let key = mem.keys.get(&chan.to_lowercase()).cloned();
-                        self.out_queue.extend(join_lines(&[(chan, key)], 0));
+                        self.rejoin_at
+                            .push((Instant::now() + REJOIN_DELAY, chan, key));
                     } else {
                         mem.forget_channel(&chan);
                     }
@@ -1057,6 +1074,19 @@ impl Session {
             }
             "NAK" => {
                 self.pending_req = self.pending_req.saturating_sub(1);
+                // A request is all-or-nothing: one cap the server won't
+                // give must not cost the others. Ask for them one by one.
+                let caps: Vec<&str> = list.split_whitespace().collect();
+                if caps.len() > 1 {
+                    for c in caps {
+                        self.out_now.push(format!("CAP REQ :{c}"));
+                        self.pending_req += 1;
+                    }
+                    return;
+                }
+                if caps.first().is_some_and(|c| c.eq_ignore_ascii_case("sasl")) {
+                    self.sasl_requested = false;
+                }
                 self.maybe_end_cap();
             }
             "DEL" => {
@@ -1376,11 +1406,17 @@ impl Session {
             "TOPIC" => AppEvent::Topic {
                 channel: p(0),
                 topic: p(1),
+                by: Some(if nick.is_empty() { mask() } else { nick }),
             },
             "332" => AppEvent::Topic {
                 channel: p(1),
                 topic: p(2),
+                by: None,
             },
+            "WALLOPS" => {
+                let from = if nick.is_empty() { mask() } else { nick };
+                AppEvent::ServerText(format!("!{from}! {}", msg.last_param().unwrap_or("")))
+            }
             "353" => {
                 // "<me> <symbol> <chan> :names" (symbol missing on some servers).
                 let n = msg.params.len();
@@ -2275,6 +2311,103 @@ mod tests {
             &["@time=2001-01-01T00:00:00Z :bob!b@h PRIVMSG me :hey"],
         );
         assert!(matches!(&s.events[..], [AppEvent::Replay { .. }]));
+    }
+
+    #[test]
+    fn topic_setter_wallops_and_collision() {
+        let (mut s, mut m) = registered(Network::default(), "");
+        feed(
+            &mut s,
+            &mut m,
+            &[
+                ":bob!b@h TOPIC #chan :new topic",
+                ":srv 332 me #chan :old topic",
+                ":oper!o@h WALLOPS :network maintenance at 10",
+                ":irc.srv WALLOPS :server notice",
+            ],
+        );
+        assert!(matches!(&s.events[0],
+            AppEvent::Topic { topic, by: Some(by), .. } if topic == "new topic" && by == "bob"));
+        assert!(matches!(&s.events[1], AppEvent::Topic { by: None, .. }));
+        assert!(
+            matches!(&s.events[2], AppEvent::ServerText(t) if t == "!oper! network maintenance at 10")
+        );
+        assert!(matches!(&s.events[3], AppEvent::ServerText(t) if t == "!irc.srv! server notice"));
+        // 436 (nick collision) during registration moves on to the next nick.
+        let (mut s, mut m) = session(Network::default());
+        s.start();
+        feed(&mut s, &mut m, &[":srv 436 * me :Nickname collision KILL"]);
+        assert!(s.out_now.contains(&"NICK me2".to_string()));
+    }
+
+    #[test]
+    fn cap_nak_retries_caps_one_by_one() {
+        let (mut s, mut m) = session(Network::default());
+        s.start();
+        feed(
+            &mut s,
+            &mut m,
+            &[":srv CAP * LS :away-notify server-time multi-prefix"],
+        );
+        let req: Vec<&String> = s
+            .out_now
+            .iter()
+            .filter(|l| l.starts_with("CAP REQ"))
+            .collect();
+        assert_eq!(req.len(), 1, "{:?}", s.out_now);
+        s.out_now.clear();
+        feed(
+            &mut s,
+            &mut m,
+            &[":srv CAP * NAK :away-notify server-time multi-prefix"],
+        );
+        assert_eq!(
+            s.out_now,
+            [
+                "CAP REQ :away-notify",
+                "CAP REQ :server-time",
+                "CAP REQ :multi-prefix"
+            ]
+        );
+        s.out_now.clear();
+        feed(
+            &mut s,
+            &mut m,
+            &[
+                ":srv CAP * ACK :away-notify",
+                ":srv CAP * NAK :server-time",
+                ":srv CAP * ACK :multi-prefix",
+            ],
+        );
+        // A single rejected cap is given up; negotiation then ends.
+        assert_eq!(s.out_now, ["CAP END"]);
+        assert!(s.has_cap("away-notify") && s.has_cap("multi-prefix"));
+        assert!(!s.has_cap("server-time"));
+    }
+
+    #[test]
+    fn rejoin_after_kick_waits() {
+        let net = Network {
+            rejoin_on_kick: true,
+            ..Network::default()
+        };
+        let (mut s, mut m) = registered(net, "");
+        feed(&mut s, &mut m, &[":op!o@h KICK #chan me :out"]);
+        assert!(s.out_queue.is_empty());
+        let now = Instant::now();
+        s.on_tick(now);
+        assert!(s.out_queue.iter().all(|l| !l.starts_with("JOIN")));
+        s.last_rx = now + REJOIN_DELAY;
+        s.on_tick(now + REJOIN_DELAY + Duration::from_millis(1));
+        assert!(
+            s.out_queue.contains(&"JOIN #chan".to_string()),
+            "{:?}",
+            s.out_queue
+        );
+        // Only once.
+        s.out_queue.clear();
+        s.on_tick(now + REJOIN_DELAY * 2);
+        assert!(s.out_queue.iter().all(|l| !l.starts_with("JOIN")));
     }
 
     #[test]

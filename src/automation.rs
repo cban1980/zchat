@@ -201,7 +201,7 @@ pub fn log_line(ev: &AppEvent, me: &str) -> Option<(String, String)> {
                 reason.clone().unwrap_or_default()
             ),
         ),
-        AppEvent::Topic { channel, topic } => (
+        AppEvent::Topic { channel, topic, .. } => (
             channel.clone(),
             format!("--- topic: {}", format::strip(topic)),
         ),

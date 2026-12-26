@@ -328,12 +328,39 @@ pub(super) fn nick_change(cx: &Cx, ev: AppEvent) {
 
 pub(super) fn topic(cx: &Cx, ev: AppEvent) {
     let Cx {
-        state, net, eaten, ..
+        state,
+        net,
+        eaten,
+        replaying,
+        ..
     } = *cx;
-    let AppEvent::Topic { channel, topic } = ev else {
+    let AppEvent::Topic { channel, topic, by } = ev else {
         return;
     };
-    ensure_buffer(state, net, &channel, BufKind::Channel);
+    // `/topic #other` for a channel we're not in: show it where we are,
+    // without opening a buffer for it.
+    if state.borrow().buffer(net, &channel).is_none() {
+        if !eaten && !replaying {
+            let target = cx.current_name();
+            let line = match &by {
+                Some(by) => format!("{by} changed the topic of {channel} to: "),
+                None => format!("Topic for {channel}: "),
+            };
+            print(
+                state,
+                net,
+                &target,
+                &[
+                    Part::T("•", "event"),
+                    Part::Tab,
+                    Part::T(&line, "event"),
+                    Part::Body(&topic, ""),
+                ],
+                false,
+            );
+        }
+        return;
+    }
     let plain = format::strip(&topic);
     let is_cur = {
         let mut st = state.borrow_mut();
@@ -347,6 +374,10 @@ pub(super) fn topic(cx: &Cx, ev: AppEvent) {
         switch_to_key(state, &key);
     }
     if !eaten {
+        let line = match &by {
+            Some(by) => format!("{by} changed the topic to: "),
+            None => "Topic: ".to_string(),
+        };
         print(
             state,
             net,
@@ -354,7 +385,7 @@ pub(super) fn topic(cx: &Cx, ev: AppEvent) {
             &[
                 Part::T("•", "event"),
                 Part::Tab,
-                Part::T("Topic: ", "event"),
+                Part::T(&line, "event"),
                 Part::Body(&topic, ""),
             ],
             false,
@@ -367,7 +398,16 @@ pub(super) fn names(cx: &Cx, ev: AppEvent) {
     let AppEvent::Names { channel, names } = ev else {
         return;
     };
-    ensure_buffer(state, net, &channel, BufKind::Channel);
+    // A /names the user typed: printed on 366.
+    collect_names(state, net, &channel, &names);
+    // Only channels we're in have a member list (no buffer for /names #other).
+    if !state
+        .borrow()
+        .buffer(net, &channel)
+        .is_some_and(|b| b.joined)
+    {
+        return;
+    }
     if let Some(b) = state.borrow_mut().buffer_mut(net, &channel) {
         members::add_names(members::DEFAULT_PREFIXES, &mut b.users, &names);
     }

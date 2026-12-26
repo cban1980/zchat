@@ -347,6 +347,37 @@ SCENARIOS = {
         ("inject::bob!b@h PRIVMSG #test :\x01VERSION\x01", None, 1.0),
         ("/buffer status", "ctcp-status", 1.0),
     ]},
+    # Server replies in the buffer they are about (or where the user is),
+    # in words: errors, /names, another channel's topic, /links, /whois.
+    "irc-replies": {"steps": [
+        ("/buffer #test", None, 0.5),
+        ("inject::irc.fake.test 404 zq #test :Cannot send to channel (+m)", None, 0.3),
+        ("inject::irc.fake.test 475 zq #locked :Cannot join channel (+k)", None, 0.3),
+        ("inject::irc.fake.test 482 zq #second :You're not a channel operator", None, 0.3),
+        ("/names #second", None, 0.8),
+        ("/names #nowhere", None, 0.8),
+        ("inject::irc.fake.test 332 zq #elsewhere :a topic from elsewhere", None, 0.3),
+        ("inject::irc.fake.test 333 zq #elsewhere bob!b@h 1700000000", None, 0.3),
+        ("inject::alice!a@alice.users.test TOPIC #test :changed by alice", None, 0.3),
+        ("/links", None, 0.8),
+        ("sent:^LINKS$", None, 3),
+        ("inject::oper!o@h WALLOPS :maintenance tonight", None, 0.3),
+        ("/buffer #second", None, 0.3),
+        ("/whois alice", None, 0.8),
+        ("/buffer #test", "irc-replies", 1.2),
+        ("rb:[Zchat.find_buffer('#elsewhere'), Zchat.find_buffer('#nowhere'), Zchat.find_buffer('#locked')]",
+         None, 0.2),
+        ("rb:l = File.read(File.join(ENV['XDG_CONFIG_HOME'], '..', 'logs', 'alpha', '#test.log')); "
+         "{e404: 'Cannot send to #test:', e475: '/join #locked <key>', names: 'Names #second (', "
+         "nobody: 'Names #nowhere: nobody', topic: 'Topic for #elsewhere: a topic from elsewhere', "
+         "setby: 'Topic set by bob on 2023-11-', changed: 'alice changed the topic to: changed by alice', "
+         "links: '(hops 1): Fake leaf server', end: 'End of LINKS'}.reject { |_, v| l.include?(v) }.keys",
+         None, 0.2),
+        ("rb:l = File.read(File.join(ENV['XDG_CONFIG_HOME'], '..', 'logs', 'alpha', '#second.log')); "
+         "{e482: \"#second: you're not a channel operator\", whois: '[alice]', "
+         "end: '[alice] End of WHOIS'}.reject { |_, v| l.include?(v) }.keys", None, 0.2),
+        ("/buffer 2", "irc-replies-status", 1.0),
+    ], "expect": ["[nil, nil, nil]", "[]", "[]"]},
     "chanlist": {"steps": [("/list", "channel-list", 1.5)]},
     "help": {"steps": [("/help", "help", 1.0)]},
     "statusfile": {"config": {"behavior": {"tray_icon": True}},

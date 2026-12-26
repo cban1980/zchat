@@ -251,6 +251,9 @@ pub(super) fn topic(r: &Run) {
         Some(w) if is_channel(w) => (w.to_string(), args[w.len()..].trim().to_string()),
         _ => (cur.clone(), args.to_string()),
     };
+    if !is_channel(&chan) {
+        return usage(state, ctx, "/topic [#chan] [text]");
+    }
     if text.is_empty() {
         raw(format!("TOPIC {chan}"))
     } else {
@@ -280,10 +283,15 @@ pub(super) fn names(r: &Run) {
     let net = ctx.net;
     let cur = ctx.buffer.clone();
     let raw = |l: String| send_to(state, net, ClientCommand::Raw(l));
-    raw(format!(
-        "NAMES {}",
-        if args.is_empty() { &cur } else { args }
-    ));
+    let chans = args.split_whitespace().next().unwrap_or(&cur);
+    if !is_channel(chans) {
+        return usage(state, ctx, "/names [#chan]");
+    }
+    // The reply (353…366) is printed here, member list or not.
+    for c in chans.split(',').filter(|c| !c.is_empty()) {
+        crate::ui::window::expect_names(state, net, c, &cur);
+    }
+    raw(format!("NAMES {chans}"));
 }
 
 pub(super) fn list(r: &Run) {

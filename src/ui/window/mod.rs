@@ -36,6 +36,7 @@ mod net;
 mod notify;
 pub(in crate::ui) mod popup;
 mod print;
+mod replies;
 mod settings;
 mod tags;
 
@@ -46,6 +47,7 @@ pub(in crate::ui) use build::*;
 pub(in crate::ui) use net::*;
 pub(in crate::ui) use notify::*;
 pub(in crate::ui) use print::*;
+pub(in crate::ui) use replies::*;
 pub(in crate::ui) use settings::*;
 pub(in crate::ui) use tags::*;
 
@@ -247,6 +249,8 @@ pub(super) struct State {
     /// Bouncer mode: own messages sent to the core, waiting for its echo
     /// (network, lowercase target, text, when).
     pub pending_own: std::collections::VecDeque<(NetId, String, String, Instant)>,
+    /// Buffers that `/whois` and `/names` replies go to.
+    pub replies: replies::Replies,
     /// Bouncer mode: queries the user closed (buffer key -> core time of the
     /// last line shown), so a re-attach doesn't bring them back with old
     /// history. A newer message still reopens them.

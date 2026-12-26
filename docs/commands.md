@@ -15,16 +15,16 @@ Type `/help` in the app for the list. Anything not recognized as a built-in or s
 | `/ctcp <nick> <cmd> [args]` | CTCP request (VERSION, PING, TIME…) |
 | `/nick <newnick>` | Change nickname |
 | `/away [message]`, `/back` | Set or clear away status |
-| `/topic [text]` | Show or set the topic |
+| `/topic [#chan] [text]` | Show or set the topic (another channel's is shown in the current buffer) |
 | `/mode [target] <modes>`, `/umode <modes>` | Channel / user modes |
 | `/op /deop /voice /devoice /hop /dehop <nicks…>` | Change member status |
 | `/kick <nick> [reason]` (`/k`), `/ban <nick\|mask>`, `/unban <mask>`, `/kickban <nick> [reason]` (`/kb`) | Moderation |
 | `/invite <nick> [#chan]` | Invite someone |
-| `/whois <nick>` (`/wi`), `/whowas <nick>`, `/who <mask>` | Look someone up |
-| `/names [#chan]` | List members |
+| `/whois <nick>` (`/wi`), `/whowas <nick>`, `/who <mask>` | Look someone up (the reply is shown in the buffer you typed it in) |
+| `/names [#chan]` | List a channel's members, with their status prefixes (also of channels you're not in) |
 | `/list [args]` | Channel browser (filter, sort by users, double-click to join) |
 | `/find [text]` (`/search`), `/lastlog <text>` | Search the buffer / print matching lines |
-| `/urls` (`/links`) | Links in the current buffer |
+| `/urls` | Links posted in the current buffer |
 | `/allread` | Mark all buffers as read |
 | `/buffer notify [all\|highlights\|mute]`, `/mute`, `/unmute` | Per-buffer notification level |
 | `/filter [on\|off\|default]` | Smart join/part filter for this buffer |
@@ -32,6 +32,16 @@ Type `/help` in the app for the list. Anything not recognized as a built-in or s
 | `/notify [list\|add\|del] [nick…]` | This network's notify list (MONITOR, ISON fallback); `/notify nick` adds |
 | `/ignore [mask]`, `/unignore <mask>` | Manage the ignore list |
 | `/quit [reason]` | Quit IRC |
+| `/links [mask]` | The network's servers (IRC `LINKS`) |
+| `/motd [server]`, `/lusers` | Message of the day / user counts (shown in the status buffer) |
+| `/time [server]`, `/version [server]`, `/admin [server]`, `/info [server]` | Ask the server its time, software version, administrator, software info |
+| `/stats <letter> [server]`, `/map` | Server statistics (`u` uptime, `o` operators…) / the network's server tree |
+| `/knock <#chan> [message]` | Ask to be let into an invite-only channel |
+| `/setname <real name>` | Change your real name (servers with the `setname` capability) |
+| `/ison <nick…>`, `/userhost <nick…>` | Which nicks are online / their user@host (up to 5) |
+| `/monitor <+\|-> <nick,…>`, `/monitor L\|S\|C` | Raw MONITOR list (prefer `/notify`, which zchat restores on reconnect) |
+| `/silence [+mask\|-mask]`, `/accept [nick\|-nick,…]` | Server-side ignore list / who may message you while you're `+g` (caller ID) |
+| `/oper <name> <password>`, `/kill <nick> [reason]`, `/wallops <text>` | IRC operator commands |
 | `/raw <line>` (`/quote`) | Send a raw IRC line |
 | `/close`, `/clear` | Close / clear the current buffer |
 | `/buffer <n\|name>` (`/buf`), `/buffer move <n>` | Jump to a buffer / move the current one |

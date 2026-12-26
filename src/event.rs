@@ -233,6 +233,11 @@ pub enum AppEvent {
     Topic {
         channel: String,
         topic: String,
+        /// Who changed it (a live TOPIC); `None` for the topic sent on join
+        /// or asked for (332). Absent from older cores; older clients ignore
+        /// it, so it needs no protocol revision.
+        #[serde(default)]
+        by: Option<String>,
     },
     Names {
         channel: String,
@@ -387,6 +392,13 @@ impl EventTx {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn topic_from_an_older_core_has_no_setter() {
+        let ev: AppEvent =
+            serde_json::from_str(r##"{"Topic":{"channel":"#c","topic":"t"}}"##).unwrap();
+        assert!(matches!(ev, AppEvent::Topic { by: None, .. }));
+    }
 
     #[test]
     fn rotate_walks_the_server_list_and_wraps() {

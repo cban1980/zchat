@@ -150,10 +150,18 @@ impl NetTrack {
                     members::rename(&syms, &mut c.users, old, new);
                 }
             }
-            AppEvent::Topic { channel, topic } => self.chan(channel).topic = topic.clone(),
+            // Replies about channels we're not in (/topic #other, /names
+            // #other) must not add them to the channel list.
+            AppEvent::Topic { channel, topic, .. } => {
+                if let Some(c) = self.chans.get_mut(&channel.to_lowercase()) {
+                    c.topic = topic.clone();
+                }
+            }
             AppEvent::Names { channel, names } => {
                 let syms = self.info.isupport.prefix_symbols();
-                members::add_names(&syms, &mut self.chan(channel).users, names);
+                if let Some(c) = self.chans.get_mut(&channel.to_lowercase()) {
+                    members::add_names(&syms, &mut c.users, names);
+                }
             }
             AppEvent::Mode { target, modes, .. } if self.info.isupport.is_channel(target) => {
                 let isup = self.info.isupport.clone();
@@ -200,6 +208,16 @@ mod tests {
         t.apply(&AppEvent::Netsplit {
             servers: "a b".into(),
             nicks: vec!["eve".into()],
+        });
+        // Replies about a channel we're not in don't add it.
+        t.apply(&AppEvent::Topic {
+            channel: "#other".into(),
+            topic: "x".into(),
+            by: None,
+        });
+        t.apply(&AppEvent::Names {
+            channel: "#other".into(),
+            names: vec!["zed".into()],
         });
         assert_eq!(t.my_prefix("#RUST"), "~");
         let s = t.snapshot();
