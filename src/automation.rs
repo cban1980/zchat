@@ -276,7 +276,12 @@ mod tests {
             ignore: vec!["account:spammer".into(), "troll!*@*".into()],
             ..Behavior::default()
         };
-        assert!(is_ignored_acct(&bh, "anyone", "anyone!u@h", Some("Spammer")));
+        assert!(is_ignored_acct(
+            &bh,
+            "anyone",
+            "anyone!u@h",
+            Some("Spammer")
+        ));
         assert!(!is_ignored_acct(&bh, "spammer", "spammer!u@h", None));
         assert!(is_ignored(&bh, "troll", "troll!x@y"));
         assert!(!is_ignored_acct(&bh, "bob", "bob!u@h", Some("bob")));
