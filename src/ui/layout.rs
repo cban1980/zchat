@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use gtk::glib;
 use gtk::prelude::*;
 
-use super::window::{bkey, BufKind, Buffer, Shared, State, GLOBAL, STATUS};
+use super::window::{bkey, fold, member_prefix, BufKind, Buffer, Shared, State, GLOBAL, STATUS};
 use crate::config::{BufGrouping, BufSort, Side, UiStyle};
 
 /// Replace `${var}` placeholders. Unknown vars become "".
@@ -488,8 +488,8 @@ pub(super) fn render_rows(state: &Shared) {
         let my_prefix = st
             .nets
             .get(&b.net)
-            .and_then(|n| b.users.get(&n.nick.to_lowercase()))
-            .map(|u| crate::irc::members::prefix(u).to_string())
+            .and_then(|n| b.users.get(&fold(b.net, &n.nick)))
+            .map(|u| member_prefix(b.net, u).to_string())
             .unwrap_or_default();
         let colors = super::theme::colors();
         let name_markup = match (b.kind, level_color(&st, b)) {

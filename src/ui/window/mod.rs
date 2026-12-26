@@ -280,9 +280,89 @@ pub(super) type Shared = Rc<RefCell<State>>;
 
 pub(super) type Engine = Rc<RefCell<Option<ScriptEngine>>>;
 
-/// Buffer key: "<net>:<lowercased name>".
+/// Buffer key: "<net>:<name folded per the network's CASEMAPPING>".
 pub(super) fn bkey(net: NetId, name: &str) -> String {
-    format!("{net}:{}", name.to_lowercase())
+    format!("{net}:{}", fold(net, name))
+}
+
+thread_local! {
+    /// The last ISUPPORT seen per network. Unlike `NetState::info` it is
+    /// kept across disconnects, so buffer and member keys (folded per its
+    /// CASEMAPPING) stay stable while offline.
+    static NET_ISUPPORT: RefCell<HashMap<NetId, Rc<crate::irc::Isupport>>> =
+        RefCell::new(HashMap::new());
+    static DEFAULT_ISUPPORT: Rc<crate::irc::Isupport> = Rc::default();
+}
+
+/// The server's ISUPPORT for `net` as last announced (RFC defaults if
+/// it hasn't been, and for net 0).
+pub(in crate::ui) fn net_isupport(net: NetId) -> Rc<crate::irc::Isupport> {
+    NET_ISUPPORT
+        .with(|m| m.borrow().get(&net).cloned())
+        .unwrap_or_else(|| DEFAULT_ISUPPORT.with(Rc::clone))
+}
+
+/// Remember `net`'s ISUPPORT. True if the casemapping changed, i.e. the
+/// network's buffers and members need re-keying (see `rekey_net`).
+pub(in crate::ui) fn set_net_isupport(net: NetId, isup: &crate::irc::Isupport) -> bool {
+    let before = net_isupport(net).casemapping.clone();
+    NET_ISUPPORT.with(|m| {
+        m.borrow_mut().insert(net, Rc::new(isup.clone()));
+    });
+    before != isup.casemapping
+}
+
+/// Fold a nick or channel name per `net`'s CASEMAPPING (map keys).
+pub(in crate::ui) fn fold(net: NetId, name: &str) -> String {
+    net_isupport(net).casefold(name)
+}
+
+/// Same nick/channel on `net` (per its CASEMAPPING)?
+pub(in crate::ui) fn same_name(net: NetId, a: &str, b: &str) -> bool {
+    let i = net_isupport(net);
+    i.casefold(a) == i.casefold(b)
+}
+
+/// Is `name` a channel on `net` (per its CHANTYPES)?
+pub(in crate::ui) fn is_chan(net: NetId, name: &str) -> bool {
+    net_isupport(net).is_channel(name)
+}
+
+/// Where a PRIVMSG/NOTICE target is shown: a STATUSMSG target (`@#chan`,
+/// sent to the channel's ops only) goes to its channel, marked "[@] ";
+/// anything else is returned as is, with no mark.
+pub(in crate::ui) fn split_target(net: NetId, target: &str) -> (String, String) {
+    let (syms, chan) = net_isupport(net).split_statusmsg(target);
+    if syms.is_empty() {
+        (target.to_string(), String::new())
+    } else {
+        (chan.to_string(), format!("[{syms}] "))
+    }
+}
+
+/// `net`'s membership prefix symbols, highest first ("~&@%+").
+pub(in crate::ui) fn prefix_syms(net: NetId) -> String {
+    net_isupport(net).prefix_symbols()
+}
+
+/// Sort rank of a member entry ("@alice") per `net`'s PREFIX: 0 = highest.
+pub(in crate::ui) fn rank(net: NetId, entry: &str) -> u8 {
+    crate::irc::members::rank(&prefix_syms(net), entry)
+}
+
+/// The nick of a member entry without its prefix ("@alice" → "alice").
+pub(in crate::ui) fn strip_prefix(net: NetId, entry: &str) -> &str {
+    crate::irc::members::strip_prefix(&prefix_syms(net), entry)
+}
+
+/// Is a member entry ("@alice") an operator or half-op per `net`'s PREFIX?
+pub(in crate::ui) fn is_op_entry(net: NetId, entry: &str) -> bool {
+    crate::irc::members::group(&net_isupport(net), entry) <= 1
+}
+
+/// The prefix of a member entry ("@alice" → "@").
+pub(in crate::ui) fn member_prefix(net: NetId, entry: &str) -> &str {
+    crate::irc::members::prefix(&prefix_syms(net), entry)
 }
 
 impl State {
@@ -339,8 +419,6 @@ pub(super) fn toast(state: &Shared, text: &str) {
     state.borrow().w.toasts.add_toast(t);
 }
 
-pub(super) use crate::irc::members::{rank, strip_prefix};
-
 pub(super) fn set_script_context(state: &Shared, eng: &ScriptEngine, net: NetId, buffer: &str) {
     let (network, nick) = {
         let st = state.borrow();
@@ -378,5 +456,39 @@ mod tests {
     fn buffer_keys_are_per_network() {
         assert_ne!(bkey(1, "#rust"), bkey(2, "#rust"));
         assert_eq!(bkey(1, "#Rust"), bkey(1, "#rust"));
+    }
+
+    #[test]
+    fn buffer_keys_follow_casemapping() {
+        // rfc1459 until the server says otherwise.
+        let net = 901;
+        assert_eq!(bkey(net, "[Nick]"), bkey(net, "{nick}"));
+        assert!(same_name(net, "a~b", "A^B"));
+        let mut i = crate::irc::Isupport::default();
+        i.apply(["CASEMAPPING=ascii", "CHANTYPES=#+", "PREFIX=(Yov)!@+"]);
+        assert!(set_net_isupport(net, &i));
+        assert!(!set_net_isupport(net, &i));
+        assert_ne!(bkey(net, "[Nick]"), bkey(net, "{nick}"));
+        assert_eq!(bkey(net, "[Nick]"), bkey(net, "[NICK]"));
+        assert!(is_chan(net, "+chan") && !is_chan(net, "&chan"));
+        assert!(!is_chan(902, "+chan") && is_chan(902, "&chan"));
+        assert_eq!(rank(net, "!x"), 0);
+        assert_eq!(strip_prefix(net, "!@x"), "x");
+        assert_eq!(member_prefix(net, "~x"), "");
+    }
+
+    #[test]
+    fn statusmsg_targets_go_to_the_channel() {
+        let net = 903;
+        let mut i = crate::irc::Isupport::default();
+        i.apply(["STATUSMSG=@+", "CHANTYPES=#"]);
+        set_net_isupport(net, &i);
+        assert_eq!(split_target(net, "@#chan"), ("#chan".into(), "[@] ".into()));
+        assert_eq!(split_target(net, "+#chan"), ("#chan".into(), "[+] ".into()));
+        assert_eq!(split_target(net, "#chan"), ("#chan".into(), String::new()));
+        assert_eq!(split_target(net, "bob"), ("bob".into(), String::new()));
+        assert!(!is_chan(net, "+chan"));
+        // Before ISUPPORT: nothing is a STATUSMSG target.
+        assert_eq!(split_target(904, "@#chan").1, "");
     }
 }

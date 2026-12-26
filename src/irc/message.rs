@@ -150,6 +150,18 @@ pub fn is_channel(target: &str) -> bool {
     target.starts_with(['#', '&', '+', '!'])
 }
 
+/// The channel a PRIVMSG/NOTICE target is for, for code without the
+/// server's ISUPPORT at hand: `#chan`, and STATUSMSG targets like `@#chan`
+/// / `+#chan` → `#chan`. None for a private message. See
+/// [`super::isupport::Isupport::target_channel`] for the exact version.
+pub fn message_channel(target: &str) -> Option<&str> {
+    let rest = target.trim_start_matches(['~', '&', '@', '%', '+', '!']);
+    if rest.len() < target.len() && rest.starts_with('#') {
+        return Some(rest);
+    }
+    is_channel(target).then_some(target)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,5 +232,9 @@ mod tests {
     fn channel_detection() {
         assert!(is_channel("#rust"));
         assert!(!is_channel("alice"));
+        assert_eq!(message_channel("@#rust"), Some("#rust"));
+        assert_eq!(message_channel("+#rust"), Some("#rust"));
+        assert_eq!(message_channel("&local"), Some("&local"));
+        assert_eq!(message_channel("alice"), None);
     }
 }

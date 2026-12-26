@@ -150,7 +150,9 @@ pub fn mask_secrets(target: &str, text: &str) -> Option<String> {
 /// (buffer, text) for a chat log line, or None for events not logged.
 pub fn log_line(ev: &AppEvent, me: &str) -> Option<(String, String)> {
     let chan_or = |target: &str, from: &str| {
-        if crate::irc::is_channel(target) || from.eq_ignore_ascii_case(me) {
+        if let Some(chan) = crate::irc::message::message_channel(target) {
+            chan.to_string()
+        } else if from.eq_ignore_ascii_case(me) {
             target.to_string()
         } else {
             from.to_string()

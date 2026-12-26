@@ -63,39 +63,57 @@ impl NetTrack {
     /// Our own prefix in `channel` ("@", "+", "" …).
     pub fn my_prefix(&self, channel: &str) -> String {
         self.chans
-            .get(&channel.to_lowercase())
-            .and_then(|c| c.users.get(&self.nick.to_lowercase()))
+            .get(&self.fold(channel))
+            .and_then(|c| c.users.get(&self.fold(&self.nick)))
             .map(|u| self.prefix_of(u).to_string())
             .unwrap_or_default()
     }
 
+    /// A nick or channel folded per the network's CASEMAPPING.
+    fn fold(&self, s: &str) -> String {
+        self.info.isupport.casefold(s)
+    }
+
     fn chan(&mut self, name: &str) -> &mut Chan {
+        let k = self.fold(name);
         // Bound growth from events about channels we're not in.
-        if self.chans.len() >= MAX_CHANS && !self.chans.contains_key(&name.to_lowercase()) {
+        if self.chans.len() >= MAX_CHANS && !self.chans.contains_key(&k) {
             self.chans.retain(|_, c| c.joined);
         }
-        self.chans
-            .entry(name.to_lowercase())
-            .or_insert_with(|| Chan {
-                name: name.to_string(),
-                ..Chan::default()
-            })
+        self.chans.entry(k).or_insert_with(|| Chan {
+            name: name.to_string(),
+            ..Chan::default()
+        })
     }
 
     pub fn is_me(&self, nick: &str) -> bool {
-        nick.eq_ignore_ascii_case(&self.nick)
+        self.fold(nick) == self.fold(&self.nick)
     }
 
     fn remove_everywhere(&mut self, nick: &str) {
-        let k = nick.to_lowercase();
+        let k = self.fold(nick);
         for c in self.chans.values_mut() {
             c.users.remove(&k);
         }
     }
 
+    /// Re-key channels and members after the casemapping changed.
+    fn refold(&mut self) {
+        let isup = self.info.isupport.clone();
+        let old = std::mem::take(&mut self.chans);
+        for (_, mut c) in old {
+            members::refold(&isup, &mut c.users);
+            self.chans.insert(isup.casefold(&c.name), c);
+        }
+    }
+
     /// Update the tracked state from an event of this network.
     pub fn apply(&mut self, ev: &AppEvent) {
+        let before = self.info.isupport.casemapping.clone();
         self.info.apply(ev);
+        if self.info.isupport.casemapping != before {
+            self.refold();
+        }
         match ev {
             AppEvent::Connected { .. } => self.connected = true,
             AppEvent::Registered { nick, .. } => {
@@ -116,23 +134,27 @@ impl NetTrack {
                     c.joined = true;
                     c.users.clear();
                 }
-                c.users.insert(who.to_lowercase(), who.clone());
+                let k = self.fold(who);
+                self.chan(channel).users.insert(k, who.clone());
             }
             AppEvent::Part { who, channel, .. } => {
                 if self.is_me(who) {
-                    self.chans.remove(&channel.to_lowercase());
+                    let k = self.fold(channel);
+                    self.chans.remove(&k);
                 } else {
-                    self.chan(channel).users.remove(&who.to_lowercase());
+                    let k = self.fold(who);
+                    self.chan(channel).users.remove(&k);
                 }
             }
             AppEvent::Kick { channel, who, .. } => {
                 let me = self.is_me(who);
+                let k = self.fold(who);
                 let c = self.chan(channel);
                 if me {
                     c.joined = false;
                     c.users.clear();
                 } else {
-                    c.users.remove(&who.to_lowercase());
+                    c.users.remove(&k);
                 }
             }
             AppEvent::Quit { who, .. } => self.remove_everywhere(who),
@@ -145,22 +167,24 @@ impl NetTrack {
                 if self.is_me(old) {
                     self.nick = new.clone();
                 }
-                let syms = self.info.isupport.prefix_symbols();
+                let isup = &self.info.isupport;
                 for c in self.chans.values_mut() {
-                    members::rename(&syms, &mut c.users, old, new);
+                    members::rename(isup, &mut c.users, old, new);
                 }
             }
             // Replies about channels we're not in (/topic #other, /names
             // #other) must not add them to the channel list.
             AppEvent::Topic { channel, topic, .. } => {
-                if let Some(c) = self.chans.get_mut(&channel.to_lowercase()) {
+                let k = self.fold(channel);
+                if let Some(c) = self.chans.get_mut(&k) {
                     c.topic = topic.clone();
                 }
             }
             AppEvent::Names { channel, names } => {
-                let syms = self.info.isupport.prefix_symbols();
-                if let Some(c) = self.chans.get_mut(&channel.to_lowercase()) {
-                    members::add_names(&syms, &mut c.users, names);
+                let isup = self.info.isupport.clone();
+                let k = self.fold(channel);
+                if let Some(c) = self.chans.get_mut(&k) {
+                    members::add_names(&isup, &mut c.users, names);
                 }
             }
             AppEvent::Mode { target, modes, .. } if self.info.isupport.is_channel(target) => {

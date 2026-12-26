@@ -4,7 +4,6 @@ use gtk::glib;
 
 use crate::automation::is_ignored;
 use crate::event::{AppEvent, ClientCommand, NetId};
-use crate::irc::is_channel;
 
 use super::*;
 
@@ -22,22 +21,23 @@ pub(super) fn echo_own(state: &Shared, net: NetId, ev: &AppEvent) -> bool {
         // A CTCP request or reply we sent to ourselves comes back from the
         // server: it is a real one, answered/shown as from anyone else.
         let ctcp = text.starts_with('\x01') && !text.starts_with("\x01ACTION ");
-        if ctcp && target.eq_ignore_ascii_case(&me) {
+        if ctcp && same_name(net, target, &me) {
             return false;
         }
-        if net != GLOBAL && !from.is_empty() && from.eq_ignore_ascii_case(&me) {
+        if net != GLOBAL && !from.is_empty() && same_name(net, from, &me) {
+            let (buf, mark) = split_target(net, target);
             // The core's echo of a line we printed when we sent it: it only
             // tells that buffer how far the core has got.
             let mut st = state.borrow_mut();
             if let Some(ts) = st.live_ts {
-                let t = target.to_lowercase();
+                let t = fold(net, target);
                 let at = st
                     .pending_own
                     .iter()
                     .position(|e| e.0 == net && e.1 == t && e.2 == *text);
                 if let Some(at) = at {
                     st.pending_own.remove(at);
-                    if let Some(b) = st.buffer_mut(net, target) {
+                    if let Some(b) = st.buffer_mut(net, &buf) {
                         b.wm.note(ts);
                     }
                     return true;
@@ -52,10 +52,11 @@ pub(super) fn echo_own(state: &Shared, net: NetId, ev: &AppEvent) -> bool {
                 Some(act) => print(
                     state,
                     net,
-                    target,
+                    &buf,
                     &[
                         Part::T("✱", "action"),
                         Part::Tab,
+                        Part::T(&mark, "notice"),
                         Part::Nick(from),
                         Part::T(" ", ""),
                         Part::Body(act, "action"),
@@ -65,7 +66,7 @@ pub(super) fn echo_own(state: &Shared, net: NetId, ev: &AppEvent) -> bool {
                 None if notice => print(
                     state,
                     net,
-                    target,
+                    &buf,
                     &[
                         Part::T(&format!("→ -{target}-"), "notice"),
                         Part::Tab,
@@ -76,8 +77,13 @@ pub(super) fn echo_own(state: &Shared, net: NetId, ev: &AppEvent) -> bool {
                 None => print(
                     state,
                     net,
-                    target,
-                    &[Part::Nick(from), Part::Tab, Part::Body(text, "self")],
+                    &buf,
+                    &[
+                        Part::Nick(from),
+                        Part::Tab,
+                        Part::T(&mark, "notice"),
+                        Part::Body(text, "self"),
+                    ],
                     false,
                 ),
             }
@@ -108,15 +114,17 @@ pub(super) fn privmsg(cx: &Cx, ev: AppEvent) {
     };
     if let Some((_, uh)) = mask.split_once('!') {
         if let Some(ns) = state.borrow_mut().nets.get_mut(&net) {
-            ns.hosts.insert(from.to_lowercase(), uh.to_string());
+            ns.hosts.insert(fold(net, &from), uh.to_string());
         }
     }
     if is_ignored(bh, &from, &mask) {
         return;
     }
-    let private = !is_channel(&target);
+    // "@#chan" (STATUSMSG): to the channel's ops only; shown in the channel.
+    let (chan, mark) = split_target(net, &target);
+    let private = !is_chan(net, &chan);
     let buf = if !private {
-        target.clone()
+        chan
     } else if bh.open_query_on_privmsg && crate::ui::activity::may_open_query(state, net, &from) {
         from.clone()
     } else {
@@ -143,6 +151,7 @@ pub(super) fn privmsg(cx: &Cx, ev: AppEvent) {
                     &[
                         Part::T("✱", "action"),
                         Part::Tab,
+                        Part::T(&mark, "notice"),
                         Part::Nick(&from),
                         Part::T(" ", ""),
                         Part::Body(rest, "action"),
@@ -211,7 +220,12 @@ pub(super) fn privmsg(cx: &Cx, ev: AppEvent) {
         state,
         net,
         &buf,
-        &[Part::Nick(&from), Part::Tab, Part::Body(&text, "")],
+        &[
+            Part::Nick(&from),
+            Part::Tab,
+            Part::T(&mark, "notice"),
+            Part::Body(&text, ""),
+        ],
         hl,
     );
     if hl || private {
@@ -258,8 +272,9 @@ pub(super) fn notice(cx: &Cx, ev: AppEvent) {
         return;
     }
     let server_notice = from.is_empty() || from.contains('.');
-    let buf = if is_channel(&target) {
-        target.clone()
+    let (chan, mark) = split_target(net, &target);
+    let buf = if is_chan(net, &chan) {
+        chan
     } else if server_notice && bh.server_notices_to_status {
         STATUS.to_string()
     } else {
@@ -274,7 +289,12 @@ pub(super) fn notice(cx: &Cx, ev: AppEvent) {
         state,
         net,
         &buf,
-        &[Part::T(&who, "notice"), Part::Tab, Part::Body(&text, "")],
+        &[
+            Part::T(&who, "notice"),
+            Part::Tab,
+            Part::T(&mark, "notice"),
+            Part::Body(&text, ""),
+        ],
         false,
     );
 }

@@ -22,10 +22,10 @@ pub(super) fn join(cx: &Cx, ev: AppEvent) {
     ensure_buffer(state, net, &channel, BufKind::Channel);
     if let Some((_, uh)) = mask.split_once('!') {
         if let Some(ns) = state.borrow_mut().nets.get_mut(&net) {
-            ns.hosts.insert(who.to_lowercase(), uh.to_string());
+            ns.hosts.insert(fold(net, &who), uh.to_string());
         }
     }
-    let mine = who.eq_ignore_ascii_case(me);
+    let mine = same_name(net, &who, me);
     if mine && !replaying {
         // Ask for channel modes (RPL_CHANNELMODEIS 324) for the status bar.
         quiet_query(state, net, &channel);
@@ -37,11 +37,11 @@ pub(super) fn join(cx: &Cx, ev: AppEvent) {
             let st = state.borrow();
             let my = st
                 .buffer(net, &channel)
-                .and_then(|b| b.users.get(&me.to_lowercase()).cloned())
+                .and_then(|b| b.users.get(&fold(net, me)).cloned())
                 .unwrap_or_default();
             (
                 st.config.network(&st.net_name(net)).cloned(),
-                members::prefix(&my).to_string(),
+                member_prefix(net, &my).to_string(),
             )
         };
         if let Some(m) =
@@ -61,7 +61,7 @@ pub(super) fn join(cx: &Cx, ev: AppEvent) {
             b.joined = true;
             b.users.clear();
         }
-        b.users.insert(who.to_lowercase(), who.clone());
+        b.users.insert(fold(net, &who), who.clone());
     }
     if mine && !replaying {
         switch_to(state, net, &channel);
@@ -98,12 +98,12 @@ pub(super) fn part(cx: &Cx, ev: AppEvent) {
     else {
         return;
     };
-    if who.eq_ignore_ascii_case(me) {
+    if same_name(net, &who, me) {
         remove_buffer(state, net, &channel);
         return;
     }
     if let Some(b) = state.borrow_mut().buffer_mut(net, &channel) {
-        b.users.remove(&who.to_lowercase());
+        b.users.remove(&fold(net, &who));
     }
     forget_host_if_gone(state, net, &who);
     if !eaten && bh.show_joins_parts {
@@ -146,7 +146,7 @@ pub(super) fn kick(cx: &Cx, ev: AppEvent) {
         .filter(|r| !r.is_empty())
         .map(|r| format!(" ({r})"))
         .unwrap_or_default();
-    if who.eq_ignore_ascii_case(me) {
+    if same_name(net, &who, me) {
         if let Some(b) = state.borrow_mut().buffer_mut(net, &channel) {
             b.joined = false;
             b.users.clear();
@@ -172,7 +172,7 @@ pub(super) fn kick(cx: &Cx, ev: AppEvent) {
         );
     } else {
         if let Some(b) = state.borrow_mut().buffer_mut(net, &channel) {
-            b.users.remove(&who.to_lowercase());
+            b.users.remove(&fold(net, &who));
         }
         if !eaten {
             ev_line(state, net, &channel, "←", &format!("{by} kicked {who}{r}"));
@@ -192,7 +192,7 @@ pub(super) fn quit(cx: &Cx, ev: AppEvent) {
     let AppEvent::Quit { who, reason } = ev else {
         return;
     };
-    let k = who.to_lowercase();
+    let k = fold(net, &who);
     let chans: Vec<String> = state
         .borrow()
         .buffers
@@ -244,8 +244,8 @@ pub(super) fn nick_change(cx: &Cx, ev: AppEvent) {
     let AppEvent::NickChange { old, new } = ev else {
         return;
     };
-    let ko = old.to_lowercase();
-    if old.eq_ignore_ascii_case(me) {
+    let ko = fold(net, &old);
+    if same_name(net, &old, me) {
         if let Some(n) = state.borrow_mut().nets.get_mut(&net) {
             n.nick = new.clone();
         }
@@ -260,18 +260,18 @@ pub(super) fn nick_change(cx: &Cx, ev: AppEvent) {
         .collect();
     if let Some(ns) = state.borrow_mut().nets.get_mut(&net) {
         if let Some(h) = ns.hosts.remove(&ko) {
-            ns.hosts.insert(new.to_lowercase(), h);
+            ns.hosts.insert(fold(net, &new), h);
         }
     }
     for ch in &chans {
         if let Some(b) = state.borrow_mut().buffer_mut(net, ch) {
-            members::rename(members::DEFAULT_PREFIXES, &mut b.users, &old, &new);
+            members::rename(&net_isupport(net), &mut b.users, &old, &new);
         }
-        if !eaten && (bh.show_nick_changes || old.eq_ignore_ascii_case(me)) {
+        if !eaten && (bh.show_nick_changes || same_name(net, &old, me)) {
             let hide = crate::ui::activity::smart_filtered(&state.borrow(), net, ch, &old);
             if let Some(b) = state.borrow_mut().buffer_mut(net, ch) {
                 if let Some(t) = b.spoke.remove(&ko) {
-                    b.spoke.insert(new.to_lowercase(), t);
+                    b.spoke.insert(fold(net, &new), t);
                 }
             }
             ev_line_ex(
@@ -409,7 +409,7 @@ pub(super) fn names(cx: &Cx, ev: AppEvent) {
         return;
     }
     if let Some(b) = state.borrow_mut().buffer_mut(net, &channel) {
-        members::add_names(members::DEFAULT_PREFIXES, &mut b.users, &names);
+        members::add_names(&net_isupport(net), &mut b.users, &names);
     }
     refresh_if_current(state, net, &channel);
 }
@@ -426,7 +426,7 @@ pub(super) fn user_state(cx: &Cx, ev: AppEvent) {
     };
     if let Some(uh) = userhost {
         if let Some(ns) = state.borrow_mut().nets.get_mut(&net) {
-            ns.hosts.insert(nick.to_lowercase(), uh);
+            ns.hosts.insert(fold(net, &nick), uh);
         }
     }
     if away_changed {
@@ -445,7 +445,7 @@ pub(super) fn netsplit(cx: &Cx, ev: AppEvent) {
     let AppEvent::Netsplit { servers, nicks } = ev else {
         return;
     };
-    let keys: Vec<String> = nicks.iter().map(|n| n.to_lowercase()).collect();
+    let keys: Vec<String> = nicks.iter().map(|n| fold(net, n)).collect();
     let chans: Vec<(String, Vec<String>)> = {
         let mut st = state.borrow_mut();
         st.buffers
@@ -455,7 +455,7 @@ pub(super) fn netsplit(cx: &Cx, ev: AppEvent) {
                 let gone: Vec<String> = keys
                     .iter()
                     .filter_map(|k| b.users.remove(k))
-                    .map(|u| strip_prefix(&u).to_string())
+                    .map(|u| strip_prefix(net, &u).to_string())
                     .collect();
                 (!gone.is_empty()).then(|| (b.name.clone(), gone))
             })

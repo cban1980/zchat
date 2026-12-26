@@ -73,6 +73,10 @@ pub(in crate::ui) fn core_welcome(state: &Shared, w: crate::core::proto::Welcome
         }
     }
     for n in &w.nets {
+        // Keys of the replayed buffers follow the network's casemapping.
+        if known_isupport(n) {
+            update_net_isupport(state, n.id, &n.info.isupport);
+        }
         ensure_buffer(state, n.id, STATUS, BufKind::Status);
         if let Some(b) = state.borrow().buffer(n.id, STATUS) {
             b.label.set_text(&n.name);
@@ -104,6 +108,11 @@ pub(in crate::ui) fn core_welcome(state: &Shared, w: crate::core::proto::Welcome
     rebuild_networks_menu(state);
 }
 
+/// Has the core seen this network's ISUPPORT (it resets on disconnect)?
+fn known_isupport(n: &crate::core::proto::NetSnap) -> bool {
+    n.connected || n.info.isupport != crate::irc::Isupport::default()
+}
+
 /// Backlog replayed: apply the core's current channel state on top.
 pub(in crate::ui) fn core_replay_done(state: &Shared) {
     for b in state.borrow_mut().buffers.values_mut() {
@@ -113,6 +122,9 @@ pub(in crate::ui) fn core_replay_done(state: &Shared) {
         return;
     };
     for n in &w.nets {
+        if known_isupport(n) {
+            update_net_isupport(state, n.id, &n.info.isupport);
+        }
         {
             let mut st = state.borrow_mut();
             if let Some(ns) = st.nets.get_mut(&n.id) {
@@ -127,7 +139,7 @@ pub(in crate::ui) fn core_replay_done(state: &Shared) {
                     b.users = c
                         .users
                         .iter()
-                        .map(|u| (strip_prefix(u).to_lowercase(), u.clone()))
+                        .map(|u| (fold(n.id, strip_prefix(n.id, u)), u.clone()))
                         .collect();
                 }
             }

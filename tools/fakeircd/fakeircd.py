@@ -127,6 +127,9 @@ class Channel:
     limit: int = 0
     members: dict = field(default_factory=dict)  # lower nick -> Member
     bans: list = field(default_factory=list)  # (mask, setter, ts)
+    excepts: list = field(default_factory=list)  # +e, same shape
+    invex: list = field(default_factory=list)  # +I
+    quiets: list = field(default_factory=list)  # +q (when q is a list mode)
     op_joiner: bool = True  # the (first) joining client gets @
     history: list = field(default_factory=list)  # (ts, source, text) for CHATHISTORY
 
@@ -306,7 +309,7 @@ class Network:
     # ---- state helpers ---------------------------------------------------
 
     def add_channel(self, name, topic="", members=None, bans=None, modes="+nt", op_joiner=True,
-                    history=None, key="", limit=0):
+                    history=None, key="", limit=0, excepts=None, invex=None, quiets=None):
         ch = Channel(name=name, topic=topic, modes=modes, op_joiner=op_joiner, key=key, limit=limit)
         for m in members or []:
             if isinstance(m, str):
@@ -318,10 +321,11 @@ class Network:
             elif isinstance(m, dict):
                 m = Member(**m)
             ch.members[m.nick.lower()] = m
-        for b in bans or []:
-            if isinstance(b, str):
-                b = (b, "op!o@ops.test", int(time.time()) - 3600)
-            ch.bans.append(tuple(b))
+        for lst, items in ((ch.bans, bans), (ch.excepts, excepts), (ch.invex, invex), (ch.quiets, quiets)):
+            for b in items or []:
+                if isinstance(b, str):
+                    b = (b, "op!o@ops.test", int(time.time()) - 3600)
+                lst.append(tuple(b))
         for h in history or []:
             ch.history.append(tuple(h))
         self.channels[name.lower()] = ch
@@ -507,6 +511,13 @@ class Network:
             if m:
                 return m
         return None
+
+    def _list_mode(self, m):
+        """Is `m` a CHANMODES type A (list) mode in this network's ISUPPORT?"""
+        for tok in self.isupport:
+            if tok.startswith("CHANMODES="):
+                return m in tok.split("=", 1)[1].split(",")[0]
+        return False
 
     def _in_channel(self, ch, extra=None):
         return [c for c in self.registered_clients() if c.nick.lower() in ch.members]
@@ -915,8 +926,16 @@ class Network:
             c.num("368", ch.name, "End of channel ban list")
             return
         if p[1] in ("e", "+e", "I", "+I") and len(p) == 2:
-            code = "349" if "e" in p[1] else "347"
-            c.num(code, ch.name, "End of list")
+            exc = "e" in p[1]
+            for mask, setter, ts in (ch.excepts if exc else ch.invex):
+                c.send(f":{SERVER_NAME} {'348' if exc else '346'} {c.nick} {ch.name} {mask} {setter} {ts}")
+            c.num("349" if exc else "347", ch.name, "End of list")
+            return
+        # Quiet list (charybdis 728/729), only where q is a list mode.
+        if p[1] in ("q", "+q") and len(p) == 2 and self._list_mode("q"):
+            for mask, setter, ts in ch.quiets:
+                c.send(f":{SERVER_NAME} 728 {c.nick} {ch.name} q {mask} {setter} {ts}")
+            c.send(f":{SERVER_NAME} 729 {c.nick} {ch.name} q :End of Channel Quiet List")
             return
         me = ch.members.get(c.nick.lower())
         if not me or not any(x in me.prefix for x in "~&@%"):

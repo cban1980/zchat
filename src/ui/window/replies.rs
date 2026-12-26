@@ -21,7 +21,7 @@ pub(in crate::ui) struct Replies {
 const MAX_PENDING: usize = 64;
 
 fn key(net: NetId, name: &str) -> String {
-    format!("{net}/{}", name.to_lowercase())
+    format!("{net}/{}", super::fold(net, name))
 }
 
 /// `buffer` if it exists on `net`, else `fallback`.

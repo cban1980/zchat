@@ -14,6 +14,17 @@ zchat can be connected to several networks at the same time. The sidebar groups 
 
 `Ctrl+Shift+S` opens the **Network List**, where networks are added and edited.
 
+## Server features (ISUPPORT)
+
+zchat follows what each server announces when you connect (`RPL_ISUPPORT`, numeric 005), per network:
+
+- **CASEMAPPING:** which nicks and channels are the same. With the usual `rfc1459`, `[nick]` and `{nick}` (and `\` / `|`, `~` / `^`) are one person and share one query; with `ascii` they are two. Until the server says, `rfc1459` is assumed.
+- **CHANTYPES:** what counts as a channel (`#`, `&`, `+` …).
+- **PREFIX:** member status symbols and their order, including symbols other than `~ & @ % +`. The member list groups them as operators (`o` and above), half-ops, voiced and users.
+- **STATUSMSG:** a message to `@#chan` / `+#chan` is shown in `#chan`, marked `[@]` / `[+]`.
+- **MODES**, **TARGMAX**, **TOPICLEN**, **KICKLEN**, **AWAYLEN:** how many modes or targets go in one line, and how long topics, kick reasons and away messages may be (zchat cuts longer ones and says so).
+- **EXCEPTS**, **INVEX**, **EXTBAN**, **CHANMODES:** which lists Channel Settings shows and how `/quiet` works.
+
 ## Preset networks
 
 A new configuration starts with three networks, IRCnet first as the default:

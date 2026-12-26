@@ -1,7 +1,6 @@
 //! Channel and user modes.
 
 use crate::event::AppEvent;
-use crate::irc::is_channel;
 
 use super::*;
 
@@ -12,7 +11,7 @@ pub(super) fn mode(cx: &Cx, ev: AppEvent) {
     let AppEvent::Mode { target, by, modes } = ev else {
         return;
     };
-    if is_channel(&target) {
+    if is_chan(net, &target) {
         apply_channel_modes(state, net, &target, &modes);
         track_chan_modes(state, net, &target, &modes);
         if !eaten {
@@ -21,7 +20,7 @@ pub(super) fn mode(cx: &Cx, ev: AppEvent) {
         refresh_if_current(state, net, &target);
     } else {
         if let Some(ns) = state.borrow_mut().nets.get_mut(&net) {
-            if ns.nick.eq_ignore_ascii_case(&target) {
+            if same_name(net, &ns.nick, &target) {
                 ns.usermodes = merge_modes(&ns.usermodes, &modes);
             }
         }

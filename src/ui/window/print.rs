@@ -5,7 +5,6 @@ use gtk::{gdk, glib};
 use crate::event::NetId;
 use crate::format;
 use crate::interface::NotifyLevel;
-use crate::irc::is_channel;
 use crate::ui::theme::{self, nick_color_index};
 
 use super::*;
@@ -89,7 +88,7 @@ fn print_ex(
     if !state.borrow().buffers.contains_key(&k) {
         let kind = if buffer == STATUS {
             BufKind::Status
-        } else if is_channel(buffer) {
+        } else if is_chan(net, buffer) {
             BufKind::Channel
         } else {
             BufKind::Query
@@ -202,9 +201,9 @@ fn print_ex(
                 Part::Nick(n) => {
                     // Only the highest prefix ("@+bob" → "@bob"), as in the
                     // member list.
-                    let mut shown = match b.users.get(&n.to_lowercase()) {
+                    let mut shown = match b.users.get(&fold(net, n)) {
                         Some(e) if a.show_nick_prefix_in_messages => {
-                            let top = crate::irc::members::prefix(e).chars().next();
+                            let top = member_prefix(net, e).chars().next();
                             top.map_or_else(|| n.to_string(), |c| format!("{c}{n}"))
                         }
                         _ => n.to_string(),
@@ -221,7 +220,7 @@ fn print_ex(
                         shown = format!("<{shown}>");
                     }
                     plain.push_str(&shown);
-                    let nick_ref = lazy_tag(&text, &format!("who:{}", n.to_lowercase()), |_| {});
+                    let nick_ref = lazy_tag(&text, &format!("who:{}", fold(net, n)), |_| {});
                     if a.colored_nicks && !colors.nicks.is_empty() {
                         let idx = nick_color_index(n, colors.nicks.len());
                         let col = colors.nicks[idx].clone();
@@ -255,7 +254,7 @@ fn print_ex(
             let filtered = lazy_tag(&text, "filtered", |t| t.set_invisible(true));
             text.apply_tag(&filtered, &start, &end);
             if !nick.is_empty() {
-                let unmask = lazy_tag(&text, &format!("sf:{}", nick.to_lowercase()), |_| {});
+                let unmask = lazy_tag(&text, &format!("sf:{}", fold(net, nick)), |_| {});
                 text.apply_tag(&unmask, &start, &end);
             }
         }
