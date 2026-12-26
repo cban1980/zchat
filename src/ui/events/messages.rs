@@ -18,8 +18,14 @@ pub(super) fn echo_own(state: &Shared, net: NetId, ev: &AppEvent) -> bool {
         from, target, text, ..
     } = ev
     {
-        if net != GLOBAL && !from.is_empty() && from.eq_ignore_ascii_case(&state.borrow().nick(net))
-        {
+        let me = state.borrow().nick(net);
+        // A CTCP request or reply we sent to ourselves comes back from the
+        // server: it is a real one, answered/shown as from anyone else.
+        let ctcp = text.starts_with('\x01') && !text.starts_with("\x01ACTION ");
+        if ctcp && target.eq_ignore_ascii_case(&me) {
+            return false;
+        }
+        if net != GLOBAL && !from.is_empty() && from.eq_ignore_ascii_case(&me) {
             // The core's echo of a line we printed when we sent it: it only
             // tells that buffer how far the core has got.
             let mut st = state.borrow_mut();
@@ -175,7 +181,7 @@ pub(super) fn privmsg(cx: &Cx, ev: AppEvent) {
                 if !bh.reply_to_ctcp {
                     return note(" (replies are turned off)");
                 }
-                let reply = ctcp_reply(upper, rest, &bh.ctcp_version_reply);
+                let reply = crate::irc::ctcp::reply(upper, rest, &bh.ctcp_version_reply);
                 match reply {
                     Some(body) => {
                         send_to(
@@ -361,36 +367,6 @@ pub(super) fn monitor(cx: &Cx, ev: AppEvent) {
     }
 }
 
-/// The answer to a CTCP request (without the \x01 framing), or None for
-/// requests zchat doesn't answer.
-pub(super) fn ctcp_reply(cmd: &str, args: &str, version: &str) -> Option<String> {
-    Some(match cmd {
-        "VERSION" => {
-            let v = if version.trim().is_empty() {
-                format!("zchat {} (Rust + GTK4 + Ruby)", env!("ZCHAT_VERSION"))
-            } else {
-                version.trim().to_string()
-            };
-            format!("VERSION {v}")
-        }
-        // Echo the token back unchanged; keep it short so it can't be abused.
-        "PING" => {
-            let token: String = args.chars().filter(|c| !c.is_control()).take(64).collect();
-            if token.is_empty() {
-                "PING".into()
-            } else {
-                format!("PING {token}")
-            }
-        }
-        "TIME" => format!(
-            "TIME {}",
-            chrono::Local::now().format("%a %b %d %H:%M:%S %Y")
-        ),
-        "CLIENTINFO" => "CLIENTINFO ACTION CLIENTINFO PING TIME VERSION".into(),
-        _ => return None,
-    })
-}
-
 /// How a CTCP reply (NOTICE \x01…\x01) is shown. A PING reply carrying the
 /// microsecond timestamp `/ctcp PING` sent shows the round-trip time.
 fn ctcp_reply_text(from: &str, body: &str, now_us: i64) -> String {
@@ -421,20 +397,6 @@ mod tests {
 
     #[test]
     fn ctcp_replies() {
-        assert_eq!(ctcp_reply("PING", "123", "").as_deref(), Some("PING 123"));
-        assert_eq!(
-            ctcp_reply("VERSION", "", " custom ").as_deref(),
-            Some("VERSION custom")
-        );
-        assert!(ctcp_reply("VERSION", "", "")
-            .unwrap()
-            .starts_with("VERSION zchat "));
-        assert!(ctcp_reply("TIME", "", "").unwrap().starts_with("TIME "));
-        assert_eq!(ctcp_reply("DCC", "SEND x", ""), None);
-        assert_eq!(
-            ctcp_reply("PING", &"9".repeat(500), "").unwrap().len(),
-            5 + 64
-        );
         assert_eq!(
             ctcp_reply_text("bob", "PING 1000000", 1_250_000),
             "CTCP PING reply from bob: 0.250 s"

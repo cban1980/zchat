@@ -175,9 +175,41 @@ class TestCoreBasics(CoreTestBase):
     def test_ctcp_answered_while_detached(self):
         self.start_and_join()
         self.net.user_ctcp("alice", "zq", "VERSION")
-        self.net.wait_sent(r"^NOTICE alice :\x01VERSION zchat-core")
+        self.net.wait_sent(r"^NOTICE alice :\x01VERSION zchat \d")
         self.net.user_ctcp("alice", "zq", "PING 12345")
         self.net.wait_sent(r"^NOTICE alice :\x01PING 12345\x01")
+        self.net.user_ctcp("alice", "zq", "CLIENTINFO")
+        self.net.wait_sent(r"^NOTICE alice :\x01CLIENTINFO .*VERSION")
+        # A CTCP to ourselves (the server delivers it back) is answered too.
+        self.net.user_ctcp("zq", "zq", "VERSION")
+        self.net.wait_sent(r"^NOTICE zq :\x01VERSION zchat \d")
+
+    def test_client_ctcp_settings_are_used_while_detached(self):
+        self.start_and_join()
+        c = self.attach()
+        w = c.welcome()
+        # What a client sends on attach (and when its settings change).
+        c.cmd(0, {"CoreSync": {"identity": w["identity"], "networks": w["networks"],
+                               "behavior": {"ctcp_version_reply": "MyClient 1.0"}}})
+        wait_until(lambda: "MyClient 1.0" in self.core.config_path.read_text(), what="config rewritten")
+        c.close()
+        self.clients.remove(c)
+        time.sleep(0.5)
+        m = self.net.mark()
+        self.net.user_ctcp("alice", "zq", "VERSION")
+        self.net.wait_sent(r"^NOTICE alice :\x01VERSION MyClient 1.0\x01", since=m)
+        # Replies turned off in the client: the core stays quiet as well.
+        c = self.attach()
+        w = c.welcome()
+        c.cmd(0, {"CoreSync": {"identity": w["identity"], "networks": w["networks"],
+                               "behavior": {"reply_to_ctcp": False}}})
+        wait_until(lambda: "reply_to_ctcp = false" in self.core.config_path.read_text(), what="config rewritten")
+        c.close()
+        self.clients.remove(c)
+        time.sleep(0.5)
+        m = self.net.mark()
+        self.net.user_ctcp("alice", "zq", "VERSION")
+        self.net.assert_not_sent(r"^NOTICE alice :\x01VERSION", within=1.5, since=m)
 
     def test_protocol_mismatch_rejected(self):
         self.core.start()

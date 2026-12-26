@@ -333,6 +333,20 @@ SCENARIOS = {
         ("rb::closed", "popup-closed-pre", 1.0),
         ("rb::closed", "popup-closed", 1.0),
     ], "expect": [":ok", '"p1"', '"p1"']},
+    # CTCP requests are answered (also one we sent to ourselves, which the
+    # server delivers back); channel CTCPs are not.
+    "ctcp": {"steps": [
+        ("inject::alice!a@h PRIVMSG zq :\x01VERSION\x01", None, 0.5),
+        ("sent:^NOTICE alice :\x01VERSION zchat \\d", None, 3.0),
+        ("inject::zq!zqu@h PRIVMSG zq :\x01VERSION\x01", None, 0.5),
+        ("sent:^NOTICE zq :\x01VERSION zchat \\d", None, 3.0),
+        ("inject::alice!a@h PRIVMSG zq :\x01CLIENTINFO\x01", None, 0.5),
+        ("sent:^NOTICE alice :\x01CLIENTINFO .*VERSION", None, 3.0),
+        ("inject::alice!a@h PRIVMSG zq :\x01PING 42\x01", None, 0.5),
+        ("sent:^NOTICE alice :\x01PING 42\x01", None, 3.0),
+        ("inject::bob!b@h PRIVMSG #test :\x01VERSION\x01", None, 1.0),
+        ("/buffer status", "ctcp-status", 1.0),
+    ]},
     "chanlist": {"steps": [("/list", "channel-list", 1.5)]},
     "help": {"steps": [("/help", "help", 1.0)]},
     "statusfile": {"config": {"behavior": {"tray_icon": True}},

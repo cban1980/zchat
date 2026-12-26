@@ -1042,21 +1042,10 @@ impl Core {
             return;
         };
         let (cmd, rest) = body.split_once(' ').unwrap_or((body, ""));
-        let reply = match cmd.to_ascii_uppercase().as_str() {
-            "VERSION" => {
-                let custom = &self.config.behavior.ctcp_version_reply;
-                if custom.trim().is_empty() {
-                    format!("VERSION zchat-core {}", version())
-                } else {
-                    format!("VERSION {custom}")
-                }
-            }
-            "PING" => format!("PING {rest}"),
-            "TIME" => format!(
-                "TIME {}",
-                crate::util::format_local(now(), "%a %b %d %H:%M:%S %Y")
-            ),
-            _ => return,
+        let Some(reply) =
+            crate::irc::ctcp::reply(cmd, rest, &self.config.behavior.ctcp_version_reply)
+        else {
+            return;
         };
         if self.config.behavior.reply_to_ctcp {
             self.send_irc(

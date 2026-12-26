@@ -86,6 +86,20 @@ pub(in crate::ui) fn core_welcome(state: &Shared, w: crate::core::proto::Welcome
             }
         }
     }
+    // The client's behavior settings (CTCP replies, away on detach, nick
+    // keeping…) are what the core uses while no client is attached: bring
+    // it up to date, in case they changed while it wasn't reachable.
+    {
+        let st = state.borrow();
+        let _ = st.cmd_tx.send_blocking((
+            GLOBAL,
+            ClientCommand::CoreSync {
+                identity: w.identity.clone(),
+                networks: w.networks.clone(),
+                behavior: Some(st.config.behavior.clone()),
+            },
+        ));
+    }
     state.borrow_mut().pending_welcome = Some(w);
     rebuild_networks_menu(state);
 }
