@@ -41,7 +41,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time"
 tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "tls12", "ring"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
-sha2 = "0.10"
+sha2 = "0.11"
 # SASL SCRAM-SHA-256 (RustCrypto, same digest generation as sha2).
 hmac = "0.12"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
