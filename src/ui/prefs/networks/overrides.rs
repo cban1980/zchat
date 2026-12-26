@@ -340,6 +340,13 @@ pub(in crate::ui) fn behavior_overrides(cfg: &Cfg, idx: usize) -> adw::Preferenc
     );
     g.add(
         cfg,
+        "Server notices buffer",
+        None,
+        nbf!(idx, server_notices_buffer),
+        |c| c.behavior.server_notices_buffer,
+    );
+    g.add(
+        cfg,
         "Open query on private message",
         None,
         nbf!(idx, open_query_on_privmsg),

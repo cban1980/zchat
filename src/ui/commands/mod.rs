@@ -12,6 +12,7 @@ mod entry;
 mod messaging;
 mod moderation;
 mod network;
+pub(in crate::ui) mod oper;
 mod scripting;
 mod server;
 mod settings;
@@ -604,6 +605,135 @@ pub(super) const COMMANDS: &[Cmd] = &[
         run: server::wallops,
     },
     Cmd {
+        names: &["kline", "unkline"],
+        help: &[
+            (
+                "/kline [duration] <nick|user@host> [reason]",
+                "ban from this server (IRC operators); a nick bans *@its host; 1d, 2h30m or minutes",
+            ),
+            ("/unkline <nick|user@host>", "remove a K-line"),
+        ],
+        run: oper::ban,
+    },
+    Cmd {
+        names: &["gline", "ungline"],
+        help: &[
+            (
+                "/gline [duration] <nick|user@host> [reason]  /ungline",
+                "network-wide ban (hybrid, UnrealIRCd, InspIRCd)",
+            ),
+        ],
+        run: oper::ban,
+    },
+    Cmd {
+        names: &["zline", "unzline", "dline", "undline"],
+        help: &[
+            (
+                "/zline [duration] <nick|ip[/cidr]> [reason]  /unzline",
+                "IP ban; sent as DLINE on Solanum/charybdis/hybrid, ZLINE on Unreal/InspIRCd (also /dline /undline)",
+            ),
+        ],
+        run: oper::ban,
+    },
+    Cmd {
+        names: &["shun", "unshun"],
+        help: &[
+            (
+                "/shun [duration] <nick|user@host> [reason]  /unshun",
+                "let a user stay but do nothing (UnrealIRCd, InspIRCd)",
+            ),
+        ],
+        run: oper::ban,
+    },
+    Cmd {
+        names: &["testline", "testmask"],
+        help: &[(
+            "/testline <mask>  /testmask <mask>",
+            "which ban matches a mask / how many users match it (Solanum, charybdis)",
+        )],
+        run: oper::testline,
+    },
+    Cmd {
+        names: &["rehash"],
+        help: &[("/rehash [what]", "reload the server's configuration")],
+        run: oper::rehash,
+    },
+    Cmd {
+        names: &["squit"],
+        help: &[("/squit <server> [reason]", "unlink a server from the network")],
+        run: oper::squit,
+    },
+    Cmd {
+        names: &["sconnect"],
+        help: &[(
+            "/sconnect <server> [port] [remote]",
+            "link a server (IRC CONNECT; /connect is zchat's own)",
+        )],
+        run: oper::sconnect,
+    },
+    Cmd {
+        names: &["samode"],
+        help: &[("/samode <target> <modes> [args]", "set modes as the server")],
+        run: oper::samode,
+    },
+    Cmd {
+        names: &["sajoin"],
+        help: &[("/sajoin <nick> <#chan>  /sapart <nick> <#chan> [reason]", "force a user into / out of a channel")],
+        run: oper::sajoin,
+    },
+    Cmd {
+        names: &["sapart"],
+        help: &[],
+        run: oper::sapart,
+    },
+    Cmd {
+        names: &["sanick"],
+        help: &[("/sanick <nick> <new nick>", "change someone's nick")],
+        run: oper::sanick,
+    },
+    Cmd {
+        names: &["chghost", "chgident", "chgname"],
+        help: &[(
+            "/chghost /chgident /chgname <nick> <value>",
+            "change a user's host, ident or real name (UnrealIRCd, InspIRCd)",
+        )],
+        run: oper::chg,
+    },
+    Cmd {
+        names: &["locops", "globops", "operwall"],
+        help: &[(
+            "/locops /globops /operwall <text>",
+            "message the operators of this server / of the network",
+        )],
+        run: oper::locops,
+    },
+    Cmd {
+        names: &["trace", "etrace"],
+        help: &[("/trace [target]  /etrace [args]", "the route to a server or user / users on this server")],
+        run: oper::trace,
+    },
+    Cmd {
+        names: &["opermotd"],
+        help: &[("/opermotd", "the operators' message of the day")],
+        run: oper::opermotd,
+    },
+    Cmd {
+        names: &["die", "restart"],
+        help: &[(
+            "/die -yes [args]  /restart -yes [args]",
+            "shut down / restart the server (-yes is required)",
+        )],
+        run: oper::die,
+    },
+    Cmd {
+        names: &["snfilter"],
+        help: &[(
+            "/snfilter [list|add|del|up|down]",
+            "server notice rules: add <hide|buffer|highlight|status> [category=X] [regex=…] [target=…] [network=…]",
+        )],
+        run: oper::snfilter,
+    },
+    Cmd {
         names: &["raw", "quote"],
         help: &[
             (
@@ -930,6 +1060,15 @@ fn say(state: &Shared, engine: &Engine, ctx: &Ctx, text: &str) {
         );
         return;
     }
+    if crate::snotice::is_notice_buffer(&ctx.buffer) {
+        sys_err(
+            state,
+            ctx.net,
+            &ctx.buffer,
+            "This buffer shows server notices and can't be messaged. Use /msg, /wallops or /quote.",
+        );
+        return;
+    }
     if !connected {
         sys_err(state, ctx.net, &ctx.buffer, "Not connected.");
         return;
@@ -1091,6 +1230,37 @@ mod tests {
             "oper",
             "kill",
             "wallops",
+            "kline",
+            "unkline",
+            "gline",
+            "ungline",
+            "zline",
+            "unzline",
+            "dline",
+            "undline",
+            "shun",
+            "unshun",
+            "testline",
+            "testmask",
+            "rehash",
+            "squit",
+            "sconnect",
+            "samode",
+            "sajoin",
+            "sapart",
+            "sanick",
+            "chghost",
+            "chgident",
+            "chgname",
+            "locops",
+            "globops",
+            "operwall",
+            "trace",
+            "etrace",
+            "opermotd",
+            "die",
+            "restart",
+            "snfilter",
             "allread",
             "alias",
             "unalias",

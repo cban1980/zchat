@@ -51,6 +51,7 @@ pub(in crate::ui) fn keep_runtime_changes(
     keep!(interface.aliases);
     keep!(interface.buffers);
     keep!(behavior.ignore);
+    keep!(snotice_filters);
     new
 }
 

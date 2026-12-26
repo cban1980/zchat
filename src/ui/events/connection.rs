@@ -278,6 +278,9 @@ pub(super) fn server_text(cx: &Cx, ev: AppEvent) {
     let AppEvent::ServerText(line) = ev else {
         return;
     };
+    if let Some((from, text)) = crate::ui::snotices::wallops(&line) {
+        return crate::ui::snotices::show(state, net, &cx.bh, from, text, true, STATUS);
+    }
     print(state, net, STATUS, &[Part::T(&line, "sys")], false);
 }
 
