@@ -30,6 +30,34 @@ pub struct Isupport {
     pub nicklen: usize,
     /// Max targets per JOIN / MONITOR … (`TARGMAX=JOIN:…`), 0 = unknown/unlimited.
     pub max_join_targets: usize,
+    /// `STATUSMSG=`: prefix symbols that may precede a channel in a message
+    /// target (`PRIVMSG @#chan` reaches the channel's ops only).
+    pub statusmsg: String,
+    /// `MODES=`: mode changes with a parameter per MODE line (default 3;
+    /// 0 = unlimited).
+    pub modes: usize,
+    /// `MAXLIST=beI:100,q:50`: list modes and their shared limit.
+    pub maxlist: Vec<(String, usize)>,
+    /// `ELIST=`: LIST search extensions (`CMNTU`).
+    pub elist: String,
+    /// `EXCEPTS[=e]`: the ban exception list mode, if supported.
+    pub excepts: Option<char>,
+    /// `INVEX[=I]`: the invite exception list mode, if supported.
+    pub invex: Option<char>,
+    /// `EXTBAN=[prefix],types`: the extban prefix (None = names like
+    /// `m:mask` without one) and the supported types; None = no extbans.
+    pub extban: Option<(Option<char>, String)>,
+    /// Max lengths (`TOPICLEN=`, `KICKLEN=`, `AWAYLEN=`), 0 = unknown.
+    pub topiclen: usize,
+    pub kicklen: usize,
+    pub awaylen: usize,
+    /// `UTF8ONLY`: the server only accepts UTF-8.
+    pub utf8only: bool,
+    /// `BOT=B`: the user mode marking bots.
+    pub bot: Option<char>,
+    /// `TARGMAX=`: max targets per command (upper case), 0 = unlimited.
+    /// Commands not listed have no announced limit.
+    pub targmax: std::collections::BTreeMap<String, usize>,
 }
 
 impl Default for Isupport {
@@ -45,6 +73,19 @@ impl Default for Isupport {
             chathistory: None,
             nicklen: 0,
             max_join_targets: 0,
+            statusmsg: String::new(),
+            modes: 3,
+            maxlist: Vec::new(),
+            elist: String::new(),
+            excepts: None,
+            invex: None,
+            extban: None,
+            topiclen: 0,
+            kicklen: 0,
+            awaylen: 0,
+            utf8only: false,
+            bot: None,
+            targmax: Default::default(),
         }
     }
 }
@@ -100,13 +141,73 @@ impl Isupport {
                 "NICKLEN" | "MAXNICKLEN" => {
                     self.nicklen = if neg { 0 } else { val.parse().unwrap_or(0) }
                 }
-                "TARGMAX" if !neg => {
+                "TARGMAX" | "MAXTARGETS" if neg => {
+                    self.targmax.clear();
+                    self.max_join_targets = 0;
+                }
+                "TARGMAX" => {
+                    self.targmax.clear();
                     for kv in val.split(',') {
-                        if let Some(("JOIN", n)) = kv.split_once(':') {
-                            self.max_join_targets = n.parse().unwrap_or(0);
+                        let Some((cmd, n)) = kv.split_once(':') else {
+                            continue;
+                        };
+                        let n = n.parse().unwrap_or(0);
+                        let cmd = cmd.to_ascii_uppercase();
+                        if cmd == "JOIN" {
+                            self.max_join_targets = n;
                         }
+                        self.targmax.insert(cmd, n);
                     }
                 }
+                // Old servers: one limit for PRIVMSG/NOTICE.
+                "MAXTARGETS" => {
+                    let n = val.parse().unwrap_or(0);
+                    for cmd in ["PRIVMSG", "NOTICE"] {
+                        self.targmax.entry(cmd.into()).or_insert(n);
+                    }
+                }
+                "STATUSMSG" => self.statusmsg = if neg { String::new() } else { val.into() },
+                "MODES" => {
+                    self.modes = if neg {
+                        def.modes
+                    } else if val.is_empty() {
+                        0
+                    } else {
+                        val.parse().unwrap_or(def.modes)
+                    }
+                }
+                "MAXLIST" => {
+                    self.maxlist = if neg {
+                        Vec::new()
+                    } else {
+                        val.split(',')
+                            .filter_map(|kv| kv.split_once(':'))
+                            .filter_map(|(m, n)| Some((m.to_string(), n.parse().ok()?)))
+                            .collect()
+                    }
+                }
+                "ELIST" => {
+                    self.elist = if neg {
+                        String::new()
+                    } else {
+                        val.to_ascii_uppercase()
+                    }
+                }
+                "EXCEPTS" => self.excepts = (!neg).then(|| val.chars().next().unwrap_or('e')),
+                "INVEX" => self.invex = (!neg).then(|| val.chars().next().unwrap_or('I')),
+                "EXTBAN" => {
+                    self.extban = if neg {
+                        None
+                    } else {
+                        let (p, types) = val.split_once(',').unwrap_or(("", val));
+                        Some((p.chars().next(), types.to_string()))
+                    }
+                }
+                "TOPICLEN" => self.topiclen = if neg { 0 } else { val.parse().unwrap_or(0) },
+                "KICKLEN" => self.kicklen = if neg { 0 } else { val.parse().unwrap_or(0) },
+                "AWAYLEN" => self.awaylen = if neg { 0 } else { val.parse().unwrap_or(0) },
+                "UTF8ONLY" => self.utf8only = !neg,
+                "BOT" => self.bot = if neg { None } else { val.chars().next() },
                 _ => {}
             }
         }
@@ -120,6 +221,67 @@ impl Isupport {
             &self.chantypes
         };
         target.chars().next().is_some_and(|c| types.contains(c))
+    }
+
+    /// Split a message target into its STATUSMSG symbols and the channel:
+    /// `"@#chan"` → `("@", "#chan")`; anything else → `("", target)`.
+    pub fn split_statusmsg<'a>(&self, target: &'a str) -> (&'a str, &'a str) {
+        if self.statusmsg.is_empty() {
+            return ("", target);
+        }
+        let n = target
+            .char_indices()
+            .find(|(_, c)| !self.statusmsg.contains(*c))
+            .map_or(target.len(), |(i, _)| i);
+        let (syms, rest) = target.split_at(n);
+        if n > 0 && self.is_channel(rest) {
+            (syms, rest)
+        } else {
+            ("", target)
+        }
+    }
+
+    /// The channel a message target is for (`#chan`, `@#chan` → `#chan`),
+    /// None for a private message.
+    pub fn target_channel<'a>(&self, target: &'a str) -> Option<&'a str> {
+        let (_, chan) = self.split_statusmsg(target);
+        self.is_channel(chan).then_some(chan)
+    }
+
+    /// Mode changes with a parameter allowed per MODE line.
+    pub fn modes_per_line(&self) -> usize {
+        match self.modes {
+            0 => 12,
+            n => n.min(12),
+        }
+    }
+
+    /// Max targets per `cmd` (`PRIVMSG`, `KICK` …): None = no limit known.
+    pub fn max_targets(&self, cmd: &str) -> Option<usize> {
+        self.targmax
+            .get(&cmd.to_ascii_uppercase())
+            .copied()
+            .filter(|n| *n > 0)
+    }
+
+    /// Is `mode` a list mode (CHANMODES type A) that isn't a membership mode?
+    pub fn is_list_mode(&self, mode: char) -> bool {
+        self.chanmodes[0].contains(mode) && self.prefix_symbol(mode).is_none()
+    }
+
+    /// The MODE letter and mask that quiet `mask`: `+q mask` where `q` is a
+    /// list mode (charybdis/solanum), else an extban (`+b m:mask`, `~q:`
+    /// on UnrealIRCd). None if the server has no way to quiet someone.
+    pub fn quiet(&self, mask: &str) -> Option<(char, String)> {
+        if self.is_list_mode('q') {
+            return Some(('q', mask.to_string()));
+        }
+        let (prefix, types) = self.extban.as_ref()?;
+        let p = prefix.map(String::from).unwrap_or_default();
+        if *prefix == Some('~') && types.contains('q') {
+            return Some(('b', format!("~q:{mask}")));
+        }
+        types.contains('m').then(|| ('b', format!("{p}m:{mask}")))
     }
 
     /// The prefix symbol for a membership mode (`o` → `@`).
@@ -334,6 +496,76 @@ mod tests {
         assert_eq!(i.split_prefixes("bob"), ("", "bob"));
         assert_eq!(i.rank(Some('@')), 2);
         assert_eq!(i.rank(None), 5);
+    }
+
+    #[test]
+    fn more_tokens() {
+        let i = libera();
+        assert_eq!(i.statusmsg, "@+");
+        assert_eq!(i.modes, 4);
+        assert_eq!(i.maxlist, vec![("bqeI".to_string(), 100)]);
+        assert_eq!(i.excepts, Some('e'));
+        assert_eq!(i.invex, Some('I'));
+        assert_eq!(i.max_targets("privmsg"), Some(4));
+        assert_eq!(i.max_targets("KICK"), Some(1));
+        assert_eq!(i.max_targets("ACCEPT"), None);
+        assert_eq!(i.max_targets("WHO"), None);
+        assert_eq!(i.max_join_targets, 0);
+        let mut j = Isupport::default();
+        assert_eq!(j.modes_per_line(), 3);
+        j.apply(
+            "EXTBAN=~,qmj TOPICLEN=390 KICKLEN=255 AWAYLEN=200 UTF8ONLY BOT=B MODES              ELIST=cmntu EXCEPTS=x INVEX MAXTARGETS=3"
+                .split(' '),
+        );
+        assert_eq!(j.extban, Some((Some('~'), "qmj".to_string())));
+        assert_eq!((j.topiclen, j.kicklen, j.awaylen), (390, 255, 200));
+        assert!(j.utf8only);
+        assert_eq!(j.bot, Some('B'));
+        assert_eq!(j.modes_per_line(), 12);
+        assert_eq!(j.elist, "CMNTU");
+        assert_eq!((j.excepts, j.invex), (Some('x'), Some('I')));
+        assert_eq!(j.max_targets("NOTICE"), Some(3));
+        j.apply(["-UTF8ONLY", "-BOT", "-EXTBAN", "-MODES", "-EXCEPTS"]);
+        assert!(!j.utf8only && j.bot.is_none() && j.extban.is_none());
+        assert_eq!((j.modes, j.excepts), (3, None));
+        // Old snapshots without the new fields still load.
+        let old: Isupport = serde_json::from_str(r#"{"network":"x","nicklen":9}"#).unwrap();
+        assert_eq!(old.modes, 3);
+        assert_eq!(old.nicklen, 9);
+    }
+
+    #[test]
+    fn statusmsg_targets() {
+        let i = libera();
+        assert_eq!(i.split_statusmsg("@#chan"), ("@", "#chan"));
+        assert_eq!(i.split_statusmsg("@+#chan"), ("@+", "#chan"));
+        assert_eq!(i.split_statusmsg("#chan"), ("", "#chan"));
+        // Not a channel after the symbols: a (weird) nick, left alone.
+        assert_eq!(i.split_statusmsg("+bob"), ("", "+bob"));
+        assert_eq!(i.target_channel("+#chan"), Some("#chan"));
+        assert_eq!(i.target_channel("bob"), None);
+        // '+' is not a channel type on Libera.
+        assert!(!i.is_channel("+chan"));
+        // No STATUSMSG: nothing is stripped.
+        let d = Isupport::default();
+        assert_eq!(d.target_channel("@#chan"), None);
+    }
+
+    #[test]
+    fn quiet_masks() {
+        let i = libera();
+        assert_eq!(i.quiet("*!*@h"), Some(('q', "*!*@h".into())));
+        let mut insp = Isupport::default();
+        insp.apply(["PREFIX=(qaohv)~&@%+", "EXTBAN=,ABCMNOQRSTUcjmprsz"]);
+        // 'q' is the owner prefix here, so the mute extban is used.
+        assert_eq!(insp.quiet("*!*@h"), Some(('b', "m:*!*@h".into())));
+        let mut unreal = Isupport::default();
+        unreal.apply(["EXTBAN=~,acfjmnpqrtCGOST"]);
+        assert_eq!(unreal.quiet("n!*@*"), Some(('b', "~q:n!*@*".into())));
+        let mut sol = Isupport::default();
+        sol.apply(["EXTBAN=$,ajrxz"]);
+        assert_eq!(sol.quiet("x"), None);
+        assert_eq!(Isupport::default().quiet("x"), None);
     }
 
     #[test]
