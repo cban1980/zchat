@@ -347,11 +347,11 @@ pub(super) fn is_highlight(
     if st.act.hl_regex.is_empty() {
         return false;
     }
-    let plain = glib::GString::from(crate::format::strip(text));
-    st.act.hl_regex.iter().any(|r| {
-        r.match_(plain.as_gstr(), glib::RegexMatchFlags::empty())
-            .is_some()
-    })
+    let plain = crate::format::strip(text);
+    st.act
+        .hl_regex
+        .iter()
+        .any(|r| crate::ui::snotices::regex_is_match(r, &plain))
 }
 
 /// Play the notification sound (if enabled): `sound_file` via
