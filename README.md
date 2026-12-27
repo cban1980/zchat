@@ -49,6 +49,7 @@ To keep your nick online and your backlog while zchat is closed, set up the boun
 - [Configuration](docs/configuration.md): the config file, interface, layout, notifications, keyboard shortcuts, tray icon, menus, link handlers and channel settings
 - [Networks](docs/networks.md): preset networks, server lists, SASL and NickServ, TLS, proxies, encodings and the ident server
 - [Commands](docs/commands.md): the built-in `/commands`
+- [File transfers](docs/dcc.md): DCC send, receive and chat
 - [Theming](docs/theming.md): built-in themes, theme files and custom CSS
 - [Scripting](docs/scripting.md): writing Ruby scripts, and the API reference
 - [Bouncer](docs/bouncer-setup.md): setting up and running `zchat-core` on a server

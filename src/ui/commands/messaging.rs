@@ -95,6 +95,9 @@ pub(super) fn me(r: &Run) {
     if !matches!(kind, Some(BufKind::Channel) | Some(BufKind::Query)) {
         return sys_err(state, net, &cur, "Not a channel or query.");
     }
+    if crate::ui::dcc::is_chat_buffer(&cur) {
+        return crate::ui::dcc::chat_say(state, net, &cur, args, true);
+    }
     send_to(
         state,
         net,

@@ -23,6 +23,7 @@ pub fn build(
     ui_rx: async_channel::Receiver<NetEvent>,
 ) {
     let widgets = build_widgets(app);
+    let (dcc_tx, dcc_rx) = crate::ui::dcc::spawn(&config.dcc);
     let mut log_cfg = config.logging.clone();
     log_cfg.enabled = true; // gated per network in print()
     let state: Shared = Rc::new(RefCell::new(State {
@@ -64,7 +65,9 @@ pub fn build(
         last_tray: None,
         quiet_modes: Default::default(),
         next_order: 1,
+        dcc: crate::ui::dcc::DccState::new(dcc_tx),
     }));
+    crate::ui::dcc::pump(&state, dcc_rx);
 
     crate::ui::layout::build_panes(&state);
     crate::ui::layout::wire_controls(&state);
@@ -342,6 +345,7 @@ fn build_widgets(app: &adw::Application) -> Widgets {
     sv.append(Some("Find in Buffer…"), Some("win.find"));
     sv.append(Some("Links in Buffer…"), Some("win.urls"));
     sv.append(Some("Channel List…"), Some("win.channel-list"));
+    sv.append(Some("File Transfers…"), Some("win.file-transfers"));
     sv.append(Some("Next Activity"), Some("win.jump-activity"));
     sv.append(Some("Mark All as Read"), Some("win.mark-all-read"));
     menu.append_section(None, &sv);

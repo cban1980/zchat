@@ -133,7 +133,8 @@ fn on_input(state: &Shared, text: &str) {
         return;
     }
     let Some(b) = st.cur() else { return };
-    if !matches!(b.kind, BufKind::Channel | BufKind::Query) {
+    // DCC chats (`=nick`) have no typing notifications.
+    if !matches!(b.kind, BufKind::Channel | BufKind::Query) || b.name.starts_with('=') {
         return;
     }
     let (net, target) = (b.net, b.name.clone());

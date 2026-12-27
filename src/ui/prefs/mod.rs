@@ -99,7 +99,7 @@ fn page_name(page: &str) -> &'static str {
         "appearance" | "colors" | "theme" => "appearance",
         "interface" | "layout" | "chat" | "input" | "window" => "interface",
         "notifications" | "highlights" | "sounds" | "tray" => "notifications",
-        "behavior" | "behaviour" | "links" | "snotices" | "server-notices" => "behavior",
+        "behavior" | "behaviour" | "links" | "snotices" | "server-notices" | "dcc" => "behavior",
         "logging" | "scripts" => "logging",
         "menus" => "menus",
         _ => "general",

@@ -274,6 +274,8 @@ pub(super) struct State {
     /// Mode queries zchat sent itself ("net/target"); their replies are silent.
     pub quiet_modes: std::collections::HashSet<String>,
     pub next_order: u64,
+    /// DCC transfers and chats.
+    pub dcc: crate::ui::dcc::DccState,
 }
 
 pub(super) type Shared = Rc<RefCell<State>>;

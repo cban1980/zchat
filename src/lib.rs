@@ -5,6 +5,7 @@
 pub mod automation;
 pub mod config;
 pub mod core;
+pub mod dcc;
 pub mod event;
 pub mod format;
 pub mod interface;

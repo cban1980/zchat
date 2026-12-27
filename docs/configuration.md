@@ -12,6 +12,7 @@ zchat reads `~/.config/zchat/config.toml`. A complete default file is written on
 | `[scripting]` | `enabled`, `directory` (empty = `~/.local/share/zchat/scripts`), `autoload`, `watch` (default `true`; follow the folder: load added, reload saved, unload deleted scripts), `disabled` (script names not loaded), `backend` (`embedded` / `external`), `ruby` (external interpreter command). Script settings live in `script_settings.json` |
 | `[core]` | Bouncer mode: `enabled`, `host`, `port`, `user`, `auth` (`key` / `password`), `identity_file`, `save_password` (keyring), `remote_path`, `backlog_lines`, `ssh_args`, `setup_hint`; see [Bouncer](bouncer-setup.md#manual-and-command-line-setup) |
 | `[identd]` | Built-in ident server: `enabled` (default `true`), `port` (default `113`); see [Ident server](networks.md#ident-server) |
+| `[dcc]` | File transfers and DCC chat: `download_dir`, `auto_accept`, `auto_accept_nicks`, `auto_resume`, `ip`, `port_min`, `port_max`, `passive`, `timeout_secs`; see [DCC](dcc.md#settings) |
 | `[interface]` | Chat view, notifications, input, window and per-buffer settings; see [Interface and notifications](#interface-and-notifications) |
 | `[menus]` | Right-click menu items; see [Right-click menus](#right-click-menus) |
 | `[[networks]]` | One table per network: see [Networks](networks.md) |

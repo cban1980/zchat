@@ -1121,6 +1121,19 @@ pub struct Menus {
 }
 
 impl Menus {
+    /// A nick menu still at the pre-0.2.13 default gets the DCC entries.
+    pub fn migrate_nick_menu(&mut self) {
+        let new = Menus::default().nick;
+        let old: Vec<&MenuItem> = new
+            .iter()
+            .filter(|m| !m.command.starts_with("/dcc "))
+            .collect();
+        let same = self.nick.len() == old.len() && self.nick.iter().zip(old).all(|(a, b)| a == b);
+        if same {
+            self.nick = new;
+        }
+    }
+
     /// A link menu still at the pre-0.2.6 default gets "Open in Browser".
     pub fn migrate_url_menu(&mut self) {
         let old = [("Open Link", "/openurl %u"), ("Copy Link", "/copy %u")];
@@ -1142,6 +1155,8 @@ impl Default for Menus {
             nick: items(&[
                 ("Open Query", "/query %n"),
                 ("Whois", "/whois %n"),
+                ("Send File…", "/dcc send %n"),
+                ("DCC Chat", "/dcc chat %n"),
                 ("-", ""),
                 ("Operator/Give Op", "/op %n"),
                 ("Operator/Take Op", "/deop %n"),
@@ -1399,6 +1414,8 @@ pub struct Config {
     pub core: CoreLink,
     /// The built-in ident server.
     pub identd: Identd,
+    /// DCC file transfers and chats (client only).
+    pub dcc: Dcc,
     /// Client-only interface settings (see [`crate::interface`]).
     pub interface: crate::interface::Interface,
     /// Rules for server notices (`[[snotice_filters]]`), first match wins.
@@ -1417,6 +1434,7 @@ impl Default for Config {
             menus: Menus::default(),
             core: CoreLink::default(),
             identd: Identd::default(),
+            dcc: Dcc::default(),
             interface: Default::default(),
             networks: preset_networks(),
             snotice_filters: Vec::new(),
@@ -1439,6 +1457,69 @@ impl Default for Identd {
         Self {
             enabled: true,
             port: 113,
+        }
+    }
+}
+
+/// When zchat offers files and chats passively ("reverse DCC": the other
+/// side listens and zchat connects), which works from behind NAT.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DccPassive {
+    /// Passive when zchat has no public address to offer.
+    #[default]
+    Auto,
+    Always,
+    Never,
+}
+
+/// DCC settings. See [`crate::dcc`] and docs/dcc.md.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Dcc {
+    /// Where received files go. Empty: the XDG download directory.
+    pub download_dir: String,
+    /// Take file offers without asking (only from nicks in `auto_accept_nicks`
+    /// if that is not empty).
+    pub auto_accept: bool,
+    pub auto_accept_nicks: Vec<String>,
+    /// Continue a partly received file of the same name instead of saving
+    /// a new copy.
+    pub auto_resume: bool,
+    /// The address offered to others. Empty: found out (see docs/dcc.md).
+    pub ip: String,
+    /// Ports to listen on, e.g. 5000–5010 forwarded in the router (0–0: any).
+    pub port_min: u16,
+    pub port_max: u16,
+    pub passive: DccPassive,
+    /// How long an offer of ours waits for the other side, in seconds.
+    pub timeout_secs: u64,
+}
+
+impl Default for Dcc {
+    fn default() -> Self {
+        Self {
+            download_dir: String::new(),
+            auto_accept: false,
+            auto_accept_nicks: Vec::new(),
+            auto_resume: true,
+            ip: String::new(),
+            port_min: 0,
+            port_max: 0,
+            passive: DccPassive::Auto,
+            timeout_secs: 180,
+        }
+    }
+}
+
+impl Dcc {
+    pub fn dir(&self) -> PathBuf {
+        if self.download_dir.trim().is_empty() {
+            dirs::download_dir()
+                .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
+                .unwrap_or_else(|| PathBuf::from("."))
+        } else {
+            PathBuf::from(crate::util::expand_tilde(self.download_dir.trim()))
         }
     }
 }
@@ -1665,6 +1746,7 @@ impl Config {
                 Ok(mut cfg) => {
                     cfg.appearance.migrate_to_themes();
                     cfg.menus.migrate_url_menu();
+                    cfg.menus.migrate_nick_menu();
                     cfg
                 }
                 Err(e) => {
@@ -1945,6 +2027,19 @@ mod tests {
         let mut cfg: Config = toml::from_str(custom).unwrap();
         cfg.menus.migrate_url_menu();
         assert_eq!(cfg.menus.url.len(), 1);
+    }
+
+    #[test]
+    fn old_nick_menus_get_dcc() {
+        let mut m = Menus::default();
+        m.nick.retain(|i| !i.command.starts_with("/dcc "));
+        m.migrate_nick_menu();
+        assert_eq!(m.nick, Menus::default().nick);
+        // A changed menu is left alone.
+        let mut m = Menus::default();
+        m.nick.truncate(2);
+        m.migrate_nick_menu();
+        assert_eq!(m.nick.len(), 2);
     }
 
     #[test]

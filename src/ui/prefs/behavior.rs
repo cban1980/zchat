@@ -22,6 +22,7 @@ pub(in crate::ui) fn behavior_page(cfg: &Cfg) -> adw::PreferencesPage {
     page.add(&identd_group(cfg));
 
     page.add(&ctcp_group(cfg));
+    page.add(&dcc_group(cfg));
 
     page
 }
@@ -118,4 +119,70 @@ fn ctcp_group(cfg: &Cfg) -> adw::PreferencesGroup {
         g!(behavior.ctcp_version_reply),
     ));
     ctcp
+}
+
+fn dcc_group(cfg: &Cfg) -> adw::PreferencesGroup {
+    use crate::config::DccPassive;
+    let g = group(
+        "File Transfers (DCC)",
+        Some("Files and chats sent straight between two clients, also in bouncer mode"),
+    );
+    g.add(&path_row(
+        cfg,
+        "Download folder",
+        Some("Empty = your Downloads folder"),
+        PathKind::Folder,
+        g!(dcc.download_dir),
+    ));
+    g.add(&switch_row(
+        cfg,
+        "Accept files automatically",
+        Some("Without asking — only from the nicks below if there are any"),
+        g!(dcc.auto_accept),
+    ));
+    g.add(&list_row(
+        cfg,
+        "Accept automatically from",
+        Some("Comma-separated nicks; empty = anyone"),
+        g!(dcc.auto_accept_nicks),
+    ));
+    g.add(&switch_row(
+        cfg,
+        "Resume partial files",
+        Some("Continue a file of the same name that wasn't received in full"),
+        g!(dcc.auto_resume),
+    ));
+    g.add(&text_row(
+        cfg,
+        "Your address",
+        Some("The IP address or host name others connect to. Empty = found out; set it behind NAT"),
+        g!(dcc.ip),
+    ));
+    g.add(&spin_row(
+        cfg,
+        "First port",
+        Some("Ports to listen on, forwarded in your router (0 = any free port)"),
+        (0.0, 65535.0, 1.0),
+        g!(dcc.port_min),
+    ));
+    g.add(&spin_row(
+        cfg,
+        "Last port",
+        None,
+        (0.0, 65535.0, 1.0),
+        g!(dcc.port_max),
+    ));
+    g.add(&combo_row(
+        cfg,
+        "Passive DCC",
+        Some("Passive: the other side listens, which works when you can't be reached"),
+        &[DccPassive::Auto, DccPassive::Always, DccPassive::Never],
+        |p| match p {
+            DccPassive::Auto => "When your address is private",
+            DccPassive::Always => "Always",
+            DccPassive::Never => "Never",
+        },
+        g!(dcc.passive),
+    ));
+    g
 }

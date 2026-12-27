@@ -4,6 +4,7 @@ pub mod chan_settings;
 pub mod chanlist;
 pub mod commands;
 pub mod core_setup;
+mod dcc;
 pub mod emoji;
 mod events;
 pub mod input;

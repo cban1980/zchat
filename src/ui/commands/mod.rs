@@ -207,6 +207,11 @@ pub(super) const COMMANDS: &[Cmd] = &[
         run: messaging::ctcp,
     },
     Cmd {
+        names: &["dcc"],
+        help: crate::ui::dcc::HELP,
+        run: |r| crate::ui::dcc::command(r.state, r.ctx.net, &r.ctx.buffer, r.args),
+    },
+    Cmd {
         names: &["nick"],
         help: &[
             (
@@ -1064,6 +1069,10 @@ fn say(state: &Shared, engine: &Engine, ctx: &Ctx, text: &str) {
     // A script-owned buffer takes its own input.
     if crate::scripting::buffer_input(ctx.net, &ctx.buffer, text) {
         return;
+    }
+    // DCC chats don't go over IRC.
+    if crate::ui::dcc::is_chat_buffer(&ctx.buffer) {
+        return crate::ui::dcc::chat_say(state, ctx.net, &ctx.buffer, text, false);
     }
 
     if kind == Some(BufKind::Status) || kind.is_none() {

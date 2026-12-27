@@ -13,6 +13,7 @@ Type `/help` in the app for the list. Anything not recognized as a built-in or s
 | `/query <nick> [text]` | Open a private buffer |
 | `/me <action>` (`/action`), `/notice <target> <text>` | Action / notice |
 | `/ctcp <nick> <cmd> [args]` | CTCP request (VERSION, PING, TIME…) |
+| `/dcc [send\|get\|chat\|close\|list] …` | File transfers and DCC chat; `/dcc` alone opens the File Transfers window. See [DCC](dcc.md#commands) |
 | `/nick <newnick>` | Change nickname |
 | `/away [message]`, `/back` | Set or clear away status (cut to the server's AWAYLEN, with a note) |
 | `/topic [#chan] [text]` | Show or set the topic (another channel's is shown in the current buffer; cut to TOPICLEN, with a note) |

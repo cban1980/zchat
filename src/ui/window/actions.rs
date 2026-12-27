@@ -117,6 +117,13 @@ pub(in crate::ui) fn wire_window_actions(state: &Shared, engine: &Engine) {
         );
     }
     {
+        let state = state.clone();
+        add(
+            "file-transfers",
+            Box::new(move || crate::ui::dcc::show_window(&state)),
+        );
+    }
+    {
         // Clicking a desktop notification opens its buffer.
         let state = state.clone();
         let action = gio::SimpleAction::new("open-buffer", Some(glib::VariantTy::STRING));
