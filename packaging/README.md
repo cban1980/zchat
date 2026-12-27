@@ -61,7 +61,7 @@ plain `cargo build --release --no-default-features --bin zchat-core --target
 with binfmt runs them directly (`target/cores/zchat-core-aarch64 version`).
 
 `zchat --version` and `zchat-core version` print the same string: the Cargo
-version plus the git commit (`0.2.13 (1a2b3c4)`). Builds without `.git` can
+version plus the git commit (`0.2.14 (1a2b3c4)`). Builds without `.git` can
 set `ZCHAT_GIT_HASH`.
 
 ## Generic Linux (Makefile)
@@ -89,7 +89,7 @@ symbolic icons, README, LICENSE and the example scripts in
 
 ```sh
 cd packaging/arch
-gh release download v0.2.13 -R cban1980/zchat -p 'zchat-cores-*'   # while the repo is private
+gh release download v0.2.14 -R cban1980/zchat -p 'zchat-cores-*'   # while the repo is private
 makepkg -si
 ```
 
@@ -133,10 +133,10 @@ weekly updates of the pinned actions and of the Cargo dependencies.
 when Actions is unavailable (billing, outage) or to rehearse a release:
 
 ```sh
-tools/release/build.sh v0.2.13                 # everything, then verify
-tools/release/build.sh 0.2.13 deb arch         # some targets (cores are built first)
-tools/release/build.sh --dry-run 0.2.13        # print the commands only
-tools/release/build.sh --reuse-cores 0.2.13 suse      # keep OUT/0.2.13/work/cores
+tools/release/build.sh v0.2.14                 # everything, then verify
+tools/release/build.sh 0.2.14 deb arch         # some targets (cores are built first)
+tools/release/build.sh --dry-run 0.2.14        # print the commands only
+tools/release/build.sh --reuse-cores 0.2.14 suse      # keep OUT/0.2.14/work/cores
 ```
 
 Targets: `cores arch deb fedora suse`. Options: `--out DIR` (default

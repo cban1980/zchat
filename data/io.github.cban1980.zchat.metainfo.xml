@@ -56,6 +56,11 @@
     <content_attribute id="social-chat">intense</content_attribute>
   </content_rating>
   <releases>
+    <release version="0.2.14" date="2026-12-27">
+      <description>
+        <p>No more "Unknown command: CAP" line when connecting to servers without capability negotiation, such as DALnet.</p>
+      </description>
+    </release>
     <release version="0.2.13" date="2026-12-27">
       <description>
         <p>DCC: send and receive files with resume and passive mode for people behind a router, DCC chat, and a File Transfers window. Received files are never overwritten and arrive as .part until complete.</p>
