@@ -812,7 +812,7 @@ impl Core {
                             from: me,
                             mask: String::new(),
                             target: target.clone(),
-                            text: shown.clone(),
+                            text: shown,
                         }
                     } else {
                         AppEvent::Privmsg {

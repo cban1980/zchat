@@ -441,7 +441,7 @@ mod tests {
         assert!(i.whox);
         assert_eq!(i.nicklen, 16);
         assert!(i.is_channel("#a") && !i.is_channel("&a"));
-        let mut j = i.clone();
+        let mut j = i;
         j.apply([
             "-MONITOR",
             "-NETWORK",

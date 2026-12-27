@@ -819,6 +819,9 @@ impl Session {
                 self.sasl_done();
                 return true;
             }
+            // A server without CAP (DALnet's Bahamut, old ircds) answers our
+            // CAP LS with 421; registration already went out above.
+            "421" if p(1).eq_ignore_ascii_case("CAP") => return true,
             "908" => {
                 // "<nick> <mechs> :are available SASL mechanisms"; a 904
                 // follows. Remember the list for the fallback.
@@ -2342,6 +2345,17 @@ mod tests {
     }
 
     #[test]
+    fn server_without_cap_registers_quietly() {
+        let (mut s, mut m) = session(Network::default());
+        s.start();
+        feed(&mut s, &mut m, &[":srv 421 * CAP :Unknown command"]);
+        assert!(s.out_now.iter().any(|l| l.starts_with("NICK ")));
+        assert!(s.events.is_empty(), "no Unknown command: CAP line");
+        feed(&mut s, &mut m, &[":srv 421 me FOO :Unknown command"]);
+        assert_eq!(s.events.len(), 1, "other 421s still show");
+    }
+
+    #[test]
     fn plaintext_waits_refuses_sasl_and_upgrades_sts() {
         let mut net = Network {
             sasl: SaslMechanism::Plain,
@@ -2438,7 +2452,7 @@ mod tests {
             autojoin: vec!["#a".into(), "#k secret".into(), "#b,#c".into()],
             ..Network::default()
         };
-        let (mut s, mut m) = registered(net.clone(), "");
+        let (mut s, mut m) = registered(net, "");
         s.on_ready(&mut m);
         assert_eq!(s.out_queue, vec!["JOIN #k,#a,#b,#c secret"]);
         feed(
