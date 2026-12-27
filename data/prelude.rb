@@ -25,7 +25,7 @@ rescue LoadError
 end
 
 module Zchat
-  VERSION = "0.2.14"
+  VERSION = "0.2.15"
 
   MENU_CONTEXTS = %i[nick channel query network url text].freeze
   MODIFIERS = %i[input send display].freeze

@@ -23,7 +23,7 @@
 %{!?_metainfodir:%global _metainfodir %{_datadir}/metainfo}
 
 Name:           zchat
-Version:        0.2.14
+Version:        0.2.15
 Release:        1%{?dist}
 Summary:        XChat/HexChat-style IRC client with Ruby scripting
 License:        GPL-2.0-or-later
@@ -142,6 +142,10 @@ cargo test --release --offline --locked --no-default-features --lib
 %{_unitdir}/zchat-core@.service
 
 %changelog
+* Sun Dec 27 2026 cban1980 - 0.2.15-1
+- CTCPs and notices no longer open queries (bouncer mode)
+- Notices go to the sender's query if one is open
+
 * Sun Dec 27 2026 cban1980 - 0.2.14-1
 - No "Unknown command: CAP" line on servers without CAP (DALnet)
 

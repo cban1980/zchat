@@ -56,6 +56,11 @@
     <content_attribute id="social-chat">intense</content_attribute>
   </content_rating>
   <releases>
+    <release version="0.2.15" date="2026-12-27">
+      <description>
+        <p>CTCP requests and notices no longer open queries when attaching to the bouncer, and a notice from someone you have a query open with is shown there.</p>
+      </description>
+    </release>
     <release version="0.2.14" date="2026-12-27">
       <description>
         <p>No more "Unknown command: CAP" line when connecting to servers without capability negotiation, such as DALnet.</p>
