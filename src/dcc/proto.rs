@@ -38,17 +38,6 @@ pub enum Request {
     },
 }
 
-impl Request {
-    pub fn is_passive(&self) -> bool {
-        match self {
-            Request::Send { port, token, .. } | Request::Chat { port, token, .. } => {
-                *port == 0 && token.is_some()
-            }
-            _ => false,
-        }
-    }
-}
-
 /// Why a DCC request couldn't be parsed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ParseError {
@@ -372,12 +361,13 @@ mod tests {
                 token: None,
             }
         );
-        assert!(!r.is_passive());
         let r = parse("send \"my song.mp3\" 3232235777 0 12 77").unwrap();
-        assert!(r.is_passive());
         match r {
-            Request::Send { name, token, .. } => {
+            Request::Send {
+                name, port, token, ..
+            } => {
                 assert_eq!(name, "my song.mp3");
+                assert_eq!(port, 0);
                 assert_eq!(token.as_deref(), Some("77"));
             }
             _ => panic!(),
