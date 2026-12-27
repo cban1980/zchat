@@ -511,6 +511,55 @@ class TestSessionPersistence(CoreTestBase):
         # A channel joined by hand (not in autojoin) should be rejoined too.
         self.net.wait_sent(r"^JOIN .*#manual", since=m, timeout=5)
 
+    def test_closed_queries_stay_closed_across_clients_and_restarts(self):
+        def attached():
+            c = self.attach(backlog=500, revision=4)
+            w = c.welcome()
+            c.backlog_done()
+            texts = [ev["Privmsg"]["text"] for _, ev in c.events("Privmsg", t="Backlog")]
+            return c, w, w["nets"][0]["queries"], texts
+
+        def detach(c):
+            time.sleep(0.4)
+            c.close()
+            self.clients.remove(c)
+
+        self.start_and_join()
+        self.net.user_msg("alice", "zq", "old from alice")
+        self.net.user_msg("bob", "zq", "old from bob")
+        time.sleep(0.5)
+        c, w, queries, _ = attached()
+        self.assertEqual(w["revision"], 4)
+        self.assertEqual(sorted(queries), ["alice", "bob"])
+        nid = w["nets"][0]["id"]
+        c.cmd(nid, {"QueryClosed": {"nick": "Alice", "upto": 0}})
+        detach(c)
+        # Another client, then a restarted core: alice's query stays closed.
+        c, _, queries, texts = attached()
+        self.assertEqual(queries, ["bob"])
+        self.assertNotIn("old from alice", texts)
+        self.assertIn("old from bob", texts)
+        detach(c)
+        self.core.stop()
+        m = self.net.mark()
+        self.core.start()
+        self.net.wait_sent(r"^JOIN #test", since=m)
+        c, _, queries, _ = attached()
+        self.assertEqual(queries, ["bob"])
+        detach(c)
+        # Something new opens it, without the old lines.
+        self.net.user_msg("alice", "zq", "new from alice")
+        time.sleep(0.5)
+        c, w, queries, texts = attached()
+        self.assertEqual(sorted(queries), ["alice", "bob"])
+        self.assertIn("new from alice", texts)
+        self.assertNotIn("old from alice", texts)
+        # Opened again by hand: all of it.
+        c.cmd(w["nets"][0]["id"], {"QueryClosed": {"nick": "alice", "upto": None}})
+        detach(c)
+        _, _, _, texts = attached()
+        self.assertIn("old from alice", texts)
+
     def test_session_connect_without_autoconnect(self):
         """A network connected from the client (not autoconnect) survives a core restart."""
         self.net_extra = {"autoconnect": False}

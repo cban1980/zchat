@@ -161,6 +161,18 @@ impl Watermark {
     }
 }
 
+/// A query closed in bouncer mode.
+pub(super) struct ClosedQuery {
+    pub net: NetId,
+    /// Its name: ids can change when the core restarts.
+    pub network: String,
+    pub nick: String,
+    /// Core time up to which everything had been seen.
+    pub upto: i64,
+    /// The core has been told.
+    pub sent: bool,
+}
+
 /// Per-network connection state.
 pub(super) struct NetState {
     pub name: String,
@@ -251,10 +263,15 @@ pub(super) struct State {
     pub pending_own: std::collections::VecDeque<(NetId, String, String, Instant)>,
     /// Buffers that `/whois` and `/names` replies go to.
     pub replies: replies::Replies,
-    /// Bouncer mode: queries the user closed (buffer key -> core time of the
-    /// last line shown), so a re-attach doesn't bring them back with old
-    /// history. A newer message still reopens them.
-    pub closed_queries: std::collections::HashMap<String, i64>,
+    /// Bouncer mode: queries the user closed (by buffer key), so a re-attach
+    /// doesn't bring them back with old history. A newer message still
+    /// reopens them. The core remembers them too (from revision 4); here
+    /// they matter until it has been told.
+    pub closed_queries: std::collections::HashMap<String, ClosedQuery>,
+    /// The attached core's protocol revision; `None` while detached.
+    pub core_revision: Option<u32>,
+    /// Core time of the newest event it sent us.
+    pub core_ts: i64,
     /// During one backlog replay: whether a script handles `:backlog`
     /// (asked once per replay), and how many lines it was given.
     pub replay_scripts: Option<bool>,

@@ -51,6 +51,12 @@ pub(in crate::ui) fn core_welcome(state: &Shared, w: crate::core::proto::Welcome
     }
     {
         let mut st = state.borrow_mut();
+        st.core_revision = Some(w.revision);
+        if w.revision >= 4 {
+            // The core left out the ones it knows; it may since have been
+            // told (by another client) that one is open again.
+            st.closed_queries.retain(|_, c| !c.sent);
+        }
         st.config.identity = w.identity.clone();
         st.config.networks = w.networks.clone();
         st.next_net = w.nets.iter().map(|n| n.id + 1).max().unwrap_or(1).max(1);
@@ -77,6 +83,19 @@ pub(in crate::ui) fn core_welcome(state: &Shared, w: crate::core::proto::Welcome
         if known_isupport(n) {
             update_net_isupport(state, n.id, &n.info.isupport);
         }
+    }
+    // The networks may have other ids now than when a query was closed.
+    {
+        let mut st = state.borrow_mut();
+        st.closed_queries = std::mem::take(&mut st.closed_queries)
+            .into_values()
+            .filter_map(|mut c| {
+                c.net = w.nets.iter().find(|n| n.name == c.network)?.id;
+                Some((bkey(c.net, &c.nick), c))
+            })
+            .collect();
+    }
+    for n in &w.nets {
         ensure_buffer(state, n.id, STATUS, BufKind::Status);
         if let Some(b) = state.borrow().buffer(n.id, STATUS) {
             b.label.set_text(&n.name);
@@ -90,6 +109,7 @@ pub(in crate::ui) fn core_welcome(state: &Shared, w: crate::core::proto::Welcome
             }
         }
     }
+    send_closed_queries(state);
     // The client's behavior settings (CTCP replies, away on detach, nick
     // keeping…) are what the core uses while no client is attached: bring
     // it up to date, in case they changed while it wasn't reachable.

@@ -22,7 +22,10 @@ pub const PROTOCOL: u32 = 1;
 ///    each buffer instead of the newest `backlog` of the whole network.
 ///
 /// 3: Typing, React and Realname events; `UserState::bot`; `NetInfo::users`.
-pub const REVISION: u32 = 3;
+///
+/// 4: `Welcome::revision`; `ClientCommand::QueryClosed`: the core remembers
+///    closed queries and leaves them out of `NetSnap::queries` and the replay.
+pub const REVISION: u32 = 4;
 
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -69,6 +72,9 @@ pub enum FromCore {
 pub struct Welcome {
     pub protocol: u32,
     pub core_version: String,
+    /// The core's protocol revision; 0 from cores older than revision 4.
+    #[serde(default)]
+    pub revision: u32,
     /// The core's identity and network list (the client edits these).
     pub identity: Identity,
     pub networks: Vec<Network>,

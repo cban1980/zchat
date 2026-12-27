@@ -53,18 +53,29 @@ pub(in crate::ui) fn handle_event(state: &Shared, engine: &Engine, net: NetId, e
     // Bouncer-mode control events.
     let ev = match ev {
         AppEvent::Replay { ts, ev } => {
-            state.borrow_mut().replay_ts = Some(ts);
+            {
+                let mut st = state.borrow_mut();
+                st.replay_ts = Some(ts);
+                st.core_ts = st.core_ts.max(ts);
+            }
             handle_event(state, engine, net, *ev);
             state.borrow_mut().replay_ts = None;
             return;
         }
         AppEvent::Live { ts, ev } => {
-            state.borrow_mut().live_ts = ev.is_stored().then_some(ts);
+            {
+                let mut st = state.borrow_mut();
+                st.live_ts = ev.is_stored().then_some(ts);
+                st.core_ts = st.core_ts.max(ts);
+            }
             handle_event(state, engine, net, *ev);
             state.borrow_mut().live_ts = None;
             return;
         }
         AppEvent::CoreStatus { connected, message } => {
+            if !connected {
+                state.borrow_mut().core_revision = None;
+            }
             crate::ui::core_setup::on_status(state, connected, &message);
             if connected {
                 sys(state, GLOBAL, STATUS, &message);

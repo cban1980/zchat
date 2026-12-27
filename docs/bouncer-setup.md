@@ -127,7 +127,10 @@ then attaches to the core instead of connecting to IRC itself.
   private messages from while you were away are listed separately.
 - **Re-attaching** (after a dropped link or a bouncer restart) keeps your
   buffers, drafts and scroll position and only adds what you missed, marked
-  unread. Queries you closed stay closed unless a new message arrives.
+  unread.
+- **Closed queries** are remembered by the bouncer: they stay closed on every
+  client and after restarts, until a new message arrives or you open them
+  again with `/query`.
 - **Detaching:** close zchat, type `/detach`, or press **Detach** in
   Preferences → Bouncer. The core stays connected and,
   with `behavior.away_on_detach`, marks you away until you return.

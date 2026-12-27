@@ -78,7 +78,7 @@ fn print_ex(
         if let Some(ts) = replay {
             let skip = match st.buffers.get_mut(&k) {
                 Some(b) => b.wm.replay_seen(ts),
-                None => st.closed_queries.get(&k).is_some_and(|c| ts <= *c),
+                None => st.closed_queries.get(&k).is_some_and(|c| ts <= c.upto),
             };
             if skip {
                 return;
