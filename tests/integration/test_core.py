@@ -186,6 +186,22 @@ class TestCoreBasics(CoreTestBase):
         self.net.user_ctcp("zq", "zq", "VERSION")
         self.net.wait_sent(r"^NOTICE zq :\x01VERSION zchat \d")
 
+    def test_ctcps_are_not_kept_and_open_no_query(self):
+        self.start_and_join()
+        self.net.user_ctcp("alice", "zq", "VERSION")
+        self.net.wait_sent(r"^NOTICE alice :\x01VERSION zchat \d")
+        self.net.user_ctcp("dave", "zq", "PING 1")
+        self.net.wait_sent(r"^NOTICE dave :\x01PING 1\x01")
+        self.net.user_msg("bob", "zq", "a real message")
+        time.sleep(1.0)
+        c = self.attach(backlog=50, revision=2)
+        w = c.welcome()
+        self.assertEqual(w["nets"][0]["queries"], ["bob"])
+        c.backlog_done()
+        texts = [ev["Privmsg"]["text"] for _, ev in c.events("Privmsg", t="Backlog")]
+        self.assertIn("a real message", texts)
+        self.assertFalse([t for t in texts if t.startswith("\x01")], texts)
+
     def test_client_ctcp_settings_are_used_while_detached(self):
         self.start_and_join()
         c = self.attach()

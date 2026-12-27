@@ -43,8 +43,23 @@ pub(super) fn echo_own(state: &Shared, net: NetId, ev: &AppEvent) -> bool {
                     return true;
                 }
             }
-            drop(st);
+            // Our own CTCP (sent from another client): nothing to show,
+            // and no query to open for it.
+            if ctcp {
+                return true;
+            }
             let notice = matches!(ev, AppEvent::Notice { .. });
+            // A notice we sent to a nick goes to their query if one is
+            // open, else where /notice shows it: the current buffer.
+            let buf = if notice && !is_chan(net, &buf) && st.buffer(net, &buf).is_none() {
+                st.cur()
+                    .filter(|b| b.net == net)
+                    .map(|b| b.name.clone())
+                    .unwrap_or_else(|| STATUS.into())
+            } else {
+                buf
+            };
+            drop(st);
             match text
                 .strip_prefix("\x01ACTION ")
                 .map(|t| t.trim_end_matches('\x01'))
@@ -124,9 +139,14 @@ pub(super) fn privmsg(cx: &Cx, ev: AppEvent) {
     let (chan, mark) = split_target(net, &target);
     let private = !is_chan(net, &chan);
     crate::ui::typing::spoke(state, net, if private { &from } else { &chan }, &from);
+    // A CTCP request (VERSION, PING, DCC…) is answered or reported, never
+    // shown in a query, so it mustn't count towards opening one.
+    let request = text.starts_with('\x01') && !text.starts_with("\x01ACTION ");
     let buf = if !private {
         chan
-    } else if bh.open_query_on_privmsg && crate::ui::activity::may_open_query(state, net, &from) {
+    } else if request
+        || (bh.open_query_on_privmsg && crate::ui::activity::may_open_query(state, net, &from))
+    {
         from.clone()
     } else {
         STATUS.to_string()
@@ -289,6 +309,9 @@ pub(super) fn notice(cx: &Cx, ev: AppEvent) {
         chan
     } else if server_notice && bh.server_notices_to_status {
         STATUS.to_string()
+    } else if !server_notice && state.borrow().buffer(net, &from).is_some() {
+        // Their query if one is open; a notice never opens one.
+        from.clone()
     } else {
         cx.current_name()
     };

@@ -230,7 +230,8 @@ impl Backlog {
             file_lines,
             file: None,
         };
-        for (ts, ev) in items {
+        // Older cores stored CTCPs too: leave them out.
+        for (ts, ev) in items.into_iter().filter(|(_, ev)| storable(ev)) {
             b.add(ts, ev);
         }
         b
@@ -356,9 +357,11 @@ impl Backlog {
     }
 }
 
-/// Events worth replaying to a client that attaches later.
+/// Events worth replaying to a client that attaches later. CTCPs aren't: a
+/// VERSION request or PING reply means nothing hours later, and a stored
+/// request would make its sender look like someone we have a query with.
 fn storable(ev: &AppEvent) -> bool {
-    ev.is_stored()
+    ev.is_stored() && !ev.is_ctcp()
 }
 
 // =========================================================================
@@ -1631,6 +1634,26 @@ mod tests {
         assert_eq!(chan.len(), 1000);
         assert!(replay.windows(2).all(|w| w[0].0 <= w[1].0));
         assert_eq!(b.replay(10, 1).len(), 12);
+    }
+
+    #[test]
+    fn ctcps_are_not_kept_and_make_no_query() {
+        assert!(!storable(&pm("bob", "me", "\x01VERSION\x01", false)));
+        assert!(!storable(&pm(
+            "bob",
+            "me",
+            "\x01DCC SEND a 1 2 3\x01",
+            false
+        )));
+        let reply = AppEvent::Notice {
+            from: "bob".into(),
+            mask: "bob!b@h".into(),
+            target: "me".into(),
+            text: "\x01VERSION irssi\x01".into(),
+        };
+        assert!(!storable(&reply));
+        assert!(storable(&pm("bob", "me", "\x01ACTION waves\x01", false)));
+        assert!(storable(&pm("bob", "me", "hi", false)));
     }
 
     #[test]

@@ -361,8 +361,27 @@ SCENARIOS = {
         ("inject::alice!a@h PRIVMSG zq :\x01PING 42\x01", None, 0.5),
         ("sent:^NOTICE alice :\x01PING 42\x01", None, 3.0),
         ("inject::bob!b@h PRIVMSG #test :\x01VERSION\x01", None, 1.0),
+        # Nobody's CTCP opens a query; our own notice to a nick doesn't either.
+        ("inject::dave!d@h PRIVMSG zq :\x01TIME\x01", None, 0.5),
+        ("/notice erin hello there", None, 0.5),
+        # The same from another client of ours, or replayed by the bouncer.
+        ("/buffer #test", None, 0.3),
+        ("inject::zq!zqu@h NOTICE frank :sent from elsewhere", None, 0.5),
+        ("inject::zq!zqu@h PRIVMSG grace :\x01VERSION\x01", None, 0.5),
+        ("rb:%w[alice dave zq erin frank grace].map { |n| Zchat.find_buffer(n) }", None, 0.2),
+        ("rb:File.read(File.join(ENV['XDG_CONFIG_HOME'], '..', 'logs', 'alpha', '#test.log'))"
+         ".include?('sent from elsewhere')", None, 0.2),
+        # A notice goes to the sender's query if open, else the current buffer.
+        ("inject::heidi!h@h NOTICE zq :notice without query", None, 0.5),
+        ("/query ivan", None, 0.5),
+        ("/buffer #test", None, 0.3),
+        ("inject::ivan!i@h NOTICE zq :notice with query", None, 0.5),
+        ("rb:d = File.join(ENV['XDG_CONFIG_HOME'], '..', 'logs', 'alpha'); "
+         "t = File.read(File.join(d, '#test.log')); q = File.read(File.join(d, 'ivan.log')); "
+         "[Zchat.find_buffer('heidi'), t.include?('notice without query'), "
+         "t.include?('notice with query'), q.include?('notice with query')]", None, 0.2),
         ("/buffer status", "ctcp-status", 1.0),
-    ]},
+    ], "expect": ["[nil, nil, nil, nil, nil, nil]", "true", "[nil, true, false, true]"]},
     # Server replies in the buffer they are about (or where the user is),
     # in words: errors, /names, another channel's topic, /links, /whois.
     "irc-replies": {"steps": [
