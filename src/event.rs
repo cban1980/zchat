@@ -379,6 +379,17 @@ impl AppEvent {
         )
     }
 
+    /// A CTCP request or reply (VERSION, PING, DCC…) in a PRIVMSG or NOTICE;
+    /// ACTION (/me) is an ordinary message.
+    pub fn is_ctcp(&self) -> bool {
+        match self {
+            AppEvent::Privmsg { text, .. } | AppEvent::Notice { text, .. } => {
+                text.starts_with('\x01') && !text.starts_with("\x01ACTION ")
+            }
+            _ => false,
+        }
+    }
+
     /// The core protocol revision a client needs to understand this event
     /// (the core doesn't send newer events to older clients).
     pub fn min_revision(&self) -> u32 {
