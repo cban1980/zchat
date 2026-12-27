@@ -23,7 +23,7 @@
 %{!?_metainfodir:%global _metainfodir %{_datadir}/metainfo}
 
 Name:           zchat
-Version:        0.2.15
+Version:        0.2.16
 Release:        1%{?dist}
 Summary:        XChat/HexChat-style IRC client with Ruby scripting
 License:        GPL-2.0-or-later
@@ -142,6 +142,10 @@ cargo test --release --offline --locked --no-default-features --lib
 %{_unitdir}/zchat-core@.service
 
 %changelog
+* Sun Dec 27 2026 cban1980 - 0.2.16-1
+- Bouncer: remembers closed queries across restarts and clients
+- Bouncer: networks keep their ids when it restarts
+
 * Sun Dec 27 2026 cban1980 - 0.2.15-1
 - CTCPs and notices no longer open queries (bouncer mode)
 - Notices go to the sender's query if one is open
