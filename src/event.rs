@@ -98,6 +98,13 @@ pub enum ClientCommand {
         #[serde(default)]
         behavior: Option<crate::config::Behavior>,
     },
+    /// Bouncer mode: the user closed the query with `nick`, having seen
+    /// everything up to core time `upto` (0: up to now), or opened it again
+    /// (`None`). Only for cores of revision 4. Ignored by a local IRC core.
+    QueryClosed {
+        nick: String,
+        upto: Option<i64>,
+    },
 }
 
 impl ClientCommand {
@@ -121,7 +128,8 @@ impl ClientCommand {
             ClientCommand::Connect(_)
             | ClientCommand::Disconnect
             | ClientCommand::Monitor { .. }
-            | ClientCommand::CoreSync { .. } => None,
+            | ClientCommand::CoreSync { .. }
+            | ClientCommand::QueryClosed { .. } => None,
         }
     }
 }

@@ -226,12 +226,65 @@ pub(in crate::ui) fn close_buffer(state: &Shared, net: NetId, name: &str) {
             .get(&k)
             .filter(|b| b.kind == BufKind::Query)
             .map(|b| b.wm.last());
-        if let (true, Some(last)) = (st.remote, last) {
-            let last = if last > 0 { last } else { crate::util::now() };
-            st.closed_queries.insert(k, last);
+        if let (true, Some(last)) = (st.remote && net != GLOBAL, last) {
+            // Everything the core sent so far has been handled.
+            let upto = match last.max(st.core_ts) {
+                0 => crate::util::now(),
+                ts => ts,
+            };
+            let network = st.net_name(net);
+            st.closed_queries.insert(
+                k,
+                ClosedQuery {
+                    net,
+                    network,
+                    nick: name.to_string(),
+                    upto,
+                    sent: false,
+                },
+            );
         }
     }
+    send_closed_queries(state);
     remove_buffer(state, net, name);
+}
+
+/// Tell the core about closed queries it doesn't know of yet. While
+/// detached, or with a core too old to remember them, they wait.
+pub(in crate::ui) fn send_closed_queries(state: &Shared) {
+    let mut st = state.borrow_mut();
+    if st.core_revision.is_none_or(|r| r < 4) {
+        return;
+    }
+    let tx = st.cmd_tx.clone();
+    for c in st.closed_queries.values_mut().filter(|c| !c.sent) {
+        c.sent = true;
+        let cmd = ClientCommand::QueryClosed {
+            nick: c.nick.clone(),
+            upto: Some(c.upto),
+        };
+        let _ = tx.send_blocking((c.net, cmd));
+    }
+}
+
+/// The user (or a script) opens a query: from now on the core offers it
+/// again, with its history, even if it was closed before.
+pub(in crate::ui) fn open_query(state: &Shared, net: NetId, nick: &str) {
+    if state.borrow().buffer(net, nick).is_some() {
+        return;
+    }
+    {
+        let mut st = state.borrow_mut();
+        st.closed_queries.remove(&bkey(net, nick));
+        if st.core_revision.is_some_and(|r| r >= 4) {
+            let cmd = ClientCommand::QueryClosed {
+                nick: nick.to_string(),
+                upto: None,
+            };
+            let _ = st.cmd_tx.send_blocking((net, cmd));
+        }
+    }
+    ensure_buffer(state, net, nick, BufKind::Query);
 }
 
 pub(in crate::ui) fn remove_buffer(state: &Shared, net: NetId, name: &str) {

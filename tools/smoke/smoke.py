@@ -368,7 +368,7 @@ SCENARIOS = {
         ("/buffer #test", None, 0.3),
         ("inject::zq!zqu@h NOTICE frank :sent from elsewhere", None, 0.5),
         ("inject::zq!zqu@h PRIVMSG grace :\x01VERSION\x01", None, 0.5),
-        ("rb:%w[alice dave zq erin frank grace].map { |n| Zchat.find_buffer(n) }", None, 0.2),
+        ("rb:%w[alice dave zq erin frank grace] & Zchat.buffers.map { |b| b[:name] }", None, 0.2),
         ("rb:File.read(File.join(ENV['XDG_CONFIG_HOME'], '..', 'logs', 'alpha', '#test.log'))"
          ".include?('sent from elsewhere')", None, 0.2),
         # A notice goes to the sender's query if open, else the current buffer.
@@ -378,10 +378,33 @@ SCENARIOS = {
         ("inject::ivan!i@h NOTICE zq :notice with query", None, 0.5),
         ("rb:d = File.join(ENV['XDG_CONFIG_HOME'], '..', 'logs', 'alpha'); "
          "t = File.read(File.join(d, '#test.log')); q = File.read(File.join(d, 'ivan.log')); "
-         "[Zchat.find_buffer('heidi'), t.include?('notice without query'), "
+         "[%w[heidi ivan] & Zchat.buffers.map { |b| b[:name] }, t.include?('notice without query'), "
          "t.include?('notice with query'), q.include?('notice with query')]", None, 0.2),
         ("/buffer status", "ctcp-status", 1.0),
-    ], "expect": ["[nil, nil, nil, nil, nil, nil]", "true", "[nil, true, false, true]"]},
+    ], "expect": ["[]", "true", "[[\"ivan\"], true, false, true]"]},
+    # Bouncer mode: closed queries stay closed when zchat restarts, also
+    # when closed while the link was down
+    # and the core restarted meanwhile.
+    "bouncer-queries": {"bouncer": True, "steps": [
+        ("inject::alice!a@h PRIVMSG zq :old from alice", None, 0.3),
+        ("inject::bob!b@h PRIVMSG zq :old from bob", None, 0.5),
+        ("restart-client", None, 5.0),
+        ("rb:%w[alice bob] & Zchat.buffers.map { |b| b[:name] }", None, 0.2),
+        ("/buffer alice", None, 0.3),
+        ("/close", None, 0.5),
+        ("restart-client", None, 5.0),
+        ("rb:%w[alice bob] & Zchat.buffers.map { |b| b[:name] }", None, 0.2),
+        ("inject::alice!a@h PRIVMSG zq :new from alice", None, 0.5),
+        ("rb:%w[alice bob] & Zchat.buffers.map { |b| b[:name] }", None, 0.2),
+        ("/buffer bob", None, 0.3),
+        ("rb:Zchat.after(2) { Zchat.close_buffer('bob', network: 'alpha') }; 1", None, 0.2),
+        ("link-down", None, 3.0),
+        ("core-restart", None, 1.0),
+        ("link-up", None, 9.0),
+        ("rb:%w[alice bob] & Zchat.buffers.map { |b| b[:name] }", None, 0.2),
+        ("restart-client", None, 5.0),
+        ("rb:%w[alice bob] & Zchat.buffers.map { |b| b[:name] }", None, 0.2),
+    ], "expect": ['["alice", "bob"]', '["bob"]', '["alice", "bob"]', None, '["alice"]', '["alice"]']},
     # Server replies in the buffer they are about (or where the user is),
     # in words: errors, /names, another channel's topic, /links, /whois.
     "irc-replies": {"steps": [
@@ -400,7 +423,7 @@ SCENARIOS = {
         ("/buffer #second", None, 0.3),
         ("/whois alice", None, 0.8),
         ("/buffer #test", "irc-replies", 1.2),
-        ("rb:[Zchat.find_buffer('#elsewhere'), Zchat.find_buffer('#nowhere'), Zchat.find_buffer('#locked')]",
+        ("rb:%w[#elsewhere #nowhere #locked] & Zchat.buffers.map { |b| b[:name] }",
          None, 0.2),
         ("rb:l = File.read(File.join(ENV['XDG_CONFIG_HOME'], '..', 'logs', 'alpha', '#test.log')); "
          "{e404: 'Cannot send to #test:', e475: '/join #locked <key>', names: 'Names #second (', "
@@ -412,7 +435,7 @@ SCENARIOS = {
          "{e482: \"#second: you're not a channel operator\", whois: '[alice]', "
          "end: '[alice] End of WHOIS'}.reject { |_, v| l.include?(v) }.keys", None, 0.2),
         ("/buffer 2", "irc-replies-status", 1.0),
-    ], "expect": ["[nil, nil, nil]", "[]", "[]"]},
+    ], "expect": ["[]", "[]", "[]"]},
     # STATUSMSG: a message to @#test is shown in #test (marked [@]), not
     # as a query with the sender or a "@#test" buffer.
     "statusmsg": {"steps": [
@@ -898,7 +921,14 @@ class Runner:
         beta = irc.add_network("beta", [(beta_host, 0, False)], channels=CHANNELS_B)
         irc.start()
         identd_port = free_port()
-        cfg = zchat_config(sb, alpha.ports[0], beta.ports[0], beta_host, sc.get("config", {}), identd_port)
+        over = dict(sc.get("config", {}))
+        cfg = zchat_config(sb, alpha.ports[0], beta.ports[0], beta_host, over, identd_port)
+        bouncer = sc.get("bouncer", False)
+        if bouncer:  # the core gets the networks; the client attaches to it
+            (sb / "config" / "zchat-core").mkdir()
+            (sb / "config" / "zchat-core" / "config.toml").write_text(cfg)
+            over["core"] = {"enabled": True, "host": "smoke.invalid", **over.get("core", {})}
+            cfg = zchat_config(sb, alpha.ports[0], beta.ports[0], beta_host, over, 0)
         (sb / "config" / "zchat" / "config.toml").write_text(cfg)
 
         env = dict(os.environ)
@@ -912,6 +942,27 @@ class Runner:
             "GDK_BACKEND": "broadway", "BROADWAY_DISPLAY": f":{disp}",
             "RUST_LOG": "info", "RUST_BACKTRACE": "1", "G_MESSAGES_DEBUG": "",
         })
+        core_bin = self.binary.with_name("zchat-core")
+        if bouncer:
+            # A stand-in ssh: "logs in" by running the sandbox's own core.
+            (sb / "bin").mkdir()
+            (sb / "bin" / "ssh").write_text(f'#!/bin/sh\n[ -e "{sb / "nolink"}" ] && exit 255\n'
+                                           f'exec "{core_bin}" attach\n')
+            (sb / "bin" / "ssh").chmod(0o755)
+            env["PATH"] = f"{sb / 'bin'}:{env['PATH']}"
+
+
+        def start_core():
+            with open(self.out / f"{name}.core.log", "ab") as f:
+                p = subprocess.Popen([str(core_bin), "serve"], env=env, stdin=subprocess.DEVNULL,
+                                     stdout=f, stderr=f, start_new_session=True)
+            for _ in range(100):
+                if (sb / "data" / "zchat-core" / "core.sock").exists():
+                    break
+                time.sleep(0.1)
+            return p
+
+        core = start_core() if bouncer else None
         bwd_log = open(sb / "broadwayd.log", "wb")
         bwd = subprocess.Popen([shutil.which("gtk4-broadwayd") or "broadwayd", f":{disp}"], env=env,
                                stdin=subprocess.DEVNULL, stdout=bwd_log, stderr=bwd_log, start_new_session=True)
@@ -944,8 +995,12 @@ class Runner:
         stderr_path = self.out / f"{name}.stderr.log"
         errf = open(stderr_path, "wb")
         self.log(f"{name}: launching on broadway :{disp} ({'user bus' if user_bus else 'private bus'})")
-        proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=errf, stderr=errf,
-                                start_new_session=True)
+
+        def start_client():
+            return subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=errf, stderr=errf,
+                                    start_new_session=True)
+
+        proc = start_client()
         ours = {proc.pid}
         try:
             # Wait for IRC registration + autojoin on both networks.
@@ -961,7 +1016,7 @@ class Runner:
                 beta.wait_registered(timeout=10)
             except AssertionError as e:
                 res["notes"].append(f"beta (IPv6 {beta_host}) did not register: {e}")
-            time.sleep(1.0)
+            time.sleep(5.0 if bouncer else 1.0)
             # Server-side content for the screenshots.
             alpha.user_msg("alice", "#test", "hello zq! ✨ some **text** with a link https://example.org")
             alpha.user_msg("bob", "#test", "\x02bold\x02 \x0304red\x03 \x1ditalic\x1d mIRC formatting")
@@ -984,6 +1039,24 @@ class Runner:
                     if err:
                         res["status"] = "fail"
                         res["notes"].append(f"{cmd}: {err}")
+                    continue
+                # Bouncer scenarios: restart zchat or the core, cut their link.
+                if cmd in ("restart-client", "core-restart", "link-down", "link-up"):
+                    if cmd == "restart-client":
+                        self.kill(proc, ours)
+                        proc = start_client()
+                        ours = {proc.pid}
+                    elif cmd == "core-restart":
+                        self.kill(core, {core.pid})
+                        core = start_core()
+                    elif cmd == "link-down":
+                        (sb / "nolink").touch()
+                        for p in descendants(proc.pid):
+                            if b"\0attach\0" in Path(f"/proc/{p}/cmdline").read_bytes():
+                                os.kill(p, signal.SIGTERM)
+                    else:
+                        (sb / "nolink").unlink()
+                    time.sleep(settle)
                     continue
                 # inject:LINE sends a server line to zchat; sent:REGEX waits
                 # (up to `settle` s) for zchat to send a matching line.
@@ -1047,6 +1120,8 @@ class Runner:
             res["notes"].append(str(e)[:1500])
         finally:
             self.kill(proc, ours)
+            if core:
+                self.kill(core, {core.pid})
             self.kill(bwd, {bwd.pid})
             errf.close()
             bwd_log.close()

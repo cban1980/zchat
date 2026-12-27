@@ -4,8 +4,8 @@ use gtk::glib;
 
 use crate::event::ClientCommand;
 use crate::ui::window::{
-    ensure_buffer, net_isupport, print, send_to, split_target, switch_to, sys, sys_err, BufKind,
-    Part, GLOBAL,
+    net_isupport, open_query, print, send_to, split_target, switch_to, sys, sys_err, BufKind, Part,
+    GLOBAL,
 };
 
 use super::*;
@@ -69,7 +69,7 @@ pub(super) fn query(r: &Run) {
     if net == GLOBAL {
         return sys_err(state, net, &cur, "Open a query from a network's buffer.");
     }
-    ensure_buffer(state, net, n, BufKind::Query);
+    open_query(state, net, n);
     switch_to(state, net, n);
     let text = words.collect::<Vec<_>>().join(" ");
     if !text.is_empty() {

@@ -489,7 +489,7 @@ impl Session {
                 quit(self, &r, Ended::ByUser);
             }
             ClientCommand::Monitor { add, remove } => self.change_notify(mem, add, remove),
-            ClientCommand::CoreSync { .. } => {}
+            ClientCommand::CoreSync { .. } | ClientCommand::QueryClosed { .. } => {}
             ClientCommand::Privmsg { target, text } => {
                 self.send_message("PRIVMSG", &target, &text, codec)
             }

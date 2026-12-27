@@ -52,6 +52,8 @@ pub fn build(
         pending_own: Default::default(),
         replies: Default::default(),
         closed_queries: Default::default(),
+        core_revision: None,
+        core_ts: 0,
         replay_scripts: None,
         replay_lines: 0,
         popups: HashMap::new(),

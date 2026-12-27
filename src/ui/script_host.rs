@@ -6,8 +6,8 @@ use std::rc::{Rc, Weak};
 use gtk::{gdk, gio, glib, prelude::*};
 
 use super::window::{
-    close_buffer, ensure_buffer, open_url, strip_prefix, switch_to, BufKind, Shared, State, GLOBAL,
-    STATUS,
+    close_buffer, ensure_buffer, open_query, open_url, strip_prefix, switch_to, BufKind, Shared,
+    State, GLOBAL, STATUS,
 };
 use crate::automation::{is_highlight, is_ignored};
 use crate::event::NetId;
@@ -174,7 +174,7 @@ fn run(state: &Shared, action: HostAction) {
         }
         HostAction::OpenQuery { net, nick } => {
             if net != GLOBAL && !nick.is_empty() {
-                ensure_buffer(state, net, &nick, BufKind::Query);
+                open_query(state, net, &nick);
                 switch_to(state, net, &nick);
             }
         }

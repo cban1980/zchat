@@ -116,6 +116,11 @@ fn backlog_path(network: &str) -> PathBuf {
     data_dir().join("backlog").join(format!("{safe}.jsonl"))
 }
 
+/// Where a backlog's closed queries are kept: next to it.
+fn closed_path(backlog: &Path) -> PathBuf {
+    backlog.with_extension("closed.json")
+}
+
 /// Save the core's config readable by the owner only (it holds SASL and
 /// server passwords), without the scripts folder `save_to` creates.
 fn save_config(cfg: &Config) -> Result<()> {
@@ -204,6 +209,9 @@ struct Backlog {
     /// Events held per buffer (see [`buffer_key`]).
     counts: HashMap<String, usize>,
     path: PathBuf,
+    /// Queries the user closed: buffer key -> time of the last event they
+    /// had seen. Anything newer opens the query again.
+    closed: HashMap<String, i64>,
     /// Lines in the file; compacted when it grows past 2× the cap.
     file_lines: usize,
     /// The file, opened for appending on first use.
@@ -226,6 +234,10 @@ impl Backlog {
         let mut b = Backlog {
             items: VecDeque::new(),
             counts: HashMap::new(),
+            closed: std::fs::read_to_string(closed_path(&path))
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default(),
             path,
             file_lines,
             file: None,
@@ -263,10 +275,60 @@ impl Backlog {
         }
     }
 
-    /// People we have a private conversation with, most recent last.
+    /// Is this an old line of a query the user closed?
+    fn is_closed(&self, ts: i64, ev: &AppEvent) -> bool {
+        !self.closed.is_empty() && self.closed.get(&buffer_key(ev)).is_some_and(|c| ts <= *c)
+    }
+
+    /// The user closed the query with `nick` (seen up to `upto`), or opened
+    /// it again (`None`).
+    fn set_closed(&mut self, nick: &str, upto: Option<i64>) {
+        let key = nick.to_lowercase();
+        let changed = match upto {
+            Some(ts) if self.counts.contains_key(&key) => {
+                let c = self.closed.entry(key).or_insert(i64::MIN);
+                let newer = ts > *c;
+                *c = ts.max(*c);
+                newer
+            }
+            Some(_) => false, // nothing stored that could bring it back
+            None => self.closed.remove(&key).is_some(),
+        };
+        if changed {
+            self.save_closed();
+        }
+    }
+
+    /// A message arrived just now: a query closed "up to" this very second
+    /// (or later, if the clock was set back) must still open for it.
+    fn reopen_for(&mut self, ts: i64, ev: &AppEvent) {
+        if self.is_closed(ts, ev) {
+            self.closed.insert(buffer_key(ev), ts - 1);
+            self.save_closed();
+        }
+    }
+
+    fn save_closed(&mut self) {
+        // Once a query's lines are gone there is nothing to hide.
+        let counts = &self.counts;
+        self.closed.retain(|k, _| counts.contains_key(k));
+        let path = closed_path(&self.path);
+        let tmp = path.with_extension("json.tmp");
+        let body = serde_json::to_string(&self.closed).unwrap_or_default();
+        if let Err(e) =
+            write_private(&tmp, body.as_bytes()).and_then(|()| std::fs::rename(&tmp, &path))
+        {
+            log::warn!("saving closed queries {}: {e}", path.display());
+        }
+    }
+
+    /// People we have an open private conversation with, most recent last.
     fn queries(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        for (_, ev) in self.items.iter().rev() {
+        for (ts, ev) in self.items.iter().rev() {
+            if self.is_closed(*ts, ev) {
+                continue;
+            }
             if let (AppEvent::Privmsg { .. }, Some(p)) = (ev, query_peer(ev)) {
                 if !out.iter().any(|q| q.eq_ignore_ascii_case(p)) {
                     out.push(p.to_string());
@@ -278,14 +340,14 @@ impl Backlog {
     }
 
     /// What to replay to a client asking for `lines` per buffer: each
-    /// buffer's newest events, in time order.
+    /// buffer's newest events, in time order, without closed queries.
     fn replay(&self, lines: usize, revision: u32) -> Vec<&(i64, AppEvent)> {
         let mut per: HashMap<String, usize> = HashMap::new();
         let mut out: Vec<&(i64, AppEvent)> = self
             .items
             .iter()
             .rev()
-            .filter(|(_, ev)| ev.min_revision() <= revision)
+            .filter(|(ts, ev)| ev.min_revision() <= revision && !self.is_closed(*ts, ev))
             .filter(|(_, ev)| {
                 let n = per.entry(buffer_key(ev)).or_default();
                 *n += 1;
@@ -491,9 +553,12 @@ impl Core {
     }
 
     fn save_session(&self) {
-        let active: Vec<SavedNet> = self
-            .nets
-            .values()
+        // In id order, so networks keep their ids across a restart (clients
+        // tell by them which buffers they can keep).
+        let mut nets: Vec<&NetTrack> = self.nets.values().collect();
+        nets.sort_by_key(|n| n.id);
+        let active: Vec<SavedNet> = nets
+            .into_iter()
             .filter_map(|n| {
                 n.params
                     .as_ref()
@@ -545,6 +610,7 @@ impl Core {
     fn record(&mut self, net: NetId, ts: i64, ev: &AppEvent) {
         if storable(ev) {
             if let Some(b) = self.backlogs.get_mut(&net) {
+                b.reopen_for(ts, ev);
                 b.push(ts, ev.clone());
             }
         }
@@ -584,6 +650,7 @@ impl Core {
         Welcome {
             protocol: PROTOCOL,
             core_version: version().to_string(),
+            revision: REVISION,
             identity: self.config.identity.clone(),
             networks: self.config.networks.clone(),
             nets,
@@ -781,6 +848,11 @@ impl Core {
                 }
                 if let Err(e) = save_config(&self.config) {
                     log::error!("saving config: {e}");
+                }
+            }
+            ClientCommand::QueryClosed { nick, upto } => {
+                if let Some(b) = self.backlogs.get_mut(&net) {
+                    b.set_closed(&nick, upto.map(|ts| if ts > 0 { ts } else { now() }));
                 }
             }
             ClientCommand::Connect(params) => self.connect(net, params),
@@ -1582,6 +1654,7 @@ mod tests {
         Backlog {
             items: VecDeque::new(),
             counts: HashMap::new(),
+            closed: HashMap::new(),
             path: PathBuf::new(),
             file_lines: 0,
             file: None,
@@ -1654,6 +1727,37 @@ mod tests {
         assert!(!storable(&reply));
         assert!(storable(&pm("bob", "me", "\x01ACTION waves\x01", false)));
         assert!(storable(&pm("bob", "me", "hi", false)));
+    }
+
+    #[test]
+    fn closed_queries_stay_closed_until_something_new() {
+        let dir = std::env::temp_dir().join(format!("zchat-closedtest-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut b = mem_backlog();
+        b.path = dir.join("net.jsonl");
+        b.add(10, pm("Alice", "me", "old", false));
+        b.add(11, pm("me", "alice", "mine", true));
+        b.add(12, pm("bob", "me", "hi", false));
+        b.add(12, pm("alice", "#chan", "in a channel", false));
+        b.set_closed("ALICE", Some(12));
+        b.set_closed("nobody", Some(12));
+        assert_eq!(b.queries(), ["bob"]);
+        assert_eq!(b.replay(100, 4).len(), 2, "bob's and the channel's line");
+        // On disk, for the next start of the core.
+        let saved: HashMap<String, i64> =
+            serde_json::from_str(&std::fs::read_to_string(closed_path(&b.path)).unwrap()).unwrap();
+        assert_eq!(saved, HashMap::from([("alice".to_string(), 12)]));
+        // A new message in the very second it was closed opens it again,
+        // without the old lines.
+        let new = pm("alice", "me", "new", false);
+        b.reopen_for(12, &new);
+        b.add(12, new);
+        assert_eq!(b.queries(), ["bob", "alice"]);
+        assert_eq!(b.replay(100, 4).len(), 3);
+        // Opened again by the user: everything is back.
+        b.set_closed("alice", None);
+        assert_eq!(b.replay(100, 4).len(), 5);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
