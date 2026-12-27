@@ -23,7 +23,7 @@
 %{!?_metainfodir:%global _metainfodir %{_datadir}/metainfo}
 
 Name:           zchat
-Version:        0.2.12
+Version:        0.2.13
 Release:        1%{?dist}
 Summary:        XChat/HexChat-style IRC client with Ruby scripting
 License:        GPL-2.0-or-later
@@ -142,6 +142,10 @@ cargo test --release --offline --locked --no-default-features --lib
 %{_unitdir}/zchat-core@.service
 
 %changelog
+* Sun Dec 27 2026 cban1980 - 0.2.13-1
+- DCC file transfers: send, receive, resume, passive (reverse) DCC
+- DCC chat in =nick buffers; File Transfers window and preferences
+
 * Sat Dec 26 2026 cban1980 - 0.2.12-1
 - CTCP fixes; client settings synced to the bouncer on attach
 - Server replies shown in words where they belong; casemapping, STATUSMSG, PREFIX, ISUPPORT limits
