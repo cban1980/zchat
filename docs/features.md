@@ -14,7 +14,8 @@ An overview of what zchat does, with links to the pages that describe each part.
 - For IRC operators: K/G/Z/D-lines and shuns in the syntax of the network's ircd (a nick bans its host), the SA* and CHG* commands, `/rehash`, `/squit`, `/die -yes`…, see [IRC operator commands](commands.md#irc-operator-commands). Server notices can go to a `*snotices*` buffer per network, tagged by kind (`[connect]`, `[kill]`, `[xline]`…), with filter rules that hide them, move them to other buffers or make them highlights, see [Server notices](configuration.md#server-notices).
 - TLS with four trust modes (system, TOFU, pinned, insecure), client certificates (CertFP, SASL EXTERNAL), SASL PLAIN and SCRAM-SHA-256 (with a "require SASL" switch), STS, and SOCKS5 or HTTP proxies.
 - UTF-8 by default, any WHATWG encoding per network, with a fallback for invalid UTF-8.
-- CTCP VERSION, PING, TIME, SOURCE and CLIENTINFO are answered (rate-limited, never to channels). DCC isn't supported: an offer is shown as "alice offers a file via DCC: song.mp3 (3.2 MB) — zchat doesn't support DCC" (or "wants a DCC chat"), and the sender is told so in a NOTICE at most once a minute per network.
+- CTCP VERSION, PING, TIME, SOURCE and CLIENTINFO are answered (rate-limited, never to channels).
+- DCC file transfers both ways, with resume and passive (reverse) DCC for clients behind NAT, and DCC chat in `=nick` buffers. A File Transfers window shows progress. Also works in bouncer mode. See [File transfers and DCC chat](dcc.md).
 - Channel and query buffers, member list, nick colouring, mIRC colour and formatting codes, highlights, an ignore list, desktop notifications and optional logging.
 
 ## Interface

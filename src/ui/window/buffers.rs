@@ -215,6 +215,9 @@ pub(in crate::ui) fn update_dot(state: &Shared, net: NetId) {
 /// The user closed a buffer (/close, a script): in bouncer mode remember a
 /// closed query so a re-attach doesn't bring it back (see `closed_queries`).
 pub(in crate::ui) fn close_buffer(state: &Shared, net: NetId, name: &str) {
+    if crate::ui::dcc::is_chat_buffer(name) {
+        crate::ui::dcc::chat_buffer_closed(state, net, name);
+    }
     {
         let mut st = state.borrow_mut();
         let k = bkey(net, name);

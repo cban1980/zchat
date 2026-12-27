@@ -38,8 +38,6 @@ pub(super) struct Activity {
     new_queries: std::collections::VecDeque<i64>,
     /// Typing notifications (see `ui::typing`).
     pub typing: super::typing::TypingState,
-    /// Per network: when we last told someone DCC isn't supported.
-    pub dcc_notice: HashMap<NetId, i64>,
 }
 
 impl Activity {

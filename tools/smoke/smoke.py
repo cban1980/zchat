@@ -44,6 +44,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "fakeircd"))
 from fakeircd import DEFAULT_ISUPPORT, FakeIrcd  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from dccpeer import Peer  # noqa: E402
+
 APP_ID = "io.github.cban1980.zchat"
 SCRIPT = Path(__file__).with_name("smoke_script.rb")
 
@@ -493,17 +496,58 @@ SCENARIOS = {
         ("rb:Zchat.buffers.find { |b| b[:current] }[:name]", None, 1.0),
         ("rb::status", "setname-status", 1.0),
     ], "expect": [":typing", ":reacted", "[]", '["alice", "bob", "carol"]', ":joined", None, ":status"]},
-    # DCC offers are described, not accepted; the sender is told once.
+    # DCC against a real peer (tools/smoke/dccpeer.py) on the LAN address:
+    # files both ways (active, passive, resume), a chat, a refused offer,
+    # and an offer pointing at loopback that is refused.
     "dcc": {"config": {"core": {"setup_hint": False}}, "steps": [
         ("/buffer 2", None, 0.5),
-        ("inject::alice!a@h PRIVMSG zq :\x01DCC SEND song.mp3 3232235777 5000 3200000\x01", None, 0.5),
-        ("sent:^NOTICE alice :DCC isn't supported", None, 3.0),
-        ("inject::bob!b@h PRIVMSG zq :\x01DCC CHAT chat 3232235777 5001\x01", None, 0.5),
-        ("inject::alice!a@h PRIVMSG zq :\x01SOURCE\x01", None, 0.5),
-        ("sent:^NOTICE alice :\x01SOURCE https://github.com/cban1980/zchat", None, 3.0),
-        ("rb::dcc", None, 1.0),
-        ("rb::dcc2", "dcc-status", 1.0),
-    ], "expect": [":dcc", ":dcc2"]},
+        ("peer:offer:song.mp3:300000", None, 0.5),
+        ("/dcc get alice", None, 0.5),
+        ("peer:check:song.mp3:300000", None, 8.0),
+        # A partial file of the same name is resumed.
+        ("peer:partial:big.bin:900000:123457", None, 0.0),
+        ("peer:offer:big.bin:900000", None, 0.5),
+        ("/dcc get alice big.bin", None, 0.2),
+        ("peer:resume-ok", None, 3.0),
+        ("peer:check:big.bin:900000", None, 8.0),
+        # Passive offer to us: zchat listens and answers with a token.
+        ("peer:offer:pas.bin:70000:passive", None, 0.5),
+        ("/dcc get alice pas.bin", None, 0.2),
+        ("peer:serve-passive:pas.bin", None, 5.0),
+        ("peer:check:pas.bin:70000", None, 8.0),
+        # Sending: zchat's address is private here, so it offers passively.
+        ("peer:mkfile:out file.bin:250000", None, 0.0),
+        ("/dcc send alice {SB}/send/out file.bin", None, 0.2),
+        ("peer:take:out_file.bin", None, 5.0),
+        # A refused offer, and one that points at loopback.
+        ("inject::bob!b@h PRIVMSG zq :\x01DCC SEND nope.txt 16843009 5000 10\x01", None, 0.3),
+        ("/dcc close bob", None, 0.3),
+        ("inject::eve!e@h PRIVMSG zq :\x01DCC SEND evil.txt 2130706433 5000 10\x01", None, 0.3),
+        ("/dcc get eve", None, 0.5),
+        ("rb:[File.exist?(File.expand_path('../dl/nope.txt', ENV['XDG_CONFIG_HOME'])), File.exist?(File.expand_path('../dl/evil.txt', ENV['XDG_CONFIG_HOME']))]", None, 0.2),
+        # A chat.
+        ("peer:chat-offer", None, 0.3),
+        ("/dcc chat alice", None, 1.0),
+        ("peer:chat-say:hello from alice", None, 0.5),
+        ("rb:Zchat.exec('/say hi from zq', buffer: '=alice'); Zchat.exec('/me waves', buffer: '=alice'); :sent", None, 0.5),
+        ("peer:chat-wait:hi from zq", None, 3.0),
+        ("peer:chat-wait:\x01ACTION waves\x01", None, 3.0),
+        ("/buffer =alice", "dcc-chat", 1.0),
+        ("rb:(File.read(Dir.glob(File.expand_path(\'../logs/**/*alice*\', ENV[\'XDG_CONFIG_HOME\'])).find { |f| f.include?(\'=\') }.to_s) rescue \'\').include?('hello from alice')", None, 0.3),
+        ("/dcc list", "dcc-list", 1.0),
+        ("/dcc", "dcc-window", 1.5),
+    ], "expect": ["[false, false]", ":sent", "true"]},
+    # Active DCC (passive = never): zchat listens; the peer resumes a send.
+    "dcc-active": {"config": {"core": {"setup_hint": False}, "dcc": {"passive": "never"}}, "steps": [
+        ("/buffer 2", None, 0.5),
+        ("peer:mkfile:act.bin:400000", None, 0.0),
+        ("/dcc send alice {SB}/send/act.bin", None, 0.3),
+        ("peer:take:act.bin:resume=100001", None, 5.0),
+        ("peer:mkfile:act2.bin:1000", None, 0.0),
+        ("/dcc send alice {SB}/send/act2.bin", None, 0.3),
+        ("peer:take:act2.bin", None, 5.0),
+        ("/dcc list", "dcc-active-list", 1.0),
+    ]},
     # IRC operator commands: the raw lines they build (default ircd family:
     # fakeircd's 004 says "fakeircd-1"), a nick resolved to *@host (known or
     # via USERHOST), /die refused without -yes.
@@ -654,6 +698,10 @@ def zchat_config(sb: Path, alpha_port: int, beta_port: int, beta_host: str, over
     if over.get("core"):
         out.append("\n[core]")
         out += [f"{k} = {toml_value(v)}" for k, v in over["core"].items()]
+    dcc = {"download_dir": str(sb / "dl")}
+    dcc.update(over.get("dcc", {}))
+    out.append("\n[dcc]")
+    out += [f"{k} = {toml_value(v)}" for k, v in dcc.items()]
     # Port 113 needs permission: the built-in identd listens on a free port.
     out += ["\n[identd]", f"enabled = {toml_value(identd_port > 0)}", f"port = {identd_port or 113}"]
     for name, port, host, chans in (("alpha", alpha_port, "127.0.0.1", ["#test", "#second"]),
@@ -906,7 +954,18 @@ class Runner:
             time.sleep(0.5)
             expect = list(sc.get("expect", []))
             sent_mark = 0  # sent: matches anything zchat sent since it connected
+            peer = None
             for i, (cmd, shot, settle) in enumerate(sc["steps"], 1):
+                cmd = cmd.replace("{SB}", str(sb))
+                # peer:… — the other side of a DCC transfer or chat (dccpeer.py).
+                if cmd.startswith("peer:"):
+                    peer = peer or Peer(alpha, sb)
+                    err = peer.step(cmd[5:], settle, sent_mark)
+                    res["acks"][cmd] = err or "ok"
+                    if err:
+                        res["status"] = "fail"
+                        res["notes"].append(f"{cmd}: {err}")
+                    continue
                 # inject:LINE sends a server line to zchat; sent:REGEX waits
                 # (up to `settle` s) for zchat to send a matching line.
                 if cmd.startswith("inject:"):
@@ -951,6 +1010,11 @@ class Runner:
                 time.sleep(settle)
                 if shot:
                     res["screenshots"].append(self.screenshot(proc.pid, ours, shot, name))
+            if peer:
+                peer.close()
+                for e in peer.errors:
+                    res["status"] = "fail"
+                    res["notes"].append(f"DCC peer: {e}")
             if sc.get("check_tray"):
                 res["tray"] = self.tray_items(proc.pid, ours)
             status = sb / "runtime" / "zchat" / "status.json"

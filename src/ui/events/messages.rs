@@ -189,7 +189,7 @@ pub(super) fn privmsg(cx: &Cx, ev: AppEvent) {
                     return note(" (handled by a script)");
                 }
                 if upper == "DCC" {
-                    return dcc_offer(state, net, bh, &from, rest, &shown);
+                    return crate::ui::dcc::incoming(state, net, &from, rest);
                 }
                 if !bh.reply_to_ctcp {
                     return note(" (replies are turned off)");
@@ -410,38 +410,6 @@ fn ignored(state: &Shared, net: NetId, bh: &Behavior, from: &str, mask: &str) ->
         .and_then(|n| n.info.account(from))
         .map(String::from);
     is_ignored_acct(bh, from, mask, account.as_deref())
-}
-
-/// DCC isn't supported: say what was offered, and tell the sender (at most
-/// once a minute per network, so it can't be used to make us flood).
-fn dcc_offer(state: &Shared, net: NetId, bh: &Behavior, from: &str, args: &str, shown: &str) {
-    let msg = format!("{from} {}", crate::irc::ctcp::describe_dcc(args));
-    sys(state, net, STATUS, &msg);
-    if shown != STATUS {
-        sys(state, net, shown, &msg);
-    }
-    if !bh.reply_to_ctcp {
-        return;
-    }
-    let now = crate::util::now();
-    let quiet = state
-        .borrow()
-        .act
-        .dcc_notice
-        .get(&net)
-        .is_some_and(|t| now - t < 60);
-    if quiet {
-        return;
-    }
-    state.borrow_mut().act.dcc_notice.insert(net, now);
-    send_to(
-        state,
-        net,
-        ClientCommand::Notice {
-            target: from.to_string(),
-            text: "DCC isn't supported by this client (zchat)".into(),
-        },
-    );
 }
 
 /// The buffer a TAGMSG to `target` from `from` belongs to: the channel, or

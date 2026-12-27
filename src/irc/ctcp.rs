@@ -1,4 +1,4 @@
-//! Answers to CTCP requests, shared by the client and the core (which
+//! Answers to CTCP requests (DCC is in `crate::dcc`), shared by the client and the core (which
 //! answers while no client is attached).
 
 /// Where zchat's source code is (CTCP SOURCE).
@@ -42,53 +42,6 @@ pub fn reply(cmd: &str, args: &str, version: &str) -> Option<String> {
     })
 }
 
-/// A human description of an incoming `DCC …` request (`args`: what
-/// follows "DCC "), e.g. "offers a file via DCC: song.mp3 (3.2 MB)".
-pub fn describe_dcc(args: &str) -> String {
-    let (kind, rest) = args.trim().split_once(' ').unwrap_or((args.trim(), ""));
-    // DCC SEND "file name" ip port size — the name may be quoted.
-    let (name, after) = match rest.strip_prefix('"') {
-        Some(r) => r.split_once('"').unwrap_or((r, "")),
-        None => rest.split_once(' ').unwrap_or((rest, "")),
-    };
-    let name: String = name.chars().filter(|c| !c.is_control()).take(120).collect();
-    let size = after
-        .split_whitespace()
-        .nth(2)
-        .and_then(|s| s.parse::<u64>().ok());
-    match kind.to_ascii_uppercase().as_str() {
-        "SEND" | "TSEND" | "SSEND" => {
-            let size = size
-                .map(|n| format!(" ({})", human_size(n)))
-                .unwrap_or_default();
-            format!("offers a file via DCC: {name}{size} — zchat doesn't support DCC")
-        }
-        "CHAT" | "SCHAT" => "wants a DCC chat — zchat doesn't support DCC".into(),
-        "RESUME" | "ACCEPT" => {
-            format!("asks to resume a DCC transfer of {name} — zchat doesn't support DCC")
-        }
-        other => {
-            let other: String = other.chars().filter(|c| !c.is_control()).take(20).collect();
-            format!("sent a DCC {other} request — zchat doesn't support DCC")
-        }
-    }
-}
-
-fn human_size(n: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let mut v = n as f64;
-    let mut u = 0;
-    while v >= 1000.0 && u + 1 < UNITS.len() {
-        v /= 1000.0;
-        u += 1;
-    }
-    if u == 0 {
-        format!("{n} B")
-    } else {
-        format!("{v:.1} {}", UNITS[u])
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,20 +72,5 @@ mod tests {
         for c in info.split(' ').skip(1).filter(|c| *c != "ACTION") {
             assert!(reply(c, "", "").is_some(), "{c} is listed but not answered");
         }
-    }
-
-    #[test]
-    fn dcc_offers() {
-        assert_eq!(
-            describe_dcc("SEND song.mp3 3232235777 5000 3200000"),
-            "offers a file via DCC: song.mp3 (3.2 MB) — zchat doesn't support DCC"
-        );
-        assert_eq!(
-            describe_dcc("SEND \"my file.txt\" 3232235777 5000 12"),
-            "offers a file via DCC: my file.txt (12 B) — zchat doesn't support DCC"
-        );
-        assert!(describe_dcc("CHAT chat 3232235777 5001").starts_with("wants a DCC chat"));
-        assert!(describe_dcc("RESUME song.mp3 5000 100").contains("resume"));
-        assert!(describe_dcc("SEND x\x07y 1 2 3").contains("xy"));
     }
 }
