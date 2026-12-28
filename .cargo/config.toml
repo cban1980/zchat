@@ -22,7 +22,7 @@ linker = "rust-lld"
 linker = "rust-lld"
 
 # Keep Cargo.lock buildable with the oldest rustc we support (rust-version in
-# Cargo.toml = Debian 13's rustc 1.85): `cargo update` then picks the newest
+# Cargo.toml): `cargo update` then picks the newest
 # dependency versions that still support it.
 [resolver]
 incompatible-rust-versions = "fallback"

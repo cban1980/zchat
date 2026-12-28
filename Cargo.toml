@@ -2,7 +2,7 @@
 name = "zchat"
 version = "0.2.16"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.87"
 description = "An XChat/HexChat-like IRC client with Ruby scripting, written in Rust with a GTK4 UI"
 license = "GPL-2.0-or-later"
 repository = "https://github.com/cban1980/zchat"

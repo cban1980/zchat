@@ -182,10 +182,11 @@ Arch/rpm builds use a tag clone instead of the workflow's checkout.
 
 ## Debian / Ubuntu (.deb)
 
-Build deps: `cargo rustc libgtk-4-dev libadwaita-1-dev ruby-dev libclang-dev pkg-config build-essential dpkg-dev` (Debian ≥ 13, Ubuntu ≥ 24.10 for libadwaita 1.6).
+Build deps: `rustup libgtk-4-dev libadwaita-1-dev ruby-dev libclang-dev pkg-config build-essential dpkg-dev` (Debian ≥ 13, Ubuntu ≥ 24.10 for libadwaita 1.6).
 
 ```sh
-cargo install cargo-deb --version "~2.7" --locked   # 2.7 builds with Debian's rustc 1.85
+rustup default stable      # Debian 13's own rustc (1.85) is too old; zchat needs 1.87
+cargo install cargo-deb --version "~2.7" --locked
 mkdir -p target/cores && tar -xzf zchat-cores-<ver>-linux.tar.gz -C target/cores --strip-components=1   # or: make cores
 cargo deb                  # target/debian/zchat_<ver>_<arch>.deb   (client + cores; depends on zchat-core)
 cargo deb --variant core   # target/debian/zchat-core_<ver>_<arch>.deb (no GTK)

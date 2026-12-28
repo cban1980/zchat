@@ -22,7 +22,7 @@ sha256sum -c SHA256SUMS --ignore-missing
 
 ### Building from source
 
-You need Rust 1.85 or newer, GTK 4.12 or newer, libadwaita 1.6 or newer, Ruby (MRI) with its headers, and clang. On Arch:
+You need Rust 1.87 or newer, GTK 4.12 or newer, libadwaita 1.6 or newer, Ruby (MRI) with its headers, and clang. On Arch:
 
 ```sh
 sudo pacman -S --needed base-devel pkgconf rust gtk4 libadwaita ruby clang

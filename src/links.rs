@@ -94,7 +94,7 @@ pub fn spotify_uri(url: &str) -> String {
         parts.next();
     }
     let items: Vec<&str> = parts.collect();
-    if items.len() >= 2 && items.len() % 2 == 0 {
+    if items.len() >= 2 && items.len().is_multiple_of(2) {
         format!("spotify:{}", items.join(":"))
     } else {
         url.to_string()
