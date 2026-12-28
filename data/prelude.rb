@@ -25,7 +25,7 @@ rescue LoadError
 end
 
 module Zchat
-  VERSION = "0.2.18"
+  VERSION = "0.2.19"
 
   PREVIEW_OPTIONS = %i[ask after title author picture pictures video].freeze
   MENU_CONTEXTS = %i[nick channel query network url text].freeze
