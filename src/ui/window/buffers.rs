@@ -180,7 +180,7 @@ pub(in crate::ui) fn ensure_buffer(state: &Shared, net: NetId, name: &str, kind:
 
 pub(in crate::ui) fn update_badge(b: &Buffer) {
     if b.highlights > 0 {
-        b.badge.set_label(&b.highlights.to_string());
+        b.badge.set_label(&format!("{}!", b.highlights));
         b.badge.add_css_class("hl");
         b.badge.set_visible(true);
     } else if b.unread > 0 && b.kind != BufKind::Status {
@@ -189,7 +189,12 @@ pub(in crate::ui) fn update_badge(b: &Buffer) {
         } else {
             b.unread.to_string()
         });
-        b.badge.remove_css_class("hl");
+        // A private message is for you too, like a mention.
+        if b.kind == BufKind::Query {
+            b.badge.add_css_class("hl");
+        } else {
+            b.badge.remove_css_class("hl");
+        }
         b.badge.set_visible(true);
     } else {
         b.badge.set_visible(false);
