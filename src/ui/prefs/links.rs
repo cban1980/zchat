@@ -73,6 +73,32 @@ pub(in crate::ui) fn links_group(cfg: &Cfg) -> adw::PreferencesGroup {
     grp
 }
 
+pub(in crate::ui) fn previews_group(cfg: &Cfg) -> adw::PreferencesGroup {
+    use crate::config::LinkPreviews;
+    let grp = group(
+        "Link Previews",
+        Some(
+            "Show linked images, YouTube videos and Spotify music under the message. Fetching a \
+             preview shows your IP address to the site, also in bouncer mode, and \
+             anyone can post a link: with Automatic, a message is enough. A \
+             network's proxy is used if it has one.",
+        ),
+    );
+    grp.add(&combo_row(
+        cfg,
+        "Previews",
+        None,
+        &[LinkPreviews::Off, LinkPreviews::Click, LinkPreviews::Auto],
+        |p| match p {
+            LinkPreviews::Off => "Off",
+            LinkPreviews::Click => "When clicked",
+            LinkPreviews::Auto => "Automatic",
+        },
+        g!(behavior.link_previews),
+    ));
+    grp
+}
+
 struct LinksUi {
     cfg: Cfg,
     list: gtk::ListBox,

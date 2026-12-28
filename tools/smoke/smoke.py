@@ -46,6 +46,7 @@ from fakeircd import DEFAULT_ISUPPORT, FakeIrcd  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dccpeer import Peer  # noqa: E402
+from webproxy import WebProxy  # noqa: E402
 
 APP_ID = "io.github.cban1980.zchat"
 SCRIPT = Path(__file__).with_name("smoke_script.rb")
@@ -130,6 +131,48 @@ SCENARIOS = {
     ], "expect": ['"https://www.youtube.com/watch?v=a;id&b=$(id)\'x"', "1", '"spotify:track:4uLU6"', "1",
                   '"https://youtube.com/watch?v=b"', ":none", '"https://off.example/x"',
                   '"https://broken.example/x"']},
+    # Link previews, from a stand-in web behind the network's proxy.
+    "previews": {"web": True, "config": {"behavior": {"link_previews": "auto"},
+                                        "core": {"setup_hint": False}}, "steps": [
+        ("/buffer #test", None, 0.5),
+        ("inject::alice!a@h PRIVMSG #test :look http://images.example/wide.png nice", None, 0.2),
+        ("web:^images.example /wide.png$", None, 5.0),
+        ("inject::bob!b@h PRIVMSG #test :https://www.youtube.com/watch?v=dQw4w9WgXcQ", None, 0.2),
+        ("web:^i.ytimg.com /vi/dQw4w9WgXcQ/", None, 5.0),
+        ("/buffer #test", "previews-image-video", 1.5),
+        ("inject::carol!c@h PRIVMSG #test :https://open.spotify.com/intl-sv/track/4uLU6hMCjMI75M1A2tKUQC?si=x",
+         None, 0.2),
+        ("web:^image-cdn-fa.spotifycdn.com /image/cover$", None, 5.0),
+        ("/buffer #test", "previews-spotify", 1.5),
+        # Hide it, then show it again.
+        ("/preview", "previews-hidden", 1.0),
+        ("/preview", None, 0.2),
+        ("web:^image-cdn-fa.spotifycdn.com /image/cover$", None, 5.0),
+        ("inject::alice!a@h PRIVMSG #test :http://images.example/gone.png http://127.0.0.1/x.png "
+         "http://images.example/page.png", None, 0.2),
+        ("web:^images.example /page.png$", None, 5.0),
+        ("noweb:127.0.0.1", None, 1.0),
+        # The last of the three has its result (and button) too.
+        ("/preview", None, 0.2),
+        ("web:^images.example /page.png$", None, 5.0),
+        ("/buffer #test", "previews-failed", 1.0),
+        ("inject::alice!a@h PRIVMSG #test :the last line", None, 0.5),
+        ("/clear", None, 0.5),
+        ("/preview", "previews-none", 0.5)]},
+    "previews-click": {"web": True, "config": {"behavior": {"link_previews": "click"}, "core": {"setup_hint": False},
+                                              "appearance": {"align_nicks": False}}, "steps": [
+        ("/buffer #test", None, 0.5),
+        ("inject::alice!a@h PRIVMSG #test :look http://images.example/tall.png", None, 0.2),
+        ("noweb:images.example", None, 1.5),
+        ("/buffer #test", "previews-button", 0.5),
+        ("/preview", None, 0.2),
+        ("web:^images.example /tall.png$", None, 5.0),
+        ("/buffer #test", "previews-clicked", 1.5)]},
+    "previews-off": {"web": True, "steps": [
+        ("/buffer #test", None, 0.5),
+        ("inject::alice!a@h PRIVMSG #test :look http://images.example/wide.png", None, 0.2),
+        ("noweb:images.example", None, 2.0),
+        ("/buffer #test", "previews-off", 0.5)]},
     "prefs-links": {"config": {"behavior": {"link_handlers": [
         {"pattern": "youtube.com", "command": "mpv {url}", "enabled": True},
         {"pattern": "open.spotify.com", "command": "spotify --uri={spotify_uri}", "enabled": True}]}},
@@ -922,6 +965,12 @@ class Runner:
         irc.start()
         identd_port = free_port()
         over = dict(sc.get("config", {}))
+        # "web": a stand-in web behind a SOCKS5 proxy that network alpha uses.
+        web = WebProxy(sb) if sc.get("web") else None
+        if web:
+            nets = over.get("networks", {})
+            over["networks"] = {**nets, "alpha": {**nets.get("alpha", {}), "proxy": "socks5",
+                                                  "proxy_port": web.port}}
         cfg = zchat_config(sb, alpha.ports[0], beta.ports[0], beta_host, over, identd_port)
         bouncer = sc.get("bouncer", False)
         if bouncer:  # the core gets the networks; the client attaches to it
@@ -942,6 +991,8 @@ class Runner:
             "GDK_BACKEND": "broadway", "BROADWAY_DISPLAY": f":{disp}",
             "RUST_LOG": "info", "RUST_BACKTRACE": "1", "G_MESSAGES_DEBUG": "",
         })
+        if web:
+            env["SSL_CERT_FILE"] = str(web.ca)
         core_bin = self.binary.with_name("zchat-core")
         if bouncer:
             # A stand-in ssh: "logs in" by running the sandbox's own core.
@@ -1009,7 +1060,7 @@ class Runner:
             # The built-in identd names zchat's own connection, as a server would ask.
             ident = ident_query(identd_port, conn.addr[1], alpha.ports[0])
             res["acks"]["identd"] = ident
-            if not ident or "USERID : UNIX : zqu" not in ident:
+            if not web and (not ident or "USERID : UNIX : zqu" not in ident):
                 res["status"] = "fail"
                 res["notes"].append(f"identd answered {ident!r}")
             try:
@@ -1060,6 +1111,16 @@ class Runner:
                     continue
                 # inject:LINE sends a server line to zchat; sent:REGEX waits
                 # (up to `settle` s) for zchat to send a matching line.
+                # web:REGEX / noweb:REGEX: was a matching "host /path" asked
+                # for since the last such check?
+                if cmd.startswith(("web:", "noweb:")):
+                    op, _, pat = cmd.partition(":")
+                    hit = web.wait(pat, settle)
+                    res["acks"][cmd] = hit
+                    if bool(hit) != (op == "web"):
+                        res["status"] = "fail"
+                        res["notes"].append(f"{cmd}: got {hit!r}")
+                    continue
                 if cmd.startswith("inject:"):
                     alpha.inject(cmd.split(":", 1)[1])
                     time.sleep(settle)
@@ -1123,6 +1184,8 @@ class Runner:
             if core:
                 self.kill(core, {core.pid})
             self.kill(bwd, {bwd.pid})
+            if web:
+                web.close()
             errf.close()
             bwd_log.close()
             irc.stop()

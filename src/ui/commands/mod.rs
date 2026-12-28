@@ -870,6 +870,14 @@ pub(super) const COMMANDS: &[Cmd] = &[
         run: buffers::urls,
     },
     Cmd {
+        names: &["preview"],
+        help: &[(
+            "/preview",
+            "show or hide the newest link preview in this buffer (Preferences → Behavior → Link Previews)",
+        )],
+        run: buffers::preview,
+    },
+    Cmd {
         names: &["allread"],
         help: &[
             (
@@ -1237,6 +1245,7 @@ mod tests {
             "find",
             "search",
             "urls",
+            "preview",
             "links",
             "motd",
             "lusers",

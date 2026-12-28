@@ -140,7 +140,7 @@ pub(in crate::ui) fn apply_tag_colors(buf: &gtk::TextBuffer, c: &Colors) {
                 Some(col) => set_fg(tag, col),
                 None => tag.set_property("foreground-set", false),
             }
-        } else if name == "url" {
+        } else if name == "url" || name == "pv-btn" {
             set_fg(tag, &link);
         }
     });
@@ -170,7 +170,7 @@ pub(in crate::ui) fn prune_tags(text: &gtk::TextBuffer) -> i32 {
     let mut dead = Vec::new();
     table.foreach(|t| {
         let dynamic = t.name().is_some_and(|n| {
-            ["who:", "fg:", "bg:", "sf:"]
+            ["who:", "fg:", "bg:", "sf:", "pv:"]
                 .iter()
                 .any(|p| n.starts_with(p))
         });
