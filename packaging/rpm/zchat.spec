@@ -144,6 +144,8 @@ cargo test --release --offline --locked --no-default-features --lib
 %changelog
 * Mon Dec 28 2026 cban1980 - 0.2.17-1
 - Link previews: images, YouTube and Spotify (off by default)
+- Emoji: matches listed while typing :name, replaced as it is finished
+- Ignore masks also match reactions and typing from nicks with []\~
 - WHOIS: "actually using host" reads the right way round
 - zbus 5.19.1 (RUSTSEC-2026-0724); needs Rust 1.87 to build
 

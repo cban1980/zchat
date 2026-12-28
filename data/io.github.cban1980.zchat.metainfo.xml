@@ -58,7 +58,7 @@
   <releases>
     <release version="0.2.17" date="2026-12-28">
       <description>
-        <p>Previews of linked images, YouTube videos and Spotify music under the message (off by default). The "actually using host" line in WHOIS reads the right way round. A security update of the library behind the tray icon.</p>
+        <p>Previews of linked images, YouTube videos and Spotify music under the message (off by default). Typing :smi lists matching emoji, and :smile: turns into the emoji as you type. The "actually using host" line in WHOIS reads the right way round. A security update of the library behind the tray icon.</p>
       </description>
     </release>
     <release version="0.2.16" date="2026-12-27">
