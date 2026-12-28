@@ -23,7 +23,7 @@
 %{!?_metainfodir:%global _metainfodir %{_datadir}/metainfo}
 
 Name:           zchat
-Version:        0.2.16
+Version:        0.2.17
 Release:        1%{?dist}
 Summary:        XChat/HexChat-style IRC client with Ruby scripting
 License:        GPL-2.0-or-later
@@ -142,6 +142,11 @@ cargo test --release --offline --locked --no-default-features --lib
 %{_unitdir}/zchat-core@.service
 
 %changelog
+* Mon Dec 28 2026 cban1980 - 0.2.17-1
+- Link previews: images, YouTube and Spotify (off by default)
+- WHOIS: "actually using host" reads the right way round
+- zbus 5.19.1 (RUSTSEC-2026-0724); needs Rust 1.87 to build
+
 * Sun Dec 27 2026 cban1980 - 0.2.16-1
 - Bouncer: remembers closed queries across restarts and clients
 - Bouncer: networks keep their ids when it restarts
