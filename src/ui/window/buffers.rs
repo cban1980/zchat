@@ -169,6 +169,7 @@ pub(in crate::ui) fn ensure_buffer(state: &Shared, net: NetId, name: &str, kind:
             last_day: String::new(),
             joined: kind == BufKind::Channel,
             spoke: HashMap::new(),
+            talk: Default::default(),
             history: Vec::new(),
             draft: String::new(),
             tag_limit: 1000,
@@ -688,6 +689,7 @@ pub(in crate::ui) fn update_net_isupport(state: &Shared, net: NetId, isup: &crat
             .into_iter()
             .map(|(k, v)| (isup.casefold(&k), v))
             .collect();
+        b.talk.refold(|k| isup.casefold(k));
         b.row.set_widget_name(&new);
         if st.current == old {
             st.current = new.clone();

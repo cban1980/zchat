@@ -224,9 +224,6 @@ fn complete_nick(state: &Shared, entry: &gtk::Entry) {
     if st.completion.is_none() {
         let start = text[..byte_cursor].rfind(' ').map(|i| i + 1).unwrap_or(0);
         let prefix = text[start..byte_cursor].to_lowercase();
-        if prefix.is_empty() {
-            return;
-        }
         let mut candidates: Vec<String> = if let Some(p) = prefix.strip_prefix('/') {
             // Complete command names.
             COMMANDS
@@ -251,13 +248,14 @@ fn complete_nick(state: &Shared, entry: &gtk::Entry) {
                 .collect()
         } else {
             let Some(b) = st.cur() else { return };
-            b.users
-                .values()
-                .map(|u| crate::ui::window::strip_prefix(b.net, u).to_string())
-                .filter(|u| u.to_lowercase().starts_with(&prefix))
-                .collect()
+            // Nothing typed: whoever you are talking with, if anybody.
+            if prefix.is_empty() && byte_cursor > 0 {
+                return;
+            }
+            let me = st.nets.get(&b.net).map_or("", |n| n.nick.as_str());
+            crate::ui::talk::candidates(b, me, &text[start..byte_cursor])
         };
-        if !prefix.starts_with(':') {
+        if prefix.starts_with(['/', '#']) {
             candidates.sort_by_key(|c| c.to_lowercase());
         }
         candidates.dedup();
@@ -275,6 +273,7 @@ fn complete_nick(state: &Shared, entry: &gtk::Entry) {
         }
         st.completion = Some(Completion {
             prefix_start: start,
+            rest: text[byte_cursor..].trim_start().to_string(),
             candidates,
             index: 0,
         });
@@ -294,10 +293,12 @@ fn complete_nick(state: &Shared, entry: &gtk::Entry) {
     } else {
         " ".into()
     };
-    let new_text = format!("{}{}{}", &text[..c.prefix_start], word, suffix);
+    let done = format!("{}{}{}", &text[..c.prefix_start], word, suffix);
+    let cursor = done.chars().count() as i32;
+    let new_text = done + &c.rest;
     drop(st);
     entry.set_text(&new_text);
-    entry.set_position(-1);
+    entry.set_position(cursor);
 }
 
 /// Apply input-related settings (emoji button) to the entry.

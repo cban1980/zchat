@@ -68,7 +68,7 @@ The window layout follows WeeChat; everything else (commands, keys, how messages
 | `Alt+←` / `Alt+→` | Previous / next buffer |
 | `Alt+A` | Next buffer with activity (highlights first) |
 | `Ctrl+Shift+A` | Mark all buffers as read |
-| `Tab` | Complete nicks, `#channels`, `/commands` and `:emoji` (repeat to cycle) |
+| `Tab` | Complete nicks, `#channels`, `/commands` and `:emoji` (repeat to cycle). Nicks come in this order: who you are talking with (they mentioned you or you addressed them in the last half hour), who spoke last, then the rest. On an empty line it names the person you are talking with |
 | `Up` / `Down` | Input history of this buffer (`behavior.input_history_size`) |
 | `Ctrl+Up` / `Ctrl+Down` | Input history of all buffers |
 | `Shift+Enter` | New line in the input |
