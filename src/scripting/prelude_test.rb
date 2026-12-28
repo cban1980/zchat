@@ -168,6 +168,12 @@ script("secret", <<~'RUBY')
 RUBY
 check("password option", Zchat.__options("secret").first[0, 3] == ["pw", "password", ""])
 check("set password from UI", Zchat.__set_option("secret", "pw", "s3cret") && Zchat.config("secret")[:pw] == "s3cret")
+script("paths", <<~'RUBY')
+  Zchat.config.declare(:dir, "~/Pictures", "Folder", type: :folder)
+  Zchat.config.declare(:tool, "", "File", type: :file)
+RUBY
+check("path options", Zchat.__options("paths").map { |o| o[0, 3] } == [%w[dir folder ~/Pictures], ["tool", "file", ""]])
+check("set folder from UI", Zchat.__set_option("paths", "dir", "/tmp/a b") && Zchat.config("paths")[:dir] == "/tmp/a b")
 Zchat.__run_command("prefs2", "")
 check("open_settings", emitted("act").last == ["act", "script_settings", "secret"])
 Zchat.raw("PING x", network: "libera")

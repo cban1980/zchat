@@ -354,6 +354,13 @@ SCENARIOS = {
         ("rb:Zchat.config('dalnet')[:password] = 'hunter2'", None, 0.3),
         ("/dalnet settings", "dalnet-settings", 2.0),
     ]},
+    # Options that are paths have a button to choose them.
+    "script-paths": {"steps": [
+        ("write:paths.rb=Zchat.config.declare(:dir, '~', 'Where pictures go', type: :folder); "
+         "Zchat.config.declare(:tool, '/bin/sh', 'Program', type: :file); "
+         "Zchat.config.declare(:name, 'x', 'Name'); Zchat.command('pathprefs') { Zchat.open_settings }", None, 1.5),
+        ("/pathprefs", "script-paths", 2.0),
+    ]},
     "scripts": {"steps": [("/scripts", "scripts-command", 1.0)]},
     # The folder watcher: a script dropped in loads, an edit reloads it, removing it unloads it.
     "script-watch": {"steps": [

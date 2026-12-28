@@ -364,6 +364,7 @@ cfg.declare(:interval, 300, "Seconds between checks")      # type from the defau
 cfg.declare(:mode, "short", "Format", choices: %w[short long])
 cfg.declare(:ratio, 0.5, "Ratio", type: :float)
 cfg.declare(:pw, "", "Password", type: :password)        # a masked text row
+cfg.declare(:dir, "~/Pictures", "Folder", type: :folder) # text with a button to choose it (also :file)
 cfg[:interval]                # stored value, else the declared default
 cfg[:interval] = 600          # saved immediately
 cfg.get(:x, "fallback"); cfg.reset(:interval); cfg.key?(:x); cfg.to_h
@@ -371,8 +372,10 @@ cfg.on_change { |key, value| … }            # also fires for edits in the Scri
 Zchat.option(:x, 1, "…")      # shorthand for Zchat.config.declare
 ```
 
-Types: `:bool`, `:int`, `:float`, `:string`, `:password`, `:choice`.
-Declared options get a switch / number / text / masked text / drop-down row on
+Types: `:bool`, `:int`, `:float`, `:string`, `:password`, `:choice`,
+`:folder`, `:file` (the last two after zchat 0.2.17; an older one raises
+`Zchat::Error` for a type it doesn't know).
+Declared options get a switch / number / text / masked text / drop-down / path row on
 the script's page in the Script Manager (`Zchat.open_settings` opens it). Values may be any JSON type and are kept per script in
 `~/.config/zchat/script_settings.json` (mode 0600), so they survive reloads,
 restarts and backend changes.
