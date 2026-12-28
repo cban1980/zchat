@@ -56,6 +56,11 @@
     <content_attribute id="social-chat">intense</content_attribute>
   </content_rating>
   <releases>
+    <release version="0.2.18" date="2026-12-28">
+      <description>
+        <p>Scripts can take files dropped on the chat and pictures pasted with Ctrl+V. A link rule can open picture links from any site in an app. Folders and files in script settings are picked with a button.</p>
+      </description>
+    </release>
     <release version="0.2.17" date="2026-12-28">
       <description>
         <p>Previews of linked images, YouTube videos and Spotify music under the message (off by default). Typing :smi lists matching emoji, and :smile: turns into the emoji as you type. The "actually using host" line in WHOIS reads the right way round. A security update of the library behind the tray icon.</p>

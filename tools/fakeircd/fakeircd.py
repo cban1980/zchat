@@ -807,7 +807,7 @@ class Network:
         auth = f"{st['bare']},{st['first']},{without}".encode()
         ck = hm(st["salted"], b"Client Key")
         sig = hm(hashlib.sha256(ck).digest(), auth)
-        expect = bytes(a ^ b for a, b in zip(ck, sig))
+        expect = bytes(a ^ b for a, b in zip(ck, sig, strict=True))
         try:
             got = base64.b64decode(proof)
         except Exception:
@@ -819,9 +819,6 @@ class Network:
             sk = hm(b"not the password", b"Server Key")
         st["final"] = True
         c.send("AUTHENTICATE " + base64.b64encode(b"v=" + base64.b64encode(hm(sk, auth))).decode())
-
-    def cmd_TAGMSG(self, c, p, tags):
-        """Accepted and dropped (the log keeps what the client sent)."""
 
     def cmd_PING(self, c, p, tags):
         c.send(f":{SERVER_NAME} PONG {SERVER_NAME} :{p[0] if p else ''}")

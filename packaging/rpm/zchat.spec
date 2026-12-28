@@ -23,7 +23,7 @@
 %{!?_metainfodir:%global _metainfodir %{_datadir}/metainfo}
 
 Name:           zchat
-Version:        0.2.17
+Version:        0.2.18
 Release:        1%{?dist}
 Summary:        XChat/HexChat-style IRC client with Ruby scripting
 License:        GPL-2.0-or-later
@@ -142,6 +142,12 @@ cargo test --release --offline --locked --no-default-features --lib
 %{_unitdir}/zchat-core@.service
 
 %changelog
+* Mon Dec 28 2026 cban1980 - 0.2.18-1
+- Files dropped on the chat and pictures pasted with Ctrl+V go to scripts
+  that handle the :file event
+- Link rule "images": open picture links from any site in an app
+- Script settings: folders and files are picked with a button
+
 * Mon Dec 28 2026 cban1980 - 0.2.17-1
 - Link previews: images, YouTube and Spotify (off by default)
 - Emoji: matches listed while typing :name, replaced as it is finished
