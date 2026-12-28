@@ -408,12 +408,87 @@ pub(super) fn relayout_buflist(state: &Shared) {
     render_rows(state);
 }
 
-/// Hotlist text for a buffer: "(highlights,private/messages,low)" nonzero parts, colored.
+/// How much is going on in a buffer. The levels differ in shape as well as
+/// color, so they can be told apart without seeing the colors.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Level {
+    /// Joins, parts, …: plain, only a count.
+    Low,
+    /// Messages: bold.
+    Message,
+    /// Messages in a query: the name on a filled background.
+    Private,
+    /// You were mentioned: filled in another color, and "!" by the number.
+    Highlight,
+}
+
+impl Level {
+    fn of(highlights: u32, unread: u32, low: u32, query: bool) -> Option<Level> {
+        if highlights > 0 {
+            Some(Level::Highlight)
+        } else if unread > 0 && query {
+            Some(Level::Private)
+        } else if unread > 0 {
+            Some(Level::Message)
+        } else if low > 0 {
+            Some(Level::Low)
+        } else {
+            None
+        }
+    }
+
+    fn markup(self, text: &str) -> String {
+        let c = super::theme::colors();
+        match self {
+            Level::Low => span(&c.hotlist_low, text),
+            Level::Message => format!("<b>{}</b>", span(&c.hotlist_message, text)),
+            Level::Private => label(&c.hotlist_private, text),
+            Level::Highlight => label(&c.hotlist_highlight, text),
+        }
+    }
+}
+
+/// Bold text on a filled background of `color`.
+fn label(color: &str, text: &str) -> String {
+    let Ok(bg) = gtk::gdk::RGBA::parse(color.trim()) else {
+        return format!("<b><u>{}</u></b>", esc(text));
+    };
+    format!(
+        "<span background=\"{}\" foreground=\"{}\" weight=\"bold\">\u{a0}{}\u{a0}</span>",
+        esc(color.trim()),
+        text_on(&bg),
+        esc(text)
+    )
+}
+
+/// Black or white, whichever is easier to read on `bg`.
+fn text_on(bg: &gtk::gdk::RGBA) -> &'static str {
+    let linear = |v: f32| {
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let luminance =
+        0.2126 * linear(bg.red()) + 0.7152 * linear(bg.green()) + 0.0722 * linear(bg.blue());
+    // Where the contrast with black and with white is the same.
+    if luminance > 0.179 {
+        "#000000"
+    } else {
+        "#ffffff"
+    }
+}
+
+/// Hotlist text for a buffer: "(highlights!,private/messages,low)" nonzero parts.
 fn hotlist_markup(_st: &State, b: &Buffer) -> String {
     let c = super::theme::colors();
     let mut parts = Vec::new();
     if b.highlights > 0 {
-        parts.push(span(&c.hotlist_highlight, &b.highlights.to_string()));
+        parts.push(format!(
+            "<b>{}</b>",
+            span(&c.hotlist_highlight, &format!("{}!", b.highlights))
+        ));
     }
     if b.unread > 0 {
         let col = if b.kind == BufKind::Query {
@@ -421,7 +496,7 @@ fn hotlist_markup(_st: &State, b: &Buffer) -> String {
         } else {
             &c.hotlist_message
         };
-        parts.push(span(col, &b.unread.to_string()));
+        parts.push(format!("<b>{}</b>", span(col, &b.unread.to_string())));
     }
     if b.low > 0 && b.kind != BufKind::Status {
         parts.push(span(&c.hotlist_low, &b.low.to_string()));
@@ -438,20 +513,8 @@ fn hotlist_markup(_st: &State, b: &Buffer) -> String {
     }
 }
 
-/// Color of a buffer name by its activity level.
-fn level_color(_st: &State, b: &Buffer) -> Option<String> {
-    let c = super::theme::colors();
-    if b.highlights > 0 {
-        Some(c.hotlist_highlight.clone())
-    } else if b.unread > 0 && b.kind == BufKind::Query {
-        Some(c.hotlist_private.clone())
-    } else if b.unread > 0 {
-        Some(c.hotlist_message.clone())
-    } else if b.low > 0 {
-        Some(c.hotlist_low.clone())
-    } else {
-        None
-    }
+fn level(b: &Buffer) -> Option<Level> {
+    Level::of(b.highlights, b.unread, b.low, b.kind == BufKind::Query)
 }
 
 /// Render every buffer row (numbers depend on order, so all at once).
@@ -492,12 +555,13 @@ pub(super) fn render_rows(state: &Shared) {
             .map(|u| member_prefix(b.net, u).to_string())
             .unwrap_or_default();
         let colors = super::theme::colors();
-        let name_markup = match (b.kind, level_color(&st, b)) {
-            (_, Some(col)) => format!("<b>{}</b>", span(&col, &name)),
-            (BufKind::Status, None) if b.net != GLOBAL && !st.connected(b.net) => {
+        let name_markup = match (b.kind, level(b)) {
+            // Joins and parts only show as a count: the name stays quiet.
+            (_, Some(lvl)) if lvl != Level::Low => lvl.markup(&name),
+            (BufKind::Status, _) if b.net != GLOBAL && !st.connected(b.net) => {
                 span(&colors.hotlist_low, &name)
             }
-            (BufKind::Channel, None) if !b.joined => span(&colors.hotlist_low, &name),
+            (BufKind::Channel, _) if !b.joined => span(&colors.hotlist_low, &name),
             _ => esc(&name),
         };
         let indent = if b.kind != BufKind::Status && lay.buflist_grouping == BufGrouping::Tree {
@@ -648,7 +712,7 @@ pub(super) fn update_status(state: &Shared) {
             .map(|ms| dim(&format!(" lag {:.1}s", ms as f64 / 1000.0)))
             .unwrap_or_default(),
     );
-    // [Act: 3,5,7] — buffers with activity, colored by level, by number.
+    // [Act: 3,5,7!] — buffers with activity by number, marked by level.
     let act: Vec<String> = keys
         .iter()
         .enumerate()
@@ -657,9 +721,9 @@ pub(super) fn update_status(state: &Shared) {
             if *k == st.current {
                 return None;
             }
-            level_color(&st, b)
-                .filter(|_| b.highlights + b.unread > 0 || b.low > 0)
-                .map(|col| span(&col, &(i + 1).to_string()))
+            let lvl = level(b)?;
+            let mark = if lvl == Level::Highlight { "!" } else { "" };
+            Some(lvl.markup(&format!("{}{mark}", i + 1)))
         })
         .collect();
     vars.insert(
@@ -691,6 +755,25 @@ pub(super) fn update_status(state: &Shared) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn activity_levels() {
+        assert_eq!(Level::of(1, 5, 9, true), Some(Level::Highlight));
+        assert_eq!(Level::of(0, 5, 9, true), Some(Level::Private));
+        assert_eq!(Level::of(0, 5, 9, false), Some(Level::Message));
+        assert_eq!(Level::of(0, 0, 9, false), Some(Level::Low));
+        assert_eq!(Level::of(0, 0, 0, true), None);
+    }
+
+    #[test]
+    fn labels_are_readable() {
+        let on = |c: &str| text_on(&gtk::gdk::RGBA::parse(c).unwrap());
+        assert_eq!(on("#ffb000"), "#000000");
+        assert_eq!(on("#5cb8ff"), "#000000");
+        assert_eq!(on("#0b63c5"), "#ffffff");
+        assert!(label("#ffb000", "a<b").contains("a&lt;b"));
+        assert_eq!(label("nonsense", "x"), "<b><u>x</u></b>");
+    }
 
     #[test]
     fn expands_vars() {

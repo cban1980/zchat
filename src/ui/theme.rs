@@ -114,11 +114,11 @@ const BASE_CSS: &str = r#"
 .buffer-list label.buf-name.unread { opacity: 1; font-weight: 700; color: @zchat_unread; }
 .buffer-list row:selected label.buf-name { opacity: 1; }
 .status-dot {
-    min-width: 8px; min-height: 8px;
+    min-width: 5px; min-height: 5px;
     border-radius: 99px;
-    background-color: alpha(@zchat_sidebar_fg, 0.3);
+    border: 2px solid alpha(@zchat_sidebar_fg, 0.45);
 }
-.status-dot.online { background-color: @zchat_online; box-shadow: 0 0 6px alpha(@zchat_online, 0.6); }
+.status-dot.online { border-color: @zchat_online; background-color: @zchat_online; box-shadow: 0 0 6px alpha(@zchat_online, 0.6); }
 .badge {
     font-size: 0.75em;
     font-weight: 800;
