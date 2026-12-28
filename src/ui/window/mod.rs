@@ -221,6 +221,8 @@ pub(super) struct Widgets {
     pub popup: popup::Popup,
     /// Matches for the `:emoji` being typed.
     pub emoji_popup: crate::ui::emoji_popup::EmojiPopup,
+    /// Shown while files are dragged over the chat.
+    pub drop_hint: gtk::Label,
 }
 
 pub(super) struct Completion {

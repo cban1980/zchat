@@ -218,6 +218,7 @@ and `:event`. Return `:eat` to stop zchat's default display/handling.
 | `:notify` | `nick`, `online` (`"true"` / `"false"`) — a nick on the notify list came online / went offline |
 | `:backlog` | Bouncer mode: one line of the backlog the core replays when zchat attaches. `type` (the event it would have been: `"privmsg"`, `"join"`, …), that event's fields, and `ts` (its unix time). Your own lines are included. Returning `:eat` does nothing |
 | `:backlog_done` | Bouncer mode: the replay is over; `lines` = how many `:backlog` events were sent |
+| `:file` | A file was dropped on the chat; one event for each. `path`, `buffer` and `network` (where it was dropped), `number` and `count` (1 of 3). zchat takes dropped files only while a script handles this, and does nothing else with them (after zchat 0.2.17) |
 
 Replayed backlog never reaches the other handlers, so a greeter doesn't greet
 yesterday's joins. To read what was said while zchat was closed, handle

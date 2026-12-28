@@ -8,6 +8,7 @@ mod dcc;
 pub mod emoji;
 mod emoji_popup;
 mod events;
+mod file_drop;
 pub mod input;
 pub mod layout;
 pub mod menus;
