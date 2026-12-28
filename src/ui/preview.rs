@@ -19,7 +19,7 @@ use gtk::{gdk, gdk_pixbuf, glib, graphene, gsk};
 use super::window::{lazy_tag, open_url, set_fg, Shared, STATUS};
 use crate::config::{LinkPreviews, Network};
 use crate::event::NetId;
-use crate::preview::{fetch, is_supported_image, target, Target};
+use crate::preview::{fetch, has_too_many_scans, image_size, image_type, target, Target};
 
 /// The box a picture is scaled down to fit, in logical pixels.
 const MAX_W: i32 = 320;
@@ -33,10 +33,20 @@ const PER_MESSAGE: usize = 3;
 const AUTO_MAX: usize = 10;
 const AUTO_WINDOW: Duration = Duration::from_secs(60);
 
+const DECODE_TIMEOUT: Duration = Duration::from_secs(30);
+
 const SHOW: &str = "Show preview";
 const HIDE: &str = "Hide";
 
+/// Pictures kept in memory, in all buffers together; the oldest turn back
+/// into buttons.
+const MAX_PICTURES: usize = 60;
+
+/// A picture on show: its buffer, the mark its block starts at, its link.
+type Shown = (glib::WeakRef<gtk::TextBuffer>, gtk::TextMark, String);
+
 thread_local! {
+    static SHOWN: RefCell<VecDeque<Shown>> = const { RefCell::new(VecDeque::new()) };
     static AUTO: RefCell<VecDeque<Instant>> = const { RefCell::new(VecDeque::new()) };
 }
 
@@ -190,6 +200,27 @@ fn block_at(iter: &gtk::TextIter) -> Option<(gtk::TextTag, String)> {
     })
 }
 
+/// The text of a buffer without its previews: what people said, not what
+/// linked sites are called.
+pub(super) fn text_without_previews(text: &gtk::TextBuffer) -> String {
+    let mut out = String::new();
+    let mut start = text.start_iter();
+    loop {
+        let mut end = start;
+        if !end.ends_line() {
+            end.forward_to_line_end();
+        }
+        // An empty line has no tags of its own; previews have none.
+        if start == end || block_at(&start).is_none() {
+            out.push_str(&text.text(&start, &end, false));
+            out.push('\n');
+        }
+        if !start.forward_line() {
+            return out;
+        }
+    }
+}
+
 fn on_button(iter: &gtk::TextIter) -> bool {
     iter.buffer()
         .tag_table()
@@ -277,11 +308,17 @@ fn runtime() -> Option<&'static tokio::runtime::Runtime> {
 /// known, as it may have a proxy.
 fn network(state: &Shared, net: NetId) -> Result<Network, String> {
     let st = state.borrow();
-    st.nets
+    let mut network = st
+        .nets
         .get(&net)
         .and_then(|n| n.params.as_ref().map(|p| p.network.clone()))
         .or_else(|| st.config.network(&st.net_name(net)).cloned())
-        .ok_or_else(|| "unknown network".to_string())
+        .ok_or_else(|| "unknown network".to_string())?;
+    if st.remote {
+        // The bouncer's own address; this computer doesn't have it.
+        network.bind_host.clear();
+    }
+    Ok(network)
 }
 
 /// Fetch the preview of `url` into the block at `mark`; deletes the mark.
@@ -302,9 +339,23 @@ fn load(state: &Shared, net: NetId, mark: &gtk::TextMark, url: &str) {
     let job = {
         let target = target.clone();
         rt.spawn(async move {
-            let got = fetch(&target, Some(&network)).await?;
+            let got = fetch(&target, &network).await?;
             let image = got.image;
-            let pic = tokio::task::spawn_blocking(move || decode(&image, scale)).await??;
+            // One at a time: a decoded picture can take 200 MB for a moment.
+            // The permit goes along, so giving up on a slow one doesn't start
+            // another next to it.
+            static DECODING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+            let decoded = async {
+                let permit = DECODING.acquire().await?;
+                tokio::task::spawn_blocking(move || {
+                    let _permit = permit;
+                    decode(&image, scale)
+                })
+                .await?
+            };
+            let pic = tokio::time::timeout(DECODE_TIMEOUT, decoded)
+                .await
+                .map_err(|_| anyhow::anyhow!("decoding took too long"))??;
             Ok::<_, anyhow::Error>((pic, got.title))
         })
     };
@@ -326,14 +377,60 @@ fn load(state: &Shared, net: NetId, mark: &gtk::TextMark, url: &str) {
                 }
             }
             Ok(Err(e)) => {
-                log::info!("no preview of {url}: {e:#}");
+                log::debug!("no preview: {e:#}");
                 Content::Failed(e.to_string())
             }
             Err(_) => Content::Failed("can't read the image".into()),
         };
-        replace_block(&state, &mark, &url, &content);
-        delete_mark(&mark);
+        let picture = matches!(content, Content::Picture { .. });
+        if replace_block(&state, &mark, &url, &content) && picture {
+            remember(&state, mark, url);
+        } else {
+            delete_mark(&mark);
+        }
     });
+}
+
+/// Does a picture for `url` still start at `mark`?
+fn has_picture(text: &gtk::TextBuffer, mark: &gtk::TextMark, url: &str) -> bool {
+    let mut it = text.iter_at_mark(mark);
+    let tag = text.tag_table().lookup(&format!("pv:{url}"));
+    if !tag.is_some_and(|t| it.starts_tag(Some(&t))) {
+        return false;
+    }
+    // On the block's first line, after its line break.
+    it.forward_char();
+    while !it.ends_line() {
+        if it.paintable().is_some() {
+            return true;
+        }
+        it.forward_char();
+    }
+    false
+}
+
+/// Note a new picture, and drop the oldest if there are too many.
+fn remember(state: &Shared, mark: gtk::TextMark, url: String) {
+    let Some(text) = mark.buffer() else { return };
+    let old = SHOWN.with_borrow_mut(|s| {
+        // Hidden, cleared or trimmed since, or the buffer was closed.
+        s.retain(|(text, mark, url)| {
+            let Some(text) = text.upgrade() else {
+                return false;
+            };
+            let there = !mark.is_deleted() && has_picture(&text, mark, url);
+            if !there {
+                delete_mark(mark);
+            }
+            there
+        });
+        s.push_back((text.downgrade(), mark, url));
+        (s.len() > MAX_PICTURES).then(|| s.pop_front()).flatten()
+    });
+    if let Some((_, mark, url)) = old {
+        replace_block(state, &mark, &url, &Content::Button);
+        delete_mark(&mark);
+    }
 }
 
 /// A decoded picture, scaled to fit.
@@ -359,11 +456,16 @@ fn fit(w: i32, h: i32, scale: i32) -> (i32, i32) {
 /// Decode (off the main thread). Animations show their first frame.
 fn decode(bytes: &[u8], scale: i32) -> anyhow::Result<Picture> {
     use std::sync::{Arc, Mutex};
-    if !is_supported_image(bytes) {
-        anyhow::bail!("not a supported image");
+    let too_large = |w: i64, h: i64| w * h > MAX_PIXELS;
+    let (w, h) = image_size(bytes).ok_or_else(|| anyhow::anyhow!("not a supported image"))?;
+    if too_large(w.into(), h.into()) || has_too_many_scans(bytes) {
+        anyhow::bail!("the image is too large");
     }
+    // Name the loader: left to itself gdk-pixbuf picks any installed one.
+    let mime = image_type(bytes).ok_or_else(|| anyhow::anyhow!("not a supported image"))?;
     let full = Arc::new(Mutex::new((0, 0)));
-    let loader = gdk_pixbuf::PixbufLoader::new();
+    let loader = gdk_pixbuf::PixbufLoader::with_mime_type(mime)
+        .map_err(|_| anyhow::anyhow!("no support for {mime} installed"))?;
     {
         let full = full.clone();
         loader.connect_size_prepared(move |l, w, h| {
@@ -376,12 +478,12 @@ fn decode(bytes: &[u8], scale: i32) -> anyhow::Result<Picture> {
             }
         });
     }
+    // Again with what the decoder makes of the header, where it says so
+    // before decoding: in pieces, to stop once the header has been read.
     let too_large = || {
         let (w, h) = full.lock().map(|f| *f).unwrap_or_default();
-        i64::from(w) * i64::from(h) > MAX_PIXELS
+        too_large(w.into(), h.into())
     };
-    // In pieces, so that a picture that is far too large is dropped once its
-    // header has been read.
     for part in bytes.chunks(4096) {
         if let Err(e) = loader.write(part) {
             let _ = loader.close();
@@ -494,9 +596,14 @@ mod tests {
         assert_eq!(p.pixels[..3], [255, 0, 0]);
         assert!(decode(&png[..60], 1).is_err());
         assert!(decode(b"<svg/>", 1).is_err());
-        // A header that promises 100000×100000 pixels.
+        // A header that promises 100000×100000 pixels: refused by its size,
+        // before a decoder sees it.
         let mut bomb = png.clone();
         bomb[16..24].copy_from_slice(&[0, 1, 0x86, 0xa0, 0, 1, 0x86, 0xa0]);
-        assert!(decode(&bomb, 1).is_err());
+        let why = decode(&bomb, 1).err().unwrap().to_string();
+        assert_eq!(why, "the image is too large");
+        let jpg = pb.save_to_bufferv("jpeg", &[]).unwrap();
+        assert_eq!(image_size(&jpg), Some((800, 400)));
+        assert_eq!(decode(&jpg, 1).unwrap().full, (800, 400));
     }
 }

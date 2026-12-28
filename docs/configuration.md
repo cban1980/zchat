@@ -165,7 +165,7 @@ link_previews = "click"   # "off", "click" or "auto"
 - `click` puts a **Show preview** button under the message, and nothing is fetched until you click it. `auto` fetches previews as messages come in; older messages from the bouncer or the server's history get the button instead, and so do links beyond ten a minute.
 - Click the picture to open the link (with its [link handler](#opening-links-with-apps), if any), or **Hide** to remove it. `/preview` does what the newest button in the buffer does.
 - **Privacy:** fetching a preview shows your IP address to the site, and the client fetches it, not the bouncer. With `auto`, anyone who can post a link to an image on their own server can learn your address. A network's `proxy` is used for previews of links posted there, and zchat never falls back to a direct connection. In bouncer mode the same proxy address is tried from your computer.
-- Links to your own computer or local network are never fetched. Images over 10 MB are refused, animations show their first frame, and nothing is kept on disk.
+- Only HTTPS is used (`http` links are tried as `https`), and addresses of your own computer or local network are refused. With a proxy it is the proxy that looks names up, so such a name can still make it open a connection, but without a valid certificate nothing is requested. Images over 10 MB are refused, animations show their first frame, and nothing is kept on disk.
 
 ## Server notices
 

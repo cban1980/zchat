@@ -220,7 +220,7 @@ pub(in crate::ui) fn open_url(state: &Shared, url: &str) {
 
 /// `handlers: false` always uses the default browser ("Open in Browser").
 pub(in crate::ui) fn open_url_with(state: &Shared, url: &str, handlers: bool) {
-    let full = if url.starts_with("www.") {
+    let full = if url.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("www.")) {
         format!("https://{url}")
     } else {
         url.to_string()

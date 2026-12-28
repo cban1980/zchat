@@ -308,9 +308,7 @@ pub(super) fn lastlog(state: &Shared, net: NetId, buffer: &str, args: &str) {
         let Some(b) = st.buffer(net, buffer) else {
             return;
         };
-        let (s, e) = b.text.bounds();
-        b.text
-            .text(&s, &e, false)
+        super::preview::text_without_previews(&b.text)
             .lines()
             .filter(|l| l.to_lowercase().contains(&needle) && !l.contains("new messages"))
             .map(|l| l.replace('\t', " ").trim().to_string())

@@ -28,10 +28,9 @@ pub(super) fn open(state: &Shared) {
     let (window, text, title) = {
         let st = state.borrow();
         let Some(b) = st.cur() else { return };
-        let (s, e) = b.text.bounds();
         (
             st.w.window.clone(),
-            b.text.text(&s, &e, false).to_string(),
+            super::preview::text_without_previews(&b.text),
             b.name.clone(),
         )
     };
