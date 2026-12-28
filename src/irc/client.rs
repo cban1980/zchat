@@ -8,7 +8,7 @@
 //! [`super::session::Session`].
 
 use std::collections::{HashMap, VecDeque};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -21,7 +21,7 @@ use super::codec::Codec;
 use super::message::IrcMessage;
 use super::session::{Ended, Memory, Session};
 use super::{proxy, tls};
-use crate::config::{IpFamily, ProxyType, TlsVerify};
+use crate::config::{IpFamily, Network, ProxyType, TlsVerify};
 use crate::event::{AppEvent, ClientCommand, ConnectParams, EventTx, NetCommand, NetEvent, NetId};
 
 /// Longest inbound line accepted (tags may be 8 KiB, plus the 512-byte
@@ -344,9 +344,9 @@ async fn open_tcp(params: &ConnectParams) -> Result<TcpStream> {
     let net = &params.network;
     let srv = params.server();
     match net.proxy {
-        ProxyType::None => connect_tcp(&srv.host, srv.port, params).await,
+        ProxyType::None => connect_tcp(&srv.host, srv.port, net, |_| true, usize::MAX).await,
         kind => {
-            let mut s = connect_tcp(&net.proxy_host, net.proxy_port, params)
+            let mut s = connect_tcp(&net.proxy_host, net.proxy_port, net, |_| true, usize::MAX)
                 .await
                 .context("connecting to proxy")?;
             let pass = net.proxy_password.clone().unwrap_or_default();
@@ -380,10 +380,17 @@ async fn open_tcp(params: &ConnectParams) -> Result<TcpStream> {
 
 /// Resolve `host`, filter by address family, optionally bind to the local
 /// (v)host, and connect with a timeout — trying each address in turn.
-async fn connect_tcp(host: &str, port: u16, params: &ConnectParams) -> Result<TcpStream> {
-    let net = &params.network;
+/// Connect to `host`, at one of its first `max` addresses that `allowed`
+/// accepts, with `net`'s address family and bind host.
+pub(crate) async fn connect_tcp(
+    host: &str,
+    port: u16,
+    net: &Network,
+    allowed: fn(IpAddr) -> bool,
+    max: usize,
+) -> Result<TcpStream> {
     let h = host.trim().trim_start_matches('[').trim_end_matches(']');
-    let addrs: Vec<SocketAddr> = tokio::net::lookup_host((h, port))
+    let mut addrs: Vec<SocketAddr> = tokio::net::lookup_host((h, port))
         .await
         .with_context(|| format!("resolving {h}"))?
         .filter(|a| match net.ip_family {
@@ -394,6 +401,11 @@ async fn connect_tcp(host: &str, port: u16, params: &ConnectParams) -> Result<Tc
         .collect();
     if addrs.is_empty() {
         bail!("{h}: no address found ({})", net.ip_family.label());
+    }
+    addrs.retain(|a| allowed(a.ip()));
+    addrs.truncate(max);
+    if addrs.is_empty() {
+        bail!("not a public address");
     }
 
     let bind_addrs: Vec<SocketAddr> = {

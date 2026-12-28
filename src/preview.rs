@@ -1,13 +1,15 @@
 //! Link previews: which links have one, and fetching it.
 //!
 //! Anyone in a channel can post a link, so everything here is untrusted.
-//! The fetcher only speaks http(s), sends no cookies, referrer or zchat
-//! version, refuses addresses that aren't on the public internet (after
-//! resolving the name, on the address it then connects to, and again for
-//! every redirect), and caps time and size. With a proxy, everything goes
+//! The fetcher sends no cookies, referrer or zchat version, refuses addresses
+//! that aren't on the public internet (after resolving the name, on the
+//! address it then connects to, and again for every redirect), and caps time
+//! and size. It only speaks HTTPS (http links are upgraded): a router or a
+//! service on the local network has no certificate for the name in a
+//! stranger's link, so it never gets a request even if that name leads to it. With a proxy, everything goes
 //! through it, names included; it never falls back to a direct connection.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -20,13 +22,15 @@ use tokio_rustls::rustls::pki_types::ServerName;
 use tokio_rustls::TlsConnector;
 
 use crate::config::{Network, ProxyType};
-use crate::irc::proxy;
+use crate::irc::{client::connect_tcp, proxy};
 
 /// The largest image fetched, in bytes.
 const MAX_IMAGE: usize = 10 * 1024 * 1024;
 const MAX_JSON: usize = 64 * 1024;
 const MAX_HEAD: usize = 32 * 1024;
 const MAX_REDIRECTS: usize = 4;
+/// Addresses of one name tried, so a link can't make zchat scan a list.
+const MAX_ADDRESSES: usize = 4;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const TOTAL_TIMEOUT: Duration = Duration::from_secs(25);
 
@@ -116,15 +120,15 @@ fn spotify_item(u: &Url) -> Option<(&'static str, String)> {
 /// address, which shouldn't lead anywhere else.
 fn is_spotify_picture(url: &str) -> bool {
     Url::parse(url).is_ok_and(|u| {
-        u.tls
-            && ["spotifycdn.com", "scdn.co"]
-                .iter()
-                .any(|d| u.host == *d || u.host.ends_with(&format!(".{d}")))
+        ["spotifycdn.com", "scdn.co"]
+            .iter()
+            .any(|d| u.host == *d || u.host.ends_with(&format!(".{d}")))
     })
 }
 
-/// Fetch the preview for `target`, through `net`'s proxy if it has one.
-pub async fn fetch(target: &Target, net: Option<&Network>) -> Result<Fetched> {
+/// Fetch the preview for `target` the way `net` connects: through its proxy,
+/// from its bind host, with its address family.
+pub async fn fetch(target: &Target, net: &Network) -> Result<Fetched> {
     let work = async {
         match target {
             Target::Image(url) => Ok(Fetched {
@@ -195,7 +199,8 @@ fn clean(s: &str) -> String {
         .map(|c| if c.is_whitespace() { ' ' } else { c })
         .filter(|c| {
             !c.is_control()
-                && !matches!(*c as u32, 0x200E | 0x200F | 0x202A..=0x202E | 0x2066..=0x2069 | 0xFFFC)
+                && !matches!(*c as u32, 0x061C | 0x200B | 0x200E | 0x200F | 0x202A..=0x202E
+                    | 0x2060..=0x206F | 0xFEFF | 0xFFFC | 0xE0000..=0xE007F)
         })
         .collect();
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -212,7 +217,6 @@ fn clean(s: &str) -> String {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Url {
-    tls: bool,
     /// Lowercase; IPv6 without brackets.
     host: String,
     port: u16,
@@ -223,9 +227,9 @@ struct Url {
 impl Url {
     fn parse(s: &str) -> Result<Url> {
         let (scheme, rest) = s.split_once("://").context("not a web link")?;
-        let tls = match scheme.to_ascii_lowercase().as_str() {
-            "https" => true,
-            "http" => false,
+        let upgrade = match scheme.to_ascii_lowercase().as_str() {
+            "https" => false,
+            "http" => true,
             _ => bail!("not a web link"),
         };
         let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
@@ -237,6 +241,9 @@ impl Url {
         let (host, port) = if let Some(v6) = authority.strip_prefix('[') {
             let (h, p) = v6.split_once(']').context("bad address")?;
             h.parse::<std::net::Ipv6Addr>().context("bad address")?;
+            if !p.is_empty() && !p.starts_with(':') {
+                bail!("bad address");
+            }
             (h, p.strip_prefix(':'))
         } else {
             match authority.split_once(':') {
@@ -245,9 +252,19 @@ impl Url {
             }
         };
         let port = match port {
-            Some(p) if !p.is_empty() => p.parse().context("bad port")?,
-            _ if tls => 443,
-            _ => 80,
+            Some(p) if !p.is_empty() => {
+                if !p.bytes().all(|b| b.is_ascii_digit()) {
+                    bail!("bad port");
+                }
+                p.parse().context("bad port")?
+            }
+            _ if upgrade => 80,
+            _ => 443,
+        };
+        let port = match (upgrade, port) {
+            (true, 80) => 443,
+            (true, _) => bail!("not an encrypted link"),
+            (false, p) => p,
         };
         let v6 = host.contains(':');
         if host.is_empty()
@@ -259,7 +276,6 @@ impl Url {
             bail!("unsupported host name");
         }
         Ok(Url {
-            tls,
             host: host.to_ascii_lowercase(),
             port,
             path: encode_path(tail),
@@ -272,10 +288,7 @@ impl Url {
         let next = if l.contains("://") && !l.starts_with(['/', '?']) {
             Url::parse(l)?
         } else if let Some(rest) = l.strip_prefix("//") {
-            Url::parse(&format!(
-                "{}://{rest}",
-                if self.tls { "https" } else { "http" }
-            ))?
+            Url::parse(&format!("https://{rest}"))?
         } else {
             let path = if l.starts_with('/') {
                 l.to_string()
@@ -288,9 +301,6 @@ impl Url {
                 ..self.clone()
             }
         };
-        if self.tls && !next.tls {
-            bail!("redirected to an unencrypted link");
-        }
         Ok(next)
     }
 
@@ -300,7 +310,7 @@ impl Url {
         } else {
             self.host.clone()
         };
-        if self.port == if self.tls { 443 } else { 80 } {
+        if self.port == 443 {
             host
         } else {
             format!("{host}:{}", self.port)
@@ -365,12 +375,36 @@ fn is_public(ip: IpAddr) -> bool {
     }
 }
 
+/// A name that can't be on the public internet: "localhost", "router",
+/// "nas.lan", and numbers some resolvers take as addresses ("127.1").
+fn is_local_name(host: &str) -> bool {
+    let host = host.trim_end_matches('.');
+    let last = host.rsplit('.').next().unwrap_or("");
+    !host.contains('.')
+        || last.starts_with(|c: char| c.is_ascii_digit())
+        || matches!(
+            last,
+            "localhost" | "local" | "localdomain" | "internal" | "lan" | "home" | "corp"
+        )
+        || host.ends_with(".home.arpa")
+}
+
+/// Web servers only: a link shouldn't make everyone in a channel send a
+/// request to somebody's mail or IRC server. (Above 1023: the ports browsers
+/// refuse, and more of IRC's.)
+fn port_allowed(port: u16) -> bool {
+    match port {
+        443 => true,
+        0..=1023 => false,
+        1719 | 1720 | 1723 | 2049 | 3659 | 4045 | 4190 | 5060 | 5061 | 6000 | 6566 | 10080 => false,
+        6660..=6669 | 6679 | 6697 | 7000 => false,
+        _ => true,
+    }
+}
+
 // ---------------------------------------------------------------------------
 // HTTP
 // ---------------------------------------------------------------------------
-
-trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
-impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
 
 fn tls() -> Result<TlsConnector> {
     static TLS: OnceLock<TlsConnector> = OnceLock::new();
@@ -382,44 +416,24 @@ fn tls() -> Result<TlsConnector> {
     Ok(TLS.get_or_init(|| c).clone())
 }
 
-async fn connect(u: &Url, net: Option<&Network>) -> Result<TcpStream> {
+async fn connect(u: &Url, net: &Network) -> Result<TcpStream> {
     let literal = u.host.parse::<IpAddr>().ok();
     if literal.is_some_and(|ip| !is_public(ip)) {
         bail!("not a public address");
     }
-    let Some(net) = net.filter(|n| n.proxy != ProxyType::None) else {
-        let addrs: Vec<SocketAddr> = tokio::net::lookup_host((u.host.as_str(), u.port))
-            .await
-            .context("host not found")?
-            .collect();
-        let mut last = anyhow!("not a public address");
-        for a in addrs.into_iter().filter(|a| is_public(a.ip())) {
-            match timeout(CONNECT_TIMEOUT, TcpStream::connect(a)).await {
-                Ok(Ok(s)) => return Ok(s),
-                Ok(Err(e)) => last = anyhow!("can't connect: {e}"),
-                Err(_) => last = anyhow!("can't connect: timed out"),
-            }
-        }
-        return Err(last);
-    };
+    if !port_allowed(u.port) {
+        bail!("unusual port");
+    }
+    if net.proxy == ProxyType::None {
+        return connect_tcp(&u.host, u.port, net, is_public, MAX_ADDRESSES).await;
+    }
     // The proxy resolves the name (no DNS query from here), so names that
     // can only be local are refused by name.
-    if literal.is_none()
-        && (!u.host.contains('.')
-            || [".localhost", ".local", ".internal", ".lan", ".home.arpa"]
-                .iter()
-                .any(|s| u.host.trim_end_matches('.').ends_with(s))
-            // "127.1" and the like: numbers some resolvers take as addresses.
-            || u.host
-                .trim_end_matches('.')
-                .rsplit('.')
-                .next()
-                .is_some_and(|l| l.starts_with(|c: char| c.is_ascii_digit())))
-    {
+    if literal.is_none() && is_local_name(&u.host) {
         bail!("not a public address");
     }
     let via = async {
-        let mut s = TcpStream::connect((net.proxy_host.as_str(), net.proxy_port)).await?;
+        let mut s = connect_tcp(&net.proxy_host, net.proxy_port, net, |_| true, usize::MAX).await?;
         let pass = net.proxy_password.as_deref().unwrap_or_default();
         let user = &net.proxy_username;
         match net.proxy {
@@ -434,20 +448,15 @@ async fn connect(u: &Url, net: Option<&Network>) -> Result<TcpStream> {
         .context("the network's proxy failed")
 }
 
-async fn get(url: &str, net: Option<&Network>, kind: &str, max: usize) -> Result<Vec<u8>> {
+async fn get(url: &str, net: &Network, kind: &str, max: usize) -> Result<Vec<u8>> {
     let mut u = Url::parse(url)?;
     for _ in 0..=MAX_REDIRECTS {
         let tcp = connect(&u, net).await?;
-        let s: Box<dyn Stream> = if u.tls {
-            let name = ServerName::try_from(u.host.clone()).context("bad host name")?;
-            let s = timeout(CONNECT_TIMEOUT, tls()?.connect(name, tcp))
-                .await
-                .map_err(|_| anyhow!("TLS timed out"))?
-                .context("TLS failed")?;
-            Box::new(s)
-        } else {
-            Box::new(tcp)
-        };
+        let name = ServerName::try_from(u.host.clone()).context("bad host name")?;
+        let s = timeout(CONNECT_TIMEOUT, tls()?.connect(name, tcp))
+            .await
+            .map_err(|_| anyhow!("TLS timed out"))?
+            .context("no valid certificate")?;
         match request(s, &u, kind, max).await? {
             Reply::Body(b) => return Ok(b),
             Reply::Redirect(to) => u = u.join(&to)?,
@@ -585,14 +594,122 @@ async fn line<R: AsyncBufRead + Unpin>(r: &mut R, left: &mut usize) -> Result<St
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
-/// Is this one of the image formats zchat shows (by its first bytes, not by
-/// what the server calls it)?
-pub fn is_supported_image(b: &[u8]) -> bool {
-    b.starts_with(b"\x89PNG\r\n\x1a\n")
-        || b.starts_with(b"\xff\xd8\xff")
-        || b.starts_with(b"GIF87a")
-        || b.starts_with(b"GIF89a")
-        || (b.starts_with(b"RIFF") && b.get(8..12) == Some(b"WEBP"))
+/// The type of an image zchat shows (by its first bytes, not by what the
+/// server calls it); `None` for anything else.
+pub fn image_type(b: &[u8]) -> Option<&'static str> {
+    if b.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if b.starts_with(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else if b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if b.starts_with(b"RIFF") && b.get(8..12) == Some(b"WEBP") {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+/// The width and height an image claims, from its raw header: the largest
+/// if there are several. Some decoders only tell after unpacking everything,
+/// and a few hundred KB can unpack to gigabytes.
+pub fn image_size(b: &[u8]) -> Option<(u32, u32)> {
+    let le16 = |i: usize| Some(u32::from(u16::from_le_bytes([*b.get(i)?, *b.get(i + 1)?])));
+    let be16 = |i: usize| Some(u32::from(u16::from_be_bytes([*b.get(i)?, *b.get(i + 1)?])));
+    let le24 = |i: usize| Some(le16(i)? | u32::from(*b.get(i + 2)?) << 16);
+    let size = match image_type(b)? {
+        "image/png" => {
+            if b.get(12..16)? != b"IHDR" {
+                return None;
+            }
+            (be16(16)? << 16 | be16(18)?, be16(20)? << 16 | be16(22)?)
+        }
+        "image/jpeg" => {
+            // Segments up to the first scan; its pixels need a frame header.
+            let mut at = 2;
+            let mut size: Option<(u32, u32)> = None;
+            loop {
+                if *b.get(at)? != 0xff {
+                    return None;
+                }
+                let kind = *b.get(at + 1)?;
+                match kind {
+                    0xff => {
+                        at += 1; // padding
+                        continue;
+                    }
+                    0x01 | 0xd0..=0xd7 => {
+                        at += 2; // no contents
+                        continue;
+                    }
+                    0xda | 0xd9 => break size?,
+                    0xc0..=0xcf if !matches!(kind, 0xc4 | 0xc8 | 0xcc) => {
+                        let (w, h) = size.unwrap_or_default();
+                        size = Some((w.max(be16(at + 7)?), h.max(be16(at + 5)?)));
+                    }
+                    _ => {}
+                }
+                at += 2 + be16(at + 2)?.max(2) as usize;
+            }
+        }
+        "image/gif" => {
+            let table = |flags: u8| {
+                if flags & 0x80 == 0 {
+                    0
+                } else {
+                    3usize << ((flags & 7) + 1)
+                }
+            };
+            let (mut w, mut h) = (le16(6)?, le16(8)?);
+            let mut at = 13 + table(*b.get(10)?);
+            // Every frame has its own size too. A cut-off file ends the walk.
+            while let Some(kind) = b.get(at) {
+                at += match kind {
+                    0x21 => 2,
+                    0x2c => {
+                        let (Some(fw), Some(fh), Some(flags)) =
+                            (le16(at + 5), le16(at + 7), b.get(at + 9))
+                        else {
+                            break;
+                        };
+                        w = w.max(fw);
+                        h = h.max(fh);
+                        11 + table(*flags)
+                    }
+                    _ => break,
+                };
+                while let Some(n) = b.get(at) {
+                    at += 1 + usize::from(*n);
+                    if *n == 0 {
+                        break;
+                    }
+                }
+            }
+            (w, h)
+        }
+        _ => match b.get(12..16)? {
+            b"VP8X" => (le24(24)? + 1, le24(27)? + 1),
+            b"VP8 " if b.get(23..26)? == [0x9d, 0x01, 0x2a] => {
+                (le16(26)? & 0x3fff, le16(28)? & 0x3fff)
+            }
+            b"VP8L" if *b.get(20)? == 0x2f => {
+                let v = le16(21)? | le16(23)? << 16;
+                ((v & 0x3fff) + 1, (v >> 14 & 0x3fff) + 1)
+            }
+            _ => return None,
+        },
+    };
+    (size.0 > 0 && size.1 > 0).then_some(size)
+}
+
+/// A progressive JPEG with absurdly many passes: tiny, but very slow to
+/// decode. (Inside a scan 0xff is always escaped, so this counts scans.)
+pub fn has_too_many_scans(b: &[u8]) -> bool {
+    image_type(b) == Some("image/jpeg")
+        && b.windows(2)
+            .filter(|w| *w == [0xff, 0xda])
+            .nth(100)
+            .is_some()
 }
 
 #[cfg(test)]
@@ -625,6 +742,7 @@ mod tests {
             "https://open.spotify.com/track/short",
             "https://open.spotify.com.evil.example/track/4uLU6hMCjMI75M1A2tKUQC",
             "https://example.org/?f=a.png",
+            "http://example.org:8080/a.png",
             "ftp://example.org/a.png",
             "file:///home/me/a.png",
         ] {
@@ -644,10 +762,11 @@ mod tests {
             "https://image-cdn-fa.spotifycdn.com/image/x"
         ));
         assert!(!is_spotify_picture("https://evilspotifycdn.com/image/x"));
-        assert!(!is_spotify_picture("http://i.scdn.co/image/x"));
+        assert!(is_spotify_picture("https://i.scdn.co/image/x"));
         for u in [
             "https://example.org/a.PNG",
-            "http://example.org:8080/a/b.jpeg?w=1#x",
+            "https://example.org:8443/a/b.jpeg?w=1#x",
+            "http://example.org/a.jpg",
             "https://example.org/bild%20å.webp",
         ] {
             assert_eq!(target(u), Some(Target::Image(u.into())), "{u}");
@@ -663,13 +782,22 @@ mod tests {
         assert_eq!(u.join("c.png").unwrap().path, "/a/c.png");
         assert_eq!(u.join("/c d.png").unwrap().path, "/c%20d.png");
         let other = u.join("//cdn.example/x").unwrap();
-        assert_eq!((other.host.as_str(), other.tls), ("cdn.example", true));
-        assert!(u.join("http://example.org/a.png").is_err());
+        assert_eq!((other.host.as_str(), other.port), ("cdn.example", 443));
+        // Never unencrypted.
+        assert_eq!(u.join("http://example.org/a.png").unwrap().port, 443);
+        assert!(u.join("http://example.org:8080/a.png").is_err());
+        for bad in [
+            "https://[2606:4700::1]x/a",
+            "https://a.example:+80/a",
+            "https://a.example:x/",
+        ] {
+            assert!(Url::parse(bad).is_err(), "{bad}");
+        }
         assert!(u.join("file:///etc/passwd").is_err());
         // Nothing in a link can add request headers.
         assert!(!encode_path("/a\r\nX: y").contains(['\r', '\n', ' ']));
-        let v6 = Url::parse("http://[2606:4700::1]:81/a.png").unwrap();
-        assert_eq!(v6.host_header(), "[2606:4700::1]:81");
+        let v6 = Url::parse("https://[2606:4700::1]:8443/a.png").unwrap();
+        assert_eq!(v6.host_header(), "[2606:4700::1]:8443");
         assert!(Url::parse("http://exa mple.org/").is_err());
     }
 
@@ -718,7 +846,13 @@ mod tests {
             "[::1]",
             "[::ffff:127.0.0.1]",
         ] {
-            let r = get(&format!("http://{host}:{port}/a.png"), None, "image/", 100).await;
+            let r = get(
+                &format!("https://{host}:{port}/a.png"),
+                &Network::default(),
+                "image/",
+                100,
+            )
+            .await;
             assert!(r.is_err(), "{host}");
         }
         // With a proxy they aren't even asked for.
@@ -728,8 +862,17 @@ mod tests {
             proxy_port: port,
             ..Default::default()
         };
-        for host in ["127.0.0.1", "localhost", "127.1", "router.lan", "[::1]"] {
-            let r = get(&format!("http://{host}/a.png"), Some(&net), "image/", 100).await;
+        for host in [
+            "127.0.0.1",
+            "localhost",
+            "localhost.",
+            "router.",
+            "x.localdomain.",
+            "127.1",
+            "router.lan",
+            "[::1]",
+        ] {
+            let r = get(&format!("https://{host}/a.png"), &net, "image/", 100).await;
             assert!(r.is_err(), "{host}");
         }
         let none = timeout(Duration::from_millis(50), l.accept()).await;
@@ -790,12 +933,53 @@ mod tests {
     }
 
     #[test]
+    fn web_ports_only() {
+        assert!([443, 8080, 8443, 3000].into_iter().all(port_allowed));
+        assert!(![0, 22, 25, 80, 6667, 6697].into_iter().any(port_allowed));
+    }
+
+    #[test]
+    fn image_sizes() {
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\x01\x86\xa0\0\0\x01\0";
+        assert_eq!(image_size(png), Some((100_000, 256)));
+        assert_eq!(image_size(&png[..20]), None);
+        // APP0, a frame header (300×200), then a scan.
+        let jpg = b"\xff\xd8\xff\xe0\0\x04ab\xff\xff\xc2\0\x0b\x08\0\xc8\x01\x2c\x01\x01\x11\0\xff\xda\0\x02";
+        assert_eq!(image_size(jpg), Some((300, 200)));
+        assert_eq!(image_size(b"\xff\xd8\xff\xda\0\x02"), None);
+        // A 1×1 screen with a 65535×2 frame after an extension.
+        let gif = b"GIF89a\x01\0\x01\0\0\0\0\x21\xf9\x04\0\0\0\0\0\x2c\0\0\0\0\xff\xff\x02\0\0\x02\x01\x44\0\x3b";
+        assert_eq!(image_size(gif), Some((65535, 2)));
+        let webp = |rest: &[u8]| [&b"RIFF\0\0\0\0WEBP"[..], rest].concat();
+        let x = webp(b"VP8X\x0a\0\0\0\0\0\0\0\x0f\x27\0\x01\0\0");
+        assert_eq!(image_size(&x), Some((10_000, 2)));
+        let l = webp(b"VP8L\0\0\0\0\x2f\x01\x80\0\0");
+        assert_eq!(image_size(&l), Some((2, 3)));
+        let v = webp(b"VP8 \0\0\0\0\0\0\0\x9d\x01\x2a\x40\x01\xf0\0");
+        assert_eq!(image_size(&v), Some((320, 240)));
+        // Cut off or damaged anywhere: no panic.
+        for img in [&png[..], jpg, gif, &x, &l, &v] {
+            for n in 0..img.len() {
+                let _ = image_size(&img[..n]);
+                let mut bad = img.to_vec();
+                bad[n] = 0xff;
+                let _ = image_size(&bad);
+            }
+        }
+        let mut slow = b"\xff\xd8\xff".to_vec();
+        assert!(!has_too_many_scans(&slow));
+        slow.extend([0xff, 0xda].repeat(200));
+        assert!(has_too_many_scans(&slow));
+    }
+
+    #[test]
     fn image_formats() {
-        assert!(is_supported_image(b"\x89PNG\r\n\x1a\nxx"));
-        assert!(is_supported_image(b"RIFF\0\0\0\0WEBPVP8 "));
-        assert!(!is_supported_image(b"RIFF\0\0\0\0WAVE"));
-        assert!(!is_supported_image(
-            b"<svg xmlns='http://www.w3.org/2000/svg'/>"
-        ));
+        assert_eq!(image_type(b"\x89PNG\r\n\x1a\nxx"), Some("image/png"));
+        assert_eq!(image_type(b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
+        assert_eq!(image_type(b"RIFF\0\0\0\0WAVE"), None);
+        assert_eq!(
+            image_type(b"<svg xmlns='http://www.w3.org/2000/svg'/>"),
+            None
+        );
     }
 }

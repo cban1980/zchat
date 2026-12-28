@@ -477,7 +477,7 @@ pub(super) fn typing(cx: &Cx, ev: AppEvent) {
             .borrow()
             .nets
             .get(&net)
-            .and_then(|n| n.hosts.get(&from.to_lowercase()).cloned())
+            .and_then(|n| n.hosts.get(&fold(net, &from)).cloned())
             .unwrap_or_default()
     );
     if ignored(state, net, bh, &from, &mask) {
@@ -511,7 +511,7 @@ pub(super) fn react(cx: &Cx, ev: AppEvent) {
             .borrow()
             .nets
             .get(&net)
-            .and_then(|n| n.hosts.get(&from.to_lowercase()).cloned())
+            .and_then(|n| n.hosts.get(&fold(net, &from)).cloned())
             .unwrap_or_default()
     );
     if eaten || ignored(state, net, bh, &from, &mask) {
@@ -527,7 +527,8 @@ pub(super) fn react(cx: &Cx, ev: AppEvent) {
             Part::Tab,
             Part::Nick(&from),
             Part::T(" reacted ", "event"),
-            Part::Body(&reaction, ""),
+            // Not a Body: a reaction is no place for links (and previews).
+            Part::T(&crate::format::strip(&reaction), ""),
         ],
         false,
     );

@@ -35,7 +35,7 @@ def js(**v) -> tuple:
 
 # (host, port) -> {path prefix: (content type, body)}
 SITES = {
-    ("images.example", 80): {
+    ("images.example", 443): {
         "/wide.png": ("image/png", png(800, 400, (60, 160, 220))),
         "/tall.png": ("image/png", png(300, 900, (220, 120, 60))),
         "/page.png": ("text/html", b"<html>not an image</html>")},
