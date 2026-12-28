@@ -378,8 +378,14 @@ fn input_group(cfg: &Cfg) -> adw::PreferencesGroup {
     input.add(&switch_row(
         cfg,
         "Replace emoji shortcodes",
-        Some("Turn :shortcodes: such as :thumbsup: into emoji when sending"),
+        Some("Turn :shortcodes: such as :thumbsup: into emoji as you type and when sending"),
         g!(behavior.replace_emoji_shortcodes),
+    ));
+    input.add(&switch_row(
+        cfg,
+        "Suggest emoji",
+        Some("List matching emoji while you type a name such as :smi"),
+        g!(behavior.suggest_emoji),
     ));
     input.add(&switch_row(
         cfg,

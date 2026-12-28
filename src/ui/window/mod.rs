@@ -219,6 +219,8 @@ pub(super) struct Widgets {
     pub status_bar: gtk::Label,
     /// Script popups floating over the chat view.
     pub popup: popup::Popup,
+    /// Matches for the `:emoji` being typed.
+    pub emoji_popup: crate::ui::emoji_popup::EmojiPopup,
 }
 
 pub(super) struct Completion {
