@@ -3,7 +3,7 @@
 //! A handler's `pattern` is a host, optionally with a path prefix:
 //! `youtube.com` matches youtube.com and its subdomains (www., m., music.),
 //! `*.example.org` only the subdomains, `open.spotify.com/track` only links
-//! whose path starts with /track. The `command` is split like a shell would
+//! whose path starts with /track. `images` matches picture files on any site. The `command` is split like a shell would
 //! split it (quotes, backslashes), but never run through a shell: the link
 //! is one argument, wherever `{url}` stands (or appended when no
 //! placeholder is used), so nothing in a link can become a command.
@@ -41,10 +41,21 @@ fn parse(url: &str) -> Option<Parsed<'_>> {
     })
 }
 
+/// The pattern for links to picture files, whatever the site.
+pub const IMAGES: &str = "images";
+
+const IMAGE_ENDINGS: [&str; 8] = [
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff",
+];
+
 /// Does `pattern` match `url`? Only http(s) links ever match.
 pub fn matches(pattern: &str, url: &str) -> bool {
     let Some(p) = parse(url) else { return false };
     let pattern = pattern.trim();
+    if pattern.eq_ignore_ascii_case(IMAGES) {
+        let path = p.path.to_ascii_lowercase();
+        return IMAGE_ENDINGS.iter().any(|e| path.ends_with(e));
+    }
     let pattern = pattern.split_once("://").map_or(pattern, |(_, rest)| rest);
     let (host_pat, path_pat) = match pattern.find('/') {
         Some(i) => (&pattern[..i], &pattern[i..]),
@@ -196,6 +207,10 @@ pub fn presets() -> Vec<(&'static str, LinkHandler)> {
         ("youtu.be → mpv", h("youtu.be", "mpv {url}")),
         ("Twitch → mpv", h("twitch.tv", "mpv {url}")),
         (
+            "Images from any site → mpv",
+            h(IMAGES, "mpv --image-display-duration=inf {url}"),
+        ),
+        (
             "Spotify → Spotify app",
             h("open.spotify.com", "spotify --uri={spotify_uri}"),
         ),
@@ -243,6 +258,16 @@ mod tests {
             "open.spotify.com/track/",
             "https://open.spotify.com/track/1"
         ));
+    }
+
+    #[test]
+    fn images_match_picture_files_on_any_site() {
+        assert!(matches("images", "https://a.example/x/Photo.JPG?w=1#top"));
+        assert!(matches(" Images ", "http://b.example:8080/a.webp"));
+        assert!(!matches("images", "https://a.example/?f=a.png"));
+        assert!(!matches("images", "https://a.example/a.png/page"));
+        assert!(!matches("images", "https://images/"));
+        assert!(!matches("images", "ftp://a.example/a.png"));
     }
 
     #[test]

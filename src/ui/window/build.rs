@@ -163,6 +163,7 @@ pub fn build(
     crate::ui::commands::wire(&state, &engine);
     crate::ui::emoji_popup::wire(&state);
     crate::ui::file_drop::wire(&state, &engine);
+    crate::ui::file_drop::wire_paste(&state, &engine);
     crate::ui::menus::wire(&state, &engine);
     crate::ui::search::wire(&state);
     crate::ui::input::wire_window_keys(&state);
