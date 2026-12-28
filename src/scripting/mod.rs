@@ -195,6 +195,7 @@ fn parse_action(a: &[Json]) -> Option<HostAction> {
         "clipboard" => HostAction::Clipboard(arg_str(a, 1)),
         "open_url" => HostAction::OpenUrl(arg_str(a, 1)),
         "refresh_status" => HostAction::RefreshStatus,
+        "preview_sites" => HostAction::PreviewSites(a.get(1).cloned().unwrap_or_default()),
         "script_settings" => HostAction::ScriptSettings(arg_str(a, 1)),
         "popup" => HostAction::Popup {
             net: arg_net(a, 1),

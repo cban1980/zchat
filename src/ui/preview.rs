@@ -74,6 +74,8 @@ enum Content {
         paintable: gdk::Paintable,
         caption: String,
     },
+    /// A post without a picture, or whose picture can't be had.
+    Words(String),
 }
 
 /// `body` was just printed as the last line of `buffer`: add previews of its
@@ -154,6 +156,10 @@ fn write_block(
         Content::Failed(why) => {
             text.insert_with_tags_by_name(&mut it, &format!("No preview: {why}  "), &["ts"]);
             text.insert_with_tags(&mut it, "Try again", &[&button]);
+        }
+        Content::Words(words) => {
+            text.insert_with_tags_by_name(&mut it, &format!("{words}  "), &["ts"]);
+            text.insert_with_tags(&mut it, HIDE, &[&button]);
         }
         Content::Picture { paintable, caption } => {
             text.insert_paintable(&mut it, paintable);
@@ -340,7 +346,9 @@ fn load(state: &Shared, net: NetId, mark: &gtk::TextMark, url: &str) {
         let target = target.clone();
         rt.spawn(async move {
             let got = fetch(&target, &network).await?;
-            let image = got.image;
+            let Some(image) = got.image else {
+                return Ok((None, got.title, got.video));
+            };
             // One at a time: a decoded picture can take 200 MB for a moment.
             // The permit goes along, so giving up on a slow one doesn't start
             // another next to it.
@@ -356,16 +364,16 @@ fn load(state: &Shared, net: NetId, mark: &gtk::TextMark, url: &str) {
             let pic = tokio::time::timeout(DECODE_TIMEOUT, decoded)
                 .await
                 .map_err(|_| anyhow::anyhow!("decoding took too long"))??;
-            Ok::<_, anyhow::Error>((pic, got.title))
+            Ok::<_, anyhow::Error>((Some(pic), got.title, got.video))
         })
     };
     let (state, mark, url) = (state.clone(), mark.clone(), url.to_string());
     glib::spawn_future_local(async move {
         let content = match job.await {
-            Ok(Ok((pic, title))) => {
-                let video = matches!(target, Target::YouTube(_));
+            Ok(Ok((None, title, _))) => Content::Words(title.unwrap_or_default()),
+            Ok(Ok((Some(pic), title, video))) => {
                 let caption = title.unwrap_or_else(|| {
-                    if video {
+                    if matches!(target, Target::YouTube(_)) {
                         "YouTube".into()
                     } else {
                         format!("{}×{}", pic.full.0, pic.full.1)

@@ -349,6 +349,36 @@ Put `${script:np}` in the status bar format (Preferences → Layout, or
 `appearance.layout.status_format`). The block runs on every status redraw;
 keep it cheap.
 
+### Link previews
+
+```ruby
+Zchat.preview_site("Vimeo", links: ["vimeo.com/#"],
+                   ask: "https://vimeo.com/api/oembed.json?url={link}",
+                   pictures: ["vimeocdn.com"], video: true)
+Zchat.remove_preview_site("Vimeo")
+```
+
+Describes a site, so that zchat can preview links to it. zchat fetches, with
+the user's [Link previews](configuration.md#link-previews) setting, the
+network's proxy and the usual limits; the script never sees the link.
+
+- `links`: which links. `*` is any part of the path and `#` a number; more may
+  follow, except after `/$`. `*.example.org/…` is any name under example.org,
+  `…/watch?v=*` a parameter. Other parameters are dropped before asking.
+- `ask`: the address to ask, with `{link}` or `{1}`, `{2}`… (what the wildcards
+  stood for). The answer is oEmbed or other JSON. Without `ask` the page itself
+  is read, for its `og:` tags. `ask: false` asks nothing; give a `picture`.
+- `title`, `author`, `picture`: where these are in the JSON (`"author.name"`,
+  `"pics.0.url"`, or an Array of places to try). For a page, `title` and
+  `author` can be `"title"` or `"description"`. `picture` can also be an
+  address with `{1}` in it.
+- `after`: the JSON starts after this text (for data inside a page).
+- `pictures`: domains the pictures may come from, besides the site itself.
+- `video`: draw a play button on the picture.
+
+A mistake in a description is reported in the script log. `previews.rb` in
+[zchat-scripts](https://github.com/cban1980/zchat-scripts) describes the big sites.
+
 ### Completion
 
 ```ruby

@@ -203,6 +203,11 @@ fn run(state: &Shared, action: HostAction) {
         }
         HostAction::OpenUrl(url) => open_url(state, &url),
         HostAction::RefreshStatus => super::layout::update_status(state),
+        HostAction::PreviewSites(sites) => {
+            for wrong in crate::preview::sites::set(&sites) {
+                crate::scripting::log("error", "zchat", &wrong);
+            }
+        }
         HostAction::ScriptSettings(_) => {} // needs the engine: see act()
         HostAction::Popup {
             net,

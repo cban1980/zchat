@@ -51,6 +51,13 @@ from webproxy import WebProxy  # noqa: E402
 APP_ID = "io.github.cban1980.zchat"
 SCRIPT = Path(__file__).with_name("smoke_script.rb")
 
+PHOTOS_SCRIPT = """
+Zchat.register(name: "Photos")
+Zchat.preview_site("Photos", links: ["photos.example/p/#"], ask: "https://photos.example/ask?u={link}",
+                   pictures: ["photos-cdn.example"], video: true)
+Zchat.preview_site("Pages", links: ["photos.example/page/*"])
+"""
+
 # Noise caused by the isolated test environment, not by zchat.
 ENV_NOISE_RX = re.compile(r"xdg-desktop-portal|org\.a11y\.atspi|RealtimeKit|ServiceUnknown|"
                           r"Unable to register the application|accessibility bus|gdk_frame_timings_submitted")
@@ -168,6 +175,25 @@ SCENARIOS = {
         ("/preview", None, 0.2),
         ("web:^images.example /tall.png$", None, 5.0),
         ("/buffer #test", "previews-clicked", 1.5)]},
+    # A site described by a script (Zchat.preview_site), until the script goes.
+    "previews-script": {"web": True, "startup": {"photos.rb": PHOTOS_SCRIPT},
+                        "config": {"behavior": {"link_previews": "auto"}, "core": {"setup_hint": False}}, "steps": [
+        ("/buffer #test", None, 0.5),
+        ("inject::alice!a@h PRIVMSG #test :https://photos.example/x/12?utm_source=x", None, 0.2),
+        ("noweb:photos.example", None, 0.5),
+        ("inject::alice!a@h PRIVMSG #test :https://photos.example/p/12?utm_source=x", None, 0.2),
+        ("web:^cdn.photos-cdn.example /12.png$", None, 5.0),
+        ("inject::bob!b@h PRIVMSG #test :https://photos.example/p/13", None, 0.2),
+        ("web:^photos.example /ask.*13$", None, 5.0),
+        ("noweb:images.example", None, 1.0),
+        ("inject::bob!b@h PRIVMSG #test :https://photos.example/page/14", None, 0.2),
+        ("web:^photos.example /page/14$", None, 5.0),
+        ("/buffer #test", "previews-script", 1.5),
+        ("rm:photos.rb", None, 1.5),
+        ("inject::bob!b@h PRIVMSG #test :https://photos.example/p/12", None, 0.2),
+        ("noweb:photos.example", None, 1.5),
+        ("/buffer #test", "previews-script-gone", 0.5)]},
+    "previews-script-external": {},
     "previews-off": {"web": True, "steps": [
         ("/buffer #test", None, 0.5),
         ("inject::alice!a@h PRIVMSG #test :look http://images.example/wide.png", None, 0.2),
@@ -724,6 +750,8 @@ SCENARIOS = {
 
 
 # The same watch steps on the external backend.
+SCENARIOS["previews-script-external"].update(SCENARIOS["previews-script"], config=dict(
+    SCENARIOS["previews-script"]["config"], scripting={"backend": "external", "ruby": "ruby"}))
 SCENARIOS["script-watch-external"].update(
     {k: v for k, v in SCENARIOS["script-watch"].items() if k != "config"})
 SCENARIOS["dalnet-external"] = dict(SCENARIOS["dalnet"], config=dict(
@@ -944,6 +972,9 @@ class Runner:
         first = sb / "config" / "zchat" / "scripts" if sc.get("legacy_scripts") else scripts
         first.mkdir(parents=True, exist_ok=True)
         shutil.copy(SCRIPT, first / "smoke.rb")
+        # "startup": more scripts that are there from the start.
+        for script, source in sc.get("startup", {}).items():
+            (first / script).write_text(source)
         # A stand-in default browser: links zchat opens in "the browser" are
         # written to config/browserhit instead of starting the real one.
         apps = sb / "data" / "applications"

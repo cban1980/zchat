@@ -157,7 +157,7 @@ command = "spotify --uri={spotify_uri}"
 
 ## Link previews
 
-zchat can show linked images (PNG, JPEG, GIF, WebP), YouTube videos (picture, title, channel) and Spotify tracks, albums, artists, playlists and podcasts (cover art, title) under the message. This is part of the client; no script is needed. It is **off by default**: turn it on in **Preferences → Behavior → Link Previews**, or in the config:
+zchat can show linked images (PNG, JPEG, GIF, WebP), YouTube videos (picture, title, channel) and Spotify tracks, albums, artists, playlists and podcasts (cover art, title) under the message. This is part of the client; no script is needed. Scripts can add more sites ([how](scripting.md#link-previews)); `previews.rb` from [zchat-scripts](https://github.com/cban1980/zchat-scripts) adds X, Instagram, TikTok, Vimeo and about fifty more. It is **off by default**: turn it on in **Preferences → Behavior → Link Previews**, or in the config:
 
 ```toml
 [behavior]
