@@ -19,6 +19,7 @@ pub mod script_watch;
 pub mod scripts_ui;
 pub mod search;
 pub mod snotices;
+mod talk;
 pub mod theme;
 pub mod themes;
 mod typing;

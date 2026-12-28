@@ -271,6 +271,7 @@ pub(super) fn nick_change(cx: &Cx, ev: AppEvent) {
     for ch in &chans {
         if let Some(b) = state.borrow_mut().buffer_mut(net, ch) {
             members::rename(&net_isupport(net), &mut b.users, &old, &new);
+            b.talk.rename(&ko, fold(net, &new));
         }
         if !eaten && (bh.show_nick_changes || same_name(net, &old, me)) {
             let hide = crate::ui::activity::smart_filtered(&state.borrow(), net, ch, &old);

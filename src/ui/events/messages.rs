@@ -163,6 +163,7 @@ pub(super) fn privmsg(cx: &Cx, ev: AppEvent) {
                 }
                 if !private {
                     crate::ui::activity::spoke(state, net, &buf, &from);
+                    crate::ui::talk::heard(state, net, &buf, me, &from, rest);
                 }
                 let hl = crate::ui::activity::is_highlight(state, bh, me, &from, rest);
                 print(
@@ -238,6 +239,7 @@ pub(super) fn privmsg(cx: &Cx, ev: AppEvent) {
     }
     if !private {
         crate::ui::activity::spoke(state, net, &buf, &from);
+        crate::ui::talk::heard(state, net, &buf, me, &from, &text);
     }
     let hl = crate::ui::activity::is_highlight(state, bh, me, &from, &text);
     print(

@@ -96,6 +96,8 @@ pub(super) struct Buffer {
     pub joined: bool,
     /// lowercase nick -> unix time they last spoke (smart filter).
     pub spoke: HashMap<String, i64>,
+    /// Who talks with whom, for Tab completion.
+    pub talk: crate::ui::talk::Talk,
     /// Lines sent from this buffer (Up/Down), and unsent input.
     pub history: Vec<String>,
     pub draft: String,
@@ -227,6 +229,8 @@ pub(super) struct Widgets {
 
 pub(super) struct Completion {
     pub prefix_start: usize,
+    /// What stood after the cursor.
+    pub rest: String,
     pub candidates: Vec<String>,
     pub index: usize,
 }

@@ -58,6 +58,9 @@ pub(in crate::ui) fn send_to(state: &Shared, net: NetId, cmd: ClientCommand) {
         }
         other => other,
     };
+    if let ClientCommand::Privmsg { target, text } = &cmd {
+        crate::ui::talk::said(state, net, target, text);
+    }
     expect_echo(state, net, &cmd);
     let tx = state.borrow().cmd_tx.clone();
     let _ = tx.send_blocking((net, cmd));
