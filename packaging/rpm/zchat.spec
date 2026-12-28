@@ -23,7 +23,7 @@
 %{!?_metainfodir:%global _metainfodir %{_datadir}/metainfo}
 
 Name:           zchat
-Version:        0.2.18
+Version:        0.2.19
 Release:        1%{?dist}
 Summary:        XChat/HexChat-style IRC client with Ruby scripting
 License:        GPL-2.0-or-later
@@ -142,6 +142,10 @@ cargo test --release --offline --locked --no-default-features --lib
 %{_unitdir}/zchat-core@.service
 
 %changelog
+* Mon Dec 28 2026 cban1980 - 0.2.19-1
+- Link previews: scripts can describe more sites (Zchat.preview_site), and
+  posts without a picture show their text
+
 * Mon Dec 28 2026 cban1980 - 0.2.18-1
 - Files dropped on the chat and pictures pasted with Ctrl+V go to scripts
   that handle the :file event

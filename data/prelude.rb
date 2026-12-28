@@ -25,8 +25,9 @@ rescue LoadError
 end
 
 module Zchat
-  VERSION = "0.2.18"
+  VERSION = "0.2.19"
 
+  PREVIEW_OPTIONS = %i[ask after title author picture pictures video].freeze
   MENU_CONTEXTS = %i[nick channel query network url text].freeze
   MODIFIERS = %i[input send display].freeze
 
@@ -219,6 +220,7 @@ module Zchat
   @modifiers    = Hash.new { |h, k| h[k] = [] }
   @status_items = {}  # name => { owner:, block: }
   @status_errors = {}
+  @preview_sites = {}  # name => { owner:, site: }
   @completers   = []
   @ctcp         = Hash.new { |h, k| h[k] = [] }
   @buffers      = {}  # lowercase name => Buffer
@@ -410,6 +412,25 @@ module Zchat
     end
 
     def refresh_status = __act("refresh_status")
+
+    # ---- Link previews -----------------------------------------------------
+    # Zchat.preview_site("Vimeo", links: ["vimeo.com/#"],
+    #                    ask: "https://vimeo.com/api/oembed.json?url={link}",
+    #                    pictures: ["vimeocdn.com"], video: true)
+    # zchat does the fetching (with the network's proxy, and only when link
+    # previews are on). See docs/scripting.md for the options.
+    def preview_site(name, links:, **options)
+      unknown = options.keys - PREVIEW_OPTIONS
+      raise ArgumentError, "unknown option #{unknown.join(", ")} (#{PREVIEW_OPTIONS.join(", ")})" unless unknown.empty?
+      @preview_sites[name.to_s] = { owner: script_name, site: { name: name.to_s, links: Array(links), **options } }
+      __preview_sites
+    end
+
+    def remove_preview_site(name)
+      @preview_sites.delete(name.to_s) && __preview_sites
+    end
+
+    def __preview_sites = __act("preview_sites", @preview_sites.values.map { |s| s[:site] })
 
     # ---- Completion --------------------------------------------------------
     # Zchat.on_complete { |word, candidates, ctx| candidates + extra }
@@ -937,6 +958,7 @@ module Zchat
       @menus.each_value { |items| items.reject! { |i| i[:owner] == name } }
       @timers.values.select { |t| t.owner == name }.each(&:cancel)
       @modifiers.each_value { |ms| ms.reject! { |o, _| o == name } }
+      __preview_sites if @preview_sites.reject! { |_, s| s[:owner] == name }
       had_items = @status_items.reject! { |_, i| i[:owner] == name }
       @completers.reject! { |o, _| o == name }
       @ctcp.each_value { |hs| hs.reject! { |o, _| o == name } }

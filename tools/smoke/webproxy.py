@@ -43,6 +43,14 @@ SITES = {
     ("www.youtube.com", 443): {"/oembed?": js(title="A stand-in video <b>&amp;", author_name="Some Channel")},
     ("open.spotify.com", 443): {"/oembed?": js(
         title="A stand-in song", thumbnail_url="https://image-cdn-fa.spotifycdn.com/image/cover")},
+    # For sites that a script describes.
+    ("photos.example", 443): {
+        "/ask?u=https%3A%2F%2Fphotos.example%2Fp%2F12": js(
+            title="A stand-in post", author_name="Someone", thumbnail_url="https://cdn.photos-cdn.example/12.png"),
+        "/ask?u=https%3A%2F%2Fphotos.example%2Fp%2F13": js(
+            title="Its picture is elsewhere", thumbnail_url="https://images.example/wide.png"),
+        "/page/14": ("text/html", b'<meta property="og:title" content="Only &quot;words&quot;">')},
+    ("cdn.photos-cdn.example", 443): {"/12.png": ("image/png", png(400, 300, (150, 90, 210)))},
     ("image-cdn-fa.spotifycdn.com", 443): {"/image/cover": ("image/png", png(300, 300, (60, 200, 100)))},
 }
 

@@ -9,6 +9,8 @@
 //! stranger's link, so it never gets a request even if that name leads to it. With a proxy, everything goes
 //! through it, names included; it never falls back to a direct connection.
 
+pub mod sites;
+
 use std::net::IpAddr;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -45,14 +47,19 @@ pub enum Target {
         kind: &'static str,
         id: String,
     },
+    /// A link on a site that a script described.
+    Post(sites::Post),
 }
 
 /// What was fetched.
 #[derive(Debug)]
 pub struct Fetched {
-    pub image: Vec<u8>,
+    /// `None`: only words.
+    pub image: Option<Vec<u8>>,
     /// YouTube: "title — channel"; Spotify: "title (track)".
     pub title: Option<String>,
+    /// The picture stands for a video.
+    pub video: bool,
 }
 
 /// The preview `url` can have, going by the link alone.
@@ -68,6 +75,9 @@ pub fn target(url: &str) -> Option<Target> {
     }
     if let Some((kind, id)) = spotify_item(&u) {
         return Some(Target::Spotify { kind, id });
+    }
+    if let Some(post) = sites::find(&u) {
+        return Some(Target::Post(post));
     }
     let path = u.path.split('?').next().unwrap_or("").to_ascii_lowercase();
     [".png", ".jpg", ".jpeg", ".gif", ".webp"]
@@ -132,8 +142,9 @@ pub async fn fetch(target: &Target, net: &Network) -> Result<Fetched> {
     let work = async {
         match target {
             Target::Image(url) => Ok(Fetched {
-                image: get(url, net, "image/", MAX_IMAGE).await?,
+                image: Some(get(url, net, "image/", MAX_IMAGE).await?),
                 title: None,
+                video: false,
             }),
             Target::YouTube(id) => {
                 let thumb = format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg");
@@ -145,7 +156,8 @@ pub async fn fetch(target: &Target, net: &Network) -> Result<Fetched> {
                     get(&info, net, "application/json", MAX_JSON)
                 );
                 Ok(Fetched {
-                    image: image?,
+                    image: Some(image?),
+                    video: true,
                     // The picture alone is still a preview.
                     title: info.ok().and_then(|j| video_title(&j)),
                 })
@@ -161,9 +173,10 @@ pub async fn fetch(target: &Target, net: &Network) -> Result<Fetched> {
                     .as_str()
                     .filter(|u| is_spotify_picture(u))
                     .context("no cover art")?;
-                let title = clean(v["title"].as_str().unwrap_or_default());
+                let title = clean(v["title"].as_str().unwrap_or_default(), 100);
                 Ok(Fetched {
-                    image: get(cover, net, "image/", MAX_IMAGE).await?,
+                    image: Some(get(cover, net, "image/", MAX_IMAGE).await?),
+                    video: false,
                     title: Some(if title.is_empty() {
                         format!("Spotify {kind}")
                     } else {
@@ -171,6 +184,7 @@ pub async fn fetch(target: &Target, net: &Network) -> Result<Fetched> {
                     }),
                 })
             }
+            Target::Post(post) => post.fetch(net).await,
         }
     };
     timeout(TOTAL_TIMEOUT, work)
@@ -181,7 +195,7 @@ pub async fn fetch(target: &Target, net: &Network) -> Result<Fetched> {
 fn video_title(json: &[u8]) -> Option<String> {
     let v: serde_json::Value = serde_json::from_slice(json).ok()?;
     let field = |k: &str| {
-        let s = clean(v.get(k)?.as_str()?);
+        let s = clean(v.get(k)?.as_str()?, 100);
         (!s.is_empty()).then_some(s)
     };
     let title = field("title")?;
@@ -192,8 +206,8 @@ fn video_title(json: &[u8]) -> Option<String> {
 }
 
 /// Remote text for one line of the chat: no control or text-direction
-/// characters, whitespace collapsed, and not too long.
-fn clean(s: &str) -> String {
+/// characters, whitespace collapsed, and at most `max` characters.
+fn clean(s: &str, max: usize) -> String {
     let s: String = s
         .chars()
         .map(|c| if c.is_whitespace() { ' ' } else { c })
@@ -204,8 +218,8 @@ fn clean(s: &str) -> String {
         })
         .collect();
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
-    if s.chars().count() > 100 {
-        s.chars().take(99).collect::<String>() + "…"
+    if s.chars().count() > max {
+        s.chars().take(max - 1).collect::<String>() + "…"
     } else {
         s
     }
@@ -483,10 +497,10 @@ async fn request<S: AsyncRead + AsyncWrite + Unpin>(
          Accept: {}\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
         u.path,
         u.host_header(),
-        if kind == "image/" {
-            "image/png,image/jpeg,image/gif,image/webp"
-        } else {
-            kind
+        match kind {
+            "image/" => "image/png,image/jpeg,image/gif,image/webp",
+            "" => "application/json,text/html",
+            kind => kind,
         },
     );
     s.write_all(req.as_bytes()).await?;
@@ -539,7 +553,10 @@ async fn request<S: AsyncRead + AsyncWrite + Unpin>(
     if !matches!(encoding.as_str(), "" | "identity") {
         bail!("unsupported encoding");
     }
-    let too_big = || anyhow!("larger than {} MB", MAX_IMAGE / 1024 / 1024);
+    let too_big = || match max / 1024 / 1024 {
+        0 => anyhow!("the reply is too large"),
+        mb => anyhow!("larger than {mb} MB"),
+    };
     let mut body = Vec::new();
     if chunked {
         loop {
@@ -929,7 +946,7 @@ mod tests {
         let j = br#"{"title":"A\u202e  b\nc <i>","author_name":"Chan"}"#;
         assert_eq!(video_title(j).as_deref(), Some("A b c <i> — Chan"));
         assert_eq!(video_title(b"nope"), None);
-        assert_eq!(clean(&"x".repeat(300)).chars().count(), 100);
+        assert_eq!(clean(&"x".repeat(300), 100).chars().count(), 100);
     }
 
     #[test]

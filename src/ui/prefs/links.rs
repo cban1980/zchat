@@ -78,8 +78,8 @@ pub(in crate::ui) fn previews_group(cfg: &Cfg) -> adw::PreferencesGroup {
     let grp = group(
         "Link Previews",
         Some(
-            "Show linked images, YouTube videos and Spotify music under the message. Fetching a \
-             preview shows your IP address to the site, also in bouncer mode, and \
+            "Show linked images, YouTube videos and Spotify music under the message; scripts can \
+             add more sites. Fetching a preview shows your IP address to the site, also in bouncer mode, and \
              anyone can post a link: with Automatic, a message is enough. A \
              network's proxy is used if it has one.",
         ),

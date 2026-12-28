@@ -87,6 +87,8 @@ pub enum HostAction {
     Clipboard(String),
     OpenUrl(String),
     RefreshStatus,
+    /// The sites scripts describe for link previews.
+    PreviewSites(serde_json::Value),
     /// Open the Script Manager at this script's page.
     ScriptSettings(String),
     /// Show or update a popup over a buffer's chat view.
