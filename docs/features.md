@@ -25,7 +25,7 @@ An overview of what zchat does, with links to the pages that describe each part.
 - Optional previews of linked images, YouTube videos and Spotify music under the message. Off by default. See [Link previews](configuration.md#link-previews).
 - Right-click menus for nicks, channels, queries, networks, links and selected text, configurable in TOML and extensible from Ruby. See [Right-click menus](configuration.md#right-click-menus).
 - A channel settings window with modes, topic, members with hostnames, per-channel auto-op lists and the ban, quiet and exception lists in one place. See [Channel settings and auto-op](configuration.md#channel-settings-and-auto-op).
-- Emoji: a picker button, `:shortcode:` replacement and Tab completion. See [Emoji](configuration.md#emoji).
+- Emoji: a picker button, a list of matches while you type `:smi`, and `:shortcode:` replacement as you type. See [Emoji](configuration.md#emoji).
 - Desktop integration: a tray icon (StatusNotifierItem) with unread and highlight counts, close-to-tray, and a status file for waybar. See [Tray icon and status bar](configuration.md#tray-icon-and-status-bar).
 - Dark by default. `appearance.theme = "system"` follows the desktop or GTK colour scheme. See [Theming](theming.md).
 

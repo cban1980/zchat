@@ -810,6 +810,50 @@ pub fn complete(prefix: &str) -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
+/// Emoji whose name contains `part`, those that start with it first.
+pub fn search(part: &str) -> Vec<(&'static str, &'static str)> {
+    let lower = part.to_ascii_lowercase();
+    let mut out = complete(&lower);
+    out.extend(
+        SHORTCODES
+            .iter()
+            .filter(|(k, _)| !k.starts_with(&lower) && k.contains(&lower)),
+    );
+    out.truncate(MAX_COMPLETIONS);
+    out
+}
+
+/// The `:name` being typed at the end of `text`, if any: where its colon is
+/// and the name (two characters or more, so `:D` and `:p` are left alone).
+pub fn typed(text: &str) -> Option<(usize, &str)> {
+    let colon = text.rfind(':')?;
+    let name = &text[colon + 1..];
+    (name.len() >= 2 && name.bytes().all(is_code_byte) && opens(text, colon))
+        .then_some((colon, name))
+}
+
+/// If `text` ends with a complete `:name:`, where it starts and its emoji.
+pub fn finished(text: &str) -> Option<(usize, &'static str)> {
+    let body = text.strip_suffix(':')?;
+    let colon = body.rfind(':')?;
+    let emoji = lookup(&body[colon + 1..])?;
+    opens(text, colon).then_some((colon, emoji))
+}
+
+/// Can the colon at `at` open a shortcode? Not in a link, a time
+/// (`12:30:45`) or a word (`std::fire`).
+fn opens(text: &str, at: usize) -> bool {
+    let before = &text[..at];
+    let word = before
+        .rfind(char::is_whitespace)
+        .map_or(before, |i| &before[i..]);
+    !word.contains("://")
+        && !before
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || c == ':' || c == '_')
+}
+
 /// Replaces every `:shortcode:` whose code is known with its emoji.
 ///
 /// Unknown codes, text inside `http://`, `https://` and `ftp://` URLs, and
@@ -910,6 +954,49 @@ mod tests {
         assert_eq!(lookup("flag_gb"), Some("\u{1F1EC}\u{1F1E7}"));
         assert_eq!(lookup("flag_de"), Some("\u{1F1E9}\u{1F1EA}"));
         assert_eq!(lookup("one"), Some("1\u{FE0F}\u{20E3}"));
+    }
+
+    #[test]
+    fn search_puts_names_that_start_with_it_first() {
+        let names: Vec<_> = search("SMI").into_iter().map(|(k, _)| k).collect();
+        let first_other = names.iter().position(|k| !k.starts_with("smi"));
+        assert!(names[0].starts_with("smi") && names.contains(&"smile"));
+        assert!(names[first_other.unwrap()..]
+            .iter()
+            .all(|k| !k.starts_with("smi") && k.contains("smi")));
+        assert!(search("zzzz").is_empty());
+    }
+
+    #[test]
+    fn names_being_typed() {
+        assert_eq!(typed("hi :smi"), Some((3, "smi")));
+        assert_eq!(typed("(:smi"), Some((1, "smi")));
+        assert_eq!(typed("å😄:+1"), Some(("å😄".len(), "+1")));
+        for t in [
+            "",
+            ":",
+            ":D",
+            ":p",
+            "hi :smi le",
+            "12:30",
+            "http://a:smi",
+            "std::smi",
+            "a:smi",
+        ] {
+            assert_eq!(typed(t), None, "{t}");
+        }
+        assert_eq!(finished("hi :smile:"), Some((3, lookup("smile").unwrap())));
+        assert_eq!(finished("😄:fire:").map(|f| f.0), Some(4));
+        for t in [
+            "::",
+            ":nope:",
+            "12:100:",
+            "http://x/:fire:",
+            ":smile",
+            "a:fire:",
+        ] {
+            assert_eq!(finished(t), None, "{t}");
+        }
     }
 
     #[test]

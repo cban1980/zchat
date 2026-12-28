@@ -28,6 +28,9 @@ pub(super) fn key(
     let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
     let stop = Some(glib::Propagation::Stop);
 
+    if super::emoji_popup::key(state, entry, keyval, mods) {
+        return stop;
+    }
     // Shift+Enter: a line break (each line is sent as its own message).
     if shift && !ctrl && matches!(keyval, gdk::Key::Return | gdk::Key::KP_Enter) {
         insert_raw(entry, "\n");
@@ -77,7 +80,7 @@ pub(super) fn key(
 }
 
 /// Insert `text` at the cursor without triggering paste protection.
-fn insert_raw(entry: &gtk::Entry, text: &str) {
+pub(super) fn insert_raw(entry: &gtk::Entry, text: &str) {
     BYPASS.with(|b| b.set(true));
     let mut pos = entry.position();
     entry.insert_text(text, &mut pos);

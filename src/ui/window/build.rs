@@ -161,6 +161,7 @@ pub fn build(
     // Before the command handler: it clears the entry on Enter.
     crate::ui::typing::wire(&state);
     crate::ui::commands::wire(&state, &engine);
+    crate::ui::emoji_popup::wire(&state);
     crate::ui::menus::wire(&state, &engine);
     crate::ui::search::wire(&state);
     crate::ui::input::wire_window_keys(&state);
@@ -455,6 +456,8 @@ fn build_widgets(app: &adw::Application) -> Widgets {
     chat_overlay.set_child(Some(&scroller));
     let popup = super::popup::build();
     chat_overlay.add_overlay(&popup.card);
+    let emoji_popup = crate::ui::emoji_popup::build();
+    chat_overlay.add_overlay(&emoji_popup.card);
     chat_box.append(&chat_overlay);
     chat_box.append(&status_bar);
     chat_box.append(&input_bar);
@@ -510,6 +513,7 @@ fn build_widgets(app: &adw::Application) -> Widgets {
         chat_box,
         status_bar,
         popup,
+        emoji_popup,
     }
 }
 

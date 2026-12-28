@@ -6,6 +6,7 @@ pub mod commands;
 pub mod core_setup;
 mod dcc;
 pub mod emoji;
+mod emoji_popup;
 mod events;
 pub mod input;
 pub mod layout;

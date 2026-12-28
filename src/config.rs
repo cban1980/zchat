@@ -304,6 +304,7 @@ pub struct BehaviorOverrides {
     pub reply_to_ctcp: Option<bool>,
     pub auto_away_minutes: Option<u32>,
     pub replace_emoji_shortcodes: Option<bool>,
+    pub suggest_emoji: Option<bool>,
 }
 
 macro_rules! overlay {
@@ -320,7 +321,7 @@ impl BehaviorOverrides {
         overlay!(out, ov; show_joins_parts, show_quits, show_nick_changes, server_notices_to_status,
             server_notices_buffer, open_query_on_privmsg, highlight_words, highlight_ignore_nicks, notify_on_highlight,
             notify_on_private, beep_on_highlight, ignore, ctcp_version_reply, reply_to_ctcp,
-            auto_away_minutes, replace_emoji_shortcodes);
+            auto_away_minutes, replace_emoji_shortcodes, suggest_emoji);
         out
     }
 }
@@ -934,8 +935,11 @@ pub struct Behavior {
     pub close_to_tray: bool,
     /// Save servers connected with /server <host> to the network list.
     pub save_adhoc_servers: bool,
-    /// Turn :shortcodes: (e.g. :thumbsup:) into emoji when sending.
+    /// Turn :shortcodes: (e.g. :thumbsup:) into emoji as they are typed,
+    /// and when sending.
     pub replace_emoji_shortcodes: bool,
+    /// List matching emoji while a `:name` is typed.
+    pub suggest_emoji: bool,
     /// Show the emoji picker button in the input line (Ctrl+. also opens it).
     pub show_emoji_button: bool,
     pub input_history_size: usize,
@@ -1011,6 +1015,7 @@ impl Default for Behavior {
             close_to_tray: true,
             save_adhoc_servers: true,
             replace_emoji_shortcodes: true,
+            suggest_emoji: true,
             show_emoji_button: true,
             input_history_size: 500,
             auto_away_minutes: 0,

@@ -71,6 +71,16 @@ const BASE_CSS: &str = r#"
     border: 1px solid alpha(@zchat_accent, 0.5);
     box-shadow: 0 4px 16px @zchat_shadow;
 }
+.emoji-popup {
+    border-radius: 10px;
+    background-color: mix(@zchat_chat_bg, @zchat_chat_fg, 0.07);
+    color: @zchat_chat_fg;
+    border: 1px solid alpha(@zchat_accent, 0.5);
+    box-shadow: 0 4px 16px @zchat_shadow;
+}
+.emoji-list { background: none; color: @zchat_chat_fg; padding: 4px; }
+.emoji-list row { padding: 4px 8px; border-radius: 6px; min-height: 0; }
+.emoji-list row:selected { background-color: alpha(@zchat_accent, 0.3); color: @zchat_chat_fg; }
 .script-popup .popup-title { font-weight: 700; color: @zchat_accent; }
 .script-popup .popup-body { color: @zchat_chat_fg; }
 .script-popup .popup-body link { color: @zchat_accent; }
