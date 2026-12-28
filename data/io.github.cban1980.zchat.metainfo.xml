@@ -58,7 +58,7 @@
   <releases>
     <release version="0.2.18" date="2026-12-28">
       <description>
-        <p>Mentions and private messages stand out by shape as well as colour, and the default themes are safe for colourblind eyes. Scripts can take files dropped on the chat and pictures pasted with Ctrl+V. A link rule can open picture links from any site in an app. Folders and files in script settings are picked with a button.</p>
+        <p>Mentions and private messages stand out by shape as well as colour, and the default themes are safe for colourblind eyes. Tab completes the nick of whoever you are talking with first. Scripts can take files dropped on the chat and pictures pasted with Ctrl+V. A link rule can open picture links from any site in an app. Folders and files in script settings are picked with a button.</p>
       </description>
     </release>
     <release version="0.2.17" date="2026-12-28">
