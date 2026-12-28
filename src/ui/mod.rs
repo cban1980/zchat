@@ -11,6 +11,7 @@ pub mod input;
 pub mod layout;
 pub mod menus;
 pub mod prefs;
+pub mod preview;
 mod script_host;
 pub mod script_watch;
 pub mod scripts_ui;

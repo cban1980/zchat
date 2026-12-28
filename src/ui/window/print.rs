@@ -319,6 +319,14 @@ fn print_ex(
             st.logger.log(&network, &name, &plain);
         }
     }
+    // Links in what someone said (not topics, events or status lines).
+    if parts.iter().any(|p| matches!(p, Part::Nick(_))) {
+        for p in parts {
+            if let Part::Body(s, _) = p {
+                crate::ui::preview::offer(state, net, buffer, s);
+            }
+        }
+    }
     crate::ui::layout::schedule(state);
     update_tray(state);
 }
@@ -515,6 +523,9 @@ pub(in crate::ui) fn wire_link_clicks(state: &Shared) {
             if view.buffer().has_selection() {
                 return;
             }
+            if iter_at(&view, x, y).is_some_and(|i| crate::ui::preview::click(&state, &i)) {
+                return;
+            }
             if let Some(url) = url_at(&view, x, y) {
                 open_url(&state, &url);
             }
@@ -526,7 +537,9 @@ pub(in crate::ui) fn wire_link_clicks(state: &Shared) {
     {
         let view = view.clone();
         motion.connect_motion(move |_, x, y| {
-            let cursor = if url_at(&view, x, y).is_some() {
+            let over_preview =
+                iter_at(&view, x, y).is_some_and(|i| crate::ui::preview::is_clickable(&i));
+            let cursor = if over_preview || url_at(&view, x, y).is_some() {
                 "pointer"
             } else {
                 "text"

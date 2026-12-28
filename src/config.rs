@@ -944,6 +944,21 @@ pub struct Behavior {
     /// Open matching links with a specific app (first match wins); other
     /// links open in the default browser. See `crate::links`.
     pub link_handlers: Vec<LinkHandler>,
+    /// Show linked images, YouTube videos and Spotify music under messages.
+    /// See [`LinkPreviews`].
+    pub link_previews: LinkPreviews,
+}
+
+/// Previews of links. Fetching one tells the site your IP address, so nothing is fetched unless this is turned on.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkPreviews {
+    #[default]
+    Off,
+    /// A "Show preview" button under the message.
+    Click,
+    /// Fetched as messages come in (not for backlog).
+    Auto,
 }
 
 /// "Open links to `pattern` with `command`" (e.g. youtube.com → mpv {url}).
@@ -1000,6 +1015,7 @@ impl Default for Behavior {
             input_history_size: 500,
             auto_away_minutes: 0,
             link_handlers: vec![],
+            link_previews: LinkPreviews::Off,
         }
     }
 }

@@ -22,6 +22,7 @@ An overview of what zchat does, with links to the pages that describe each part.
 
 - A WeeChat-style layout: numbered buffer tree, activity hotlist, status bar, and mouse-resizable panes that can sit on either side. See [Layout](configuration.md#layout).
 - Search in a buffer (`Ctrl+F`, `/lastlog`), per-buffer notification levels (all, highlights, muted), a smart join/part filter, collapsed netsplits, a `/list` channel browser, a links list, `/alias`, highlight regexes, paste protection, multi-line input, per-buffer input history and drafts, unread count in the window title, and zoom. See [Interface and notifications](configuration.md#interface-and-notifications).
+- Optional previews of linked images, YouTube videos and Spotify music under the message. Off by default. See [Link previews](configuration.md#link-previews).
 - Right-click menus for nicks, channels, queries, networks, links and selected text, configurable in TOML and extensible from Ruby. See [Right-click menus](configuration.md#right-click-menus).
 - A channel settings window with modes, topic, members with hostnames, per-channel auto-op lists and the ban, quiet and exception lists in one place. See [Channel settings and auto-op](configuration.md#channel-settings-and-auto-op).
 - Emoji: a picker button, `:shortcode:` replacement and Tab completion. See [Emoji](configuration.md#emoji).

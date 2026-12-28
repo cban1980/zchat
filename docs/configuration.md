@@ -7,7 +7,7 @@ zchat reads `~/.config/zchat/config.toml`. A complete default file is written on
 | `[identity]` | Global defaults: `nick`, `alt_nicks` (tried in order on 433), `username` (ident), `realname`, `quit_message`, `part_message`, `away_message` |
 | `[appearance]` | `theme` (`dark` / `light` / `system`), `theme_name`, `theme_name_light` (see [Theming](theming.md)), `layout` (see [Layout](#layout)), `chat_font`, `input_font`, `list_font` (Pango descriptions, e.g. `"JetBrains Mono 11"`), `show_timestamps`, `timestamp_format`, `colored_nicks`, `render_mirc_formatting`, `show_user_list`, `show_topic_bar`, `align_nicks`, `nick_column_width`, `show_day_separators`, `show_avatars`, `line_spacing`, `max_scrollback_lines`, `show_nick_prefix_in_messages`, `nick_max_width` |
 | `[appearance.colors]` | The color keys of a theme file (see [Theme files](theming.md#theme-files)), e.g. `background`, `link`, `nicks` (palette), `mirc` (16 colors). Any CSS color; empty = follow the theme |
-| `[behavior]` | `autoconnect`, `default_network` (default `IRCnet`), `show_joins_parts`, `show_quits`, `show_nick_changes`, `server_notices_to_status`, `server_notices_buffer` (see [Server notices](#server-notices)), `open_query_on_privmsg`, `highlight_words`, `highlight_ignore_nicks`, `notify_on_highlight`, `notify_on_private`, `beep_on_highlight`, `ignore` (nicks, `nick!user@host` globs, or `account:NAME` / `$a:NAME` for a services account), `ctcp_version_reply`, `reply_to_ctcp`, `completion_suffix`, `tray_icon`, `close_to_tray`, `save_adhoc_servers`, `replace_emoji_shortcodes`, `show_emoji_button`, `input_history_size`, `auto_away_minutes`, `away_on_detach`, `keep_nick` (see [Bouncer](bouncer-setup.md#what-the-core-does-by-itself)), `link_handlers` (see [Opening links with apps](#opening-links-with-apps)) |
+| `[behavior]` | `autoconnect`, `default_network` (default `IRCnet`), `show_joins_parts`, `show_quits`, `show_nick_changes`, `server_notices_to_status`, `server_notices_buffer` (see [Server notices](#server-notices)), `open_query_on_privmsg`, `highlight_words`, `highlight_ignore_nicks`, `notify_on_highlight`, `notify_on_private`, `beep_on_highlight`, `ignore` (nicks, `nick!user@host` globs, or `account:NAME` / `$a:NAME` for a services account), `ctcp_version_reply`, `reply_to_ctcp`, `completion_suffix`, `tray_icon`, `close_to_tray`, `save_adhoc_servers`, `replace_emoji_shortcodes`, `show_emoji_button`, `input_history_size`, `auto_away_minutes`, `away_on_detach`, `keep_nick` (see [Bouncer](bouncer-setup.md#what-the-core-does-by-itself)), `link_handlers` (see [Opening links with apps](#opening-links-with-apps)), `link_previews` (see [Link previews](#link-previews)) |
 | `[logging]` | `enabled`, `directory` (empty = `~/.local/share/zchat/logs`), `timestamp_format`, `log_status_buffer` |
 | `[scripting]` | `enabled`, `directory` (empty = `~/.local/share/zchat/scripts`), `autoload`, `watch` (default `true`; follow the folder: load added, reload saved, unload deleted scripts), `disabled` (script names not loaded), `backend` (`embedded` / `external`), `ruby` (external interpreter command). Script settings live in `script_settings.json` |
 | `[core]` | Bouncer mode: `enabled`, `host`, `port`, `user`, `auth` (`key` / `password`), `identity_file`, `save_password` (keyring), `remote_path`, `backlog_lines`, `ssh_args`, `setup_hint`; see [Bouncer](bouncer-setup.md#manual-and-command-line-setup) |
@@ -152,6 +152,20 @@ command = "spotify --uri={spotify_uri}"
 - `pattern`: a host, which also matches its subdomains (`*.example.org` matches only subdomains), optionally with a path prefix that matches whole segments (`open.spotify.com/track`). Only `http(s)` links use handlers; the first enabled match wins (`enabled = false` turns one off).
 - `command`: the program and its arguments, split like a shell splits them (quotes, backslashes) but **never run through a shell**: the link is passed as one argument, so nothing in a link can run commands. `{url}` is the link; `{spotify_uri}` turns `https://open.spotify.com/track/ID` into `spotify:track:ID`; without either, the link is added at the end.
 - If the program can't be started, zchat says so in the current buffer and opens the link in the browser. Right-click a link → **Open in Browser** (or `/openurl -browser <url>`) skips the handlers.
+
+## Link previews
+
+zchat can show linked images (PNG, JPEG, GIF, WebP), YouTube videos (picture, title, channel) and Spotify tracks, albums, artists, playlists and podcasts (cover art, title) under the message. This is part of the client; no script is needed. It is **off by default**: turn it on in **Preferences → Behavior → Link Previews**, or in the config:
+
+```toml
+[behavior]
+link_previews = "click"   # "off", "click" or "auto"
+```
+
+- `click` puts a **Show preview** button under the message, and nothing is fetched until you click it. `auto` fetches previews as messages come in; older messages from the bouncer or the server's history get the button instead, and so do links beyond ten a minute.
+- Click the picture to open the link (with its [link handler](#opening-links-with-apps), if any), or **Hide** to remove it. `/preview` does what the newest button in the buffer does.
+- **Privacy:** fetching a preview shows your IP address to the site, and the client fetches it, not the bouncer. With `auto`, anyone who can post a link to an image on their own server can learn your address. A network's `proxy` is used for previews of links posted there, and zchat never falls back to a direct connection. In bouncer mode the same proxy address is tried from your computer.
+- Links to your own computer or local network are never fetched. Images over 10 MB are refused, animations show their first frame, and nothing is kept on disk.
 
 ## Server notices
 

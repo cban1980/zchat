@@ -195,6 +195,18 @@ pub(super) fn urls(r: &Run) {
     crate::ui::urls::open(state);
 }
 
+pub(super) fn preview(r: &Run) {
+    let Run { state, ctx, .. } = *r;
+    if !crate::ui::preview::toggle_newest(state) {
+        sys(
+            state,
+            ctx.net,
+            &ctx.buffer,
+            "no link preview here (turn them on in Preferences → Behavior → Link Previews)",
+        );
+    }
+}
+
 pub(super) fn allread(r: &Run) {
     let Run { state, .. } = *r;
     crate::ui::window::mark_all_read(state);

@@ -27,6 +27,7 @@ Type `/help` in the app for the list. Anything not recognized as a built-in or s
 | `/list [args]` | Channel browser (filter, sort by users, double-click to join) |
 | `/find [text]` (`/search`), `/lastlog <text>` | Search the buffer / print matching lines |
 | `/urls` | Links posted in the current buffer |
+| `/preview` | Show or hide the newest [link preview](configuration.md#link-previews) in the current buffer |
 | `/allread` | Mark all buffers as read |
 | `/buffer notify [all\|highlights\|mute]`, `/mute`, `/unmute` | Per-buffer notification level |
 | `/filter [on\|off\|default]` | Smart join/part filter for this buffer |

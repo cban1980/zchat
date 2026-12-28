@@ -14,6 +14,8 @@ pub mod links;
 pub mod logging;
 pub mod oper;
 pub mod platform;
+#[cfg(feature = "gui")]
+pub mod preview;
 pub mod snotice;
 #[cfg(feature = "gui")]
 pub mod sshauth;
