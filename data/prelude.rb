@@ -125,7 +125,7 @@ module Zchat
   # Zchat.config for the running script. Values are JSON types and persist in
   # one file (settings_path). Declared options show up in the Script Manager.
   class Settings
-    TYPES = %i[bool int float string password choice].freeze
+    TYPES = %i[bool int float string password choice folder file].freeze
 
     attr_reader :script
 
@@ -137,6 +137,7 @@ module Zchat
     # Declare an option with a default (shown and editable in the UI).
     #   Zchat.config.declare(:interval, 300, "Seconds between checks")
     #   Zchat.config.declare(:mode, "short", "Format", choices: %w[short long])
+    #   Zchat.config.declare(:dir, "~/Pictures", "Folder", type: :folder)
     def declare(key, default, description = nil, type: nil, choices: nil)
       type ||= if choices then :choice
                else

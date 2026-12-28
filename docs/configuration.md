@@ -151,6 +151,7 @@ command = "spotify --uri={spotify_uri}"
 ```
 
 - `pattern`: a host, which also matches its subdomains (`*.example.org` matches only subdomains), optionally with a path prefix that matches whole segments (`open.spotify.com/track`). Only `http(s)` links use handlers; the first enabled match wins (`enabled = false` turns one off).
+- `pattern = "images"`: links to picture files (`.png`, `.jpg`, `.gif`, `.webp`, `.bmp`, `.tiff`) on any site. The rules are tried in order, so put rules for single sites above it. The program must be able to open links itself, like mpv (after zchat 0.2.17).
 - `command`: the program and its arguments, split like a shell splits them (quotes, backslashes) but **never run through a shell**: the link is passed as one argument, so nothing in a link can run commands. `{url}` is the link; `{spotify_uri}` turns `https://open.spotify.com/track/ID` into `spotify:track:ID`; without either, the link is added at the end.
 - If the program can't be started, zchat says so in the current buffer and opens the link in the browser. Right-click a link → **Open in Browser** (or `/openurl -browser <url>`) skips the handlers.
 

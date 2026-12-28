@@ -71,6 +71,14 @@ const BASE_CSS: &str = r#"
     border: 1px solid alpha(@zchat_accent, 0.5);
     box-shadow: 0 4px 16px @zchat_shadow;
 }
+.drop-hint {
+    padding: 18px 32px;
+    border-radius: 14px;
+    background-color: mix(@zchat_chat_bg, @zchat_chat_fg, 0.07);
+    color: @zchat_chat_fg;
+    border: 2px solid @zchat_accent;
+    font-weight: 700;
+}
 .emoji-popup {
     border-radius: 10px;
     background-color: mix(@zchat_chat_bg, @zchat_chat_fg, 0.07);

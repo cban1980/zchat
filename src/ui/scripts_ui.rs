@@ -835,7 +835,7 @@ fn option_row(ui: &Rc<Ui>, script: &str, o: scripting::ScriptOption) -> gtk::Wid
             r.connect_apply(move |r| set(r.text().to_string()));
             r.upcast()
         }
-        _ => {
+        kind => {
             let r = adw::EntryRow::builder()
                 .title(if o.description.is_empty() {
                     &title
@@ -846,10 +846,70 @@ fn option_row(ui: &Rc<Ui>, script: &str, o: scripting::ScriptOption) -> gtk::Wid
                 .show_apply_button(true)
                 .tooltip_text(&tip)
                 .build();
+            let set = Rc::new(set);
+            if matches!(kind, "folder" | "file") {
+                r.add_suffix(&choose_button(&r, kind == "folder", &title, set.clone()));
+            }
             r.connect_apply(move |r| set(r.text().to_string()));
             r.upcast()
         }
     }
+}
+
+/// The button that picks the path of a `folder` or `file` option.
+fn choose_button(
+    row: &adw::EntryRow,
+    folder: bool,
+    title: &str,
+    set: Rc<impl Fn(String) + 'static>,
+) -> gtk::Button {
+    let (icon, tip) = if folder {
+        ("folder-open-symbolic", "Choose folder…")
+    } else {
+        ("document-open-symbolic", "Choose file…")
+    };
+    let button = gtk::Button::builder()
+        .icon_name(icon)
+        .tooltip_text(tip)
+        .valign(gtk::Align::Center)
+        .css_classes(["flat"])
+        .build();
+    let (row, title) = (row.downgrade(), title.to_string());
+    button.connect_clicked(move |b| {
+        let Some(r) = row.upgrade() else { return };
+        let dialog = gtk::FileDialog::builder().title(&title).modal(true).build();
+        // Start where the option points now.
+        let now = r.text();
+        if !now.is_empty() {
+            let now = gio::File::for_parse_name(&now);
+            if folder {
+                dialog.set_initial_folder(Some(&now));
+            } else {
+                dialog.set_initial_file(Some(&now));
+            }
+        }
+        let (row, set) = (row.clone(), set.clone());
+        let done = move |res: Result<gio::File, glib::Error>| {
+            let Some(path) = res.ok().and_then(|f| f.path()) else {
+                return;
+            };
+            let path = path.to_string_lossy();
+            if let Some(r) = row.upgrade() {
+                // Saved right away: there is nothing left to apply.
+                r.set_show_apply_button(false);
+                r.set_text(&path);
+                r.set_show_apply_button(true);
+            }
+            set(path.into_owned());
+        };
+        let parent = b.root().and_downcast::<gtk::Window>();
+        if folder {
+            dialog.select_folder(parent.as_ref(), None::<&gio::Cancellable>, done);
+        } else {
+            dialog.open(parent.as_ref(), None::<&gio::Cancellable>, done);
+        }
+    });
+    button
 }
 
 // ---- Console ---------------------------------------------------------------
