@@ -147,6 +147,8 @@ cargo test --release --offline --locked --no-default-features --lib
   that handle the :file event
 - Link rule "images": open picture links from any site in an app
 - Script settings: folders and files are picked with a button
+- Mentions, private messages and joins look different in shape, and the
+  default themes no longer depend on telling red from green
 
 * Mon Dec 28 2026 cban1980 - 0.2.17-1
 - Link previews: images, YouTube and Spotify (off by default)
