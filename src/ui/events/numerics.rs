@@ -230,6 +230,20 @@ fn whois_line(code: u16, text: &str) -> Option<String> {
                 .unwrap_or_default();
             format!("idle {idle_s}{signon}")
         }
+        // "<ip> :actually using host" (EFnet) or "<user@host> <ip> :Actual
+        // user@host, Actual IP" (Undernet): put the text before the values.
+        // Others send one sentence, which stays as it is.
+        338 => {
+            let n = words
+                .iter()
+                .take_while(|w| w.contains(['.', ':', '@']))
+                .count();
+            if n == 0 || n == words.len() {
+                rest.to_string()
+            } else {
+                format!("{} {}", tail(n), words[..n].join(" "))
+            }
+        }
         319 => format!("channels: {rest}"),
         330 => format!("logged in as {}", words.first().unwrap_or(&"")),
         301 => format!("is away: {rest}"),
@@ -259,6 +273,23 @@ mod tests {
             whois_line(318, "bob End of /WHOIS list.").unwrap(),
             "[bob] End of WHOIS"
         );
+        assert_eq!(
+            whois_line(338, "bob 2001:db8::1 actually using host").unwrap(),
+            "[bob] actually using host 2001:db8::1"
+        );
+        assert_eq!(
+            whois_line(
+                338,
+                "bob ~b@host.example 192.0.2.1 Actual user@host, Actual IP"
+            )
+            .unwrap(),
+            "[bob] Actual user@host, Actual IP ~b@host.example 192.0.2.1"
+        );
+        assert_eq!(
+            whois_line(338, "bob is actually ~b@host.example [192.0.2.1]").unwrap(),
+            "[bob] is actually ~b@host.example [192.0.2.1]"
+        );
+        assert_eq!(whois_line(338, "bob 192.0.2.1").unwrap(), "[bob] 192.0.2.1");
         assert!(whois_line(372, "motd").is_none());
     }
 }
