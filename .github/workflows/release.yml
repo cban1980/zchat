@@ -161,14 +161,14 @@ jobs:
     name: Debian/Ubuntu .deb
     needs: cores-dist
     runs-on: ubuntu-latest
-    # Debian 13: rustc 1.85 (the MSRV), so the packages install on Debian 13,
+    # Debian 13 (with the MSRV from rustup, its own rustc is older), so the packages install on Debian 13,
     # Ubuntu 25.04 and newer.
     container: debian@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
     steps:
       - name: Dependencies
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends cargo rustc libgtk-4-dev libadwaita-1-dev ruby-dev libclang-dev pkg-config build-essential git ca-certificates dpkg-dev
+          apt-get install -y --no-install-recommends rustup libgtk-4-dev libadwaita-1-dev ruby-dev libclang-dev pkg-config build-essential git ca-certificates dpkg-dev
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
@@ -181,6 +181,9 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           mkdir -p target/cores
           tar -xzf /tmp/cores-tarball/*.tar.gz -C target/cores --strip-components=1 --wildcards '*/zchat-core-*'
+          msrv=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$msrv" --profile minimal
+          rustup default "$msrv"
           cargo install cargo-deb --version "~2.7" --locked
           ~/.cargo/bin/cargo-deb --locked
           ~/.cargo/bin/cargo-deb --locked --variant core

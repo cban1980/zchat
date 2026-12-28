@@ -1488,7 +1488,7 @@ impl Session {
                 std::str::from_utf8(chunk).unwrap_or("")
             ));
         }
-        if b64.len() % 400 == 0 {
+        if b64.len().is_multiple_of(400) {
             self.out_now.push("AUTHENTICATE +".into());
         }
     }

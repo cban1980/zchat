@@ -34,8 +34,8 @@ Source1:        %{name}-%{version}-vendor.tar.xz
 Source2:        %{url}/releases/download/v%{version}/zchat-cores-%{version}-linux.tar.gz
 %endif
 
-BuildRequires:  cargo >= 1.85
-BuildRequires:  rust >= 1.85
+BuildRequires:  cargo >= 1.87
+BuildRequires:  rust >= 1.87
 BuildRequires:  gcc
 %if %{with gui}
 BuildRequires:  pkgconfig(gtk4) >= 4.12

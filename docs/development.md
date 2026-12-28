@@ -10,7 +10,7 @@ How to build zchat from source and run its checks. The code layout, the CI jobs 
 | Debian/Ubuntu | `cargo rustc libgtk-4-dev libadwaita-1-dev ruby-dev libclang-dev pkg-config build-essential` |
 | Fedora | `cargo rust gtk4-devel libadwaita-devel ruby-devel clang-devel pkgconf-pkg-config gcc` |
 
-libadwaita **1.6 or newer** is required. Rust **1.85** or newer (Debian 13's). Ruby (MRI) **3.3, 3.4 and 4.0** are tested; zchat links the libruby it was built against, so rebuild it when your distro moves to a new Ruby minor version.
+libadwaita **1.6 or newer** is required. Rust **1.87** or newer (Debian 13 has 1.85: use its `rustup` package). Ruby (MRI) **3.3, 3.4 and 4.0** are tested; zchat links the libruby it was built against, so rebuild it when your distro moves to a new Ruby minor version.
 
 ## Build and run
 
