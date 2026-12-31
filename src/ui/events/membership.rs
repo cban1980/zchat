@@ -367,11 +367,11 @@ pub(super) fn topic(cx: &Cx, ev: AppEvent) {
         }
         return;
     }
-    let plain = format::strip(&topic);
     let is_cur = {
         let mut st = state.borrow_mut();
         if let Some(b) = st.buffer_mut(net, &channel) {
-            b.topic = plain.clone();
+            b.topic = format::strip(&topic);
+            b.topic_raw = topic.clone();
         }
         st.current == bkey(net, &channel)
     };

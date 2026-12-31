@@ -22,6 +22,7 @@ pub mod snotices;
 mod talk;
 pub mod theme;
 pub mod themes;
+mod topic;
 mod typing;
 pub mod urls;
 pub mod view_css;

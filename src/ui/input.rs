@@ -36,22 +36,9 @@ pub(super) fn key(
         insert_raw(entry, "\n");
         return stop;
     }
-    // mIRC formatting: Ctrl+B bold, Ctrl+K color, Ctrl+I italic,
-    // Ctrl+U underline, Ctrl+R reverse, Ctrl+O reset.
-    if ctrl && !alt && !shift {
-        let code = match keyval {
-            gdk::Key::b => Some("\x02"),
-            gdk::Key::k => Some("\x03"),
-            gdk::Key::i => Some("\x1d"),
-            gdk::Key::u => Some("\x1f"),
-            gdk::Key::r => Some("\x16"),
-            gdk::Key::o => Some("\x0f"),
-            _ => None,
-        };
-        if let Some(c) = code {
-            insert_raw(entry, c);
-            return stop;
-        }
+    if let Some(c) = format_code(keyval, mods) {
+        insert_raw(entry, c);
+        return stop;
     }
     // Scroll the chat from the input line.
     if matches!(keyval, gdk::Key::Page_Up | gdk::Key::Page_Down) && !ctrl {
@@ -77,6 +64,24 @@ pub(super) fn key(
         }
     }
     None
+}
+
+/// mIRC formatting: Ctrl+B bold, Ctrl+K color, Ctrl+I italic,
+/// Ctrl+U underline, Ctrl+R reverse, Ctrl+O reset.
+pub(super) fn format_code(keyval: gdk::Key, mods: gdk::ModifierType) -> Option<&'static str> {
+    use gdk::ModifierType as M;
+    if mods & (M::CONTROL_MASK | M::ALT_MASK | M::SHIFT_MASK) != M::CONTROL_MASK {
+        return None;
+    }
+    match keyval {
+        gdk::Key::b => Some("\x02"),
+        gdk::Key::k => Some("\x03"),
+        gdk::Key::i => Some("\x1d"),
+        gdk::Key::u => Some("\x1f"),
+        gdk::Key::r => Some("\x16"),
+        gdk::Key::o => Some("\x0f"),
+        _ => None,
+    }
 }
 
 /// Insert `text` at the cursor without triggering paste protection.

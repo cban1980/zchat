@@ -73,6 +73,7 @@ pub fn build(
 
     crate::ui::layout::build_panes(&state);
     crate::ui::layout::wire_controls(&state);
+    crate::ui::topic::wire(&state);
     crate::ui::view_css::apply(&config);
     crate::ui::activity::compile_highlights(&state);
     wire_window_state(&state);

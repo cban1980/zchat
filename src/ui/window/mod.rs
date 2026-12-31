@@ -71,6 +71,8 @@ pub(super) struct Buffer {
     pub text: gtk::TextBuffer,
     pub end_mark: gtk::TextMark,
     pub topic: String,
+    /// The topic with its formatting codes, for editing.
+    pub topic_raw: String,
     /// lowercase nick -> nick with mode prefix (e.g. "@alice")
     pub users: BTreeMap<String, String>,
     pub row: gtk::ListBoxRow,

@@ -255,7 +255,7 @@ fn snapshot(state: &Shared, h: &Handle) -> Option<Snap> {
         })
         .unwrap_or_default();
     Some(Snap {
-        topic: b.topic.clone(),
+        topic: b.topic_raw.clone(),
         mode_line: if b.mode_line.is_empty() {
             b.modes.clone()
         } else {
