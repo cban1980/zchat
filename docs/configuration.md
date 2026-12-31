@@ -56,7 +56,7 @@ The window layout follows WeeChat; everything else (commands, keys, how messages
 - **Status bar** above the input (`show_status_bar`, `status_format`): `${time}`, `${network}`, `${nick}`, `${usermodes}`, `${number}`, `${buffer}`, `${modes}`, `${users}`, `${away}`, `${lag}` (" lag 1.2s", shown once server lag reaches 0.5 s), `${hotlist}` (an `[Act: 3,5]` list of buffers with activity), `${typing}` ("✎ bob is typing…"; added at the end when the format doesn't place it). Default: `[${time}] [${network}/${nick}${usermodes}] ${number}:${buffer}${modes}${users}${away}${lag} ${hotlist}`.
 - **Panes:** drag the dividers to resize the buffer list and the nick list; widths are saved (`buflist_width`, `nicklist_width`). Each can go left or right (`buflist_position`, `nicklist_position`) and be hidden with the header buttons. The nick list only shows in channels.
 - **Style:** `style = "weechat"` (default) gives compact, text-only, numbered lists in the chat font; `"modern"` uses icons, avatars and badges.
-- The channel topic is the header subtitle (`show_topic_bar`); nicks are right-aligned in a column (`align_nicks`, `nick_column_width`, `nick_max_width`); day separators (`show_day_separators`).
+- The channel topic is the header subtitle (`show_topic_bar`); click it to change it, if you are an operator or half-op there or the channel is not `+t`; nicks are right-aligned in a column (`align_nicks`, `nick_column_width`, `nick_max_width`); day separators (`show_day_separators`).
 - WHOIS / WHOWAS replies are printed in the window you are currently looking at.
 
 ## Keyboard

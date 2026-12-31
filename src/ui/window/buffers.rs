@@ -154,6 +154,7 @@ pub(in crate::ui) fn ensure_buffer(state: &Shared, net: NetId, name: &str, kind:
             text,
             end_mark,
             topic: String::new(),
+            topic_raw: String::new(),
             users: BTreeMap::new(),
             row,
             label,
@@ -402,8 +403,6 @@ pub(in crate::ui) fn switch_to_key(state: &Shared, k: &str) {
         };
         st.w.title.set_title(&display);
         st.w.title.set_subtitle(&subtitle);
-        st.w.title
-            .set_tooltip_text(if topic.is_empty() { None } else { Some(&topic) });
         st.w.nick_button.set_label(&st.nick(net));
         (row, st.w.buffer_list.clone(), draft, st.w.entry.clone())
     };

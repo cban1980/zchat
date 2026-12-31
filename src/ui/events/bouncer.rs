@@ -155,6 +155,7 @@ pub(in crate::ui) fn core_replay_done(state: &Shared) {
             for c in &n.channels {
                 if let Some(b) = st.buffer_mut(n.id, &c.name) {
                     b.topic = format::strip(&c.topic);
+                    b.topic_raw = c.topic.clone();
                     b.joined = c.joined;
                     b.users = c
                         .users
