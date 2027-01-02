@@ -23,7 +23,7 @@
 %{!?_metainfodir:%global _metainfodir %{_datadir}/metainfo}
 
 Name:           zchat
-Version:        0.2.21
+Version:        0.2.22
 Release:        1%{?dist}
 Summary:        XChat/HexChat-style IRC client with Ruby scripting
 License:        GPL-2.0-or-later
@@ -142,6 +142,9 @@ cargo test --release --offline --locked --no-default-features --lib
 %{_unitdir}/zchat-core@.service
 
 %changelog
+* Sat Jan 02 2027 cban1980 - 0.2.22-1
+- zchat also runs on Windows; nothing changes on Linux
+
 * Sat Jan 02 2027 cban1980 - 0.2.21-1
 - Coming back to the window clears the mention mark of the open buffer
 

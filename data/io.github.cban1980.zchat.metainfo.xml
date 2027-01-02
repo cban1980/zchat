@@ -56,6 +56,11 @@
     <content_attribute id="social-chat">intense</content_attribute>
   </content_rating>
   <releases>
+    <release version="0.2.22" date="2027-01-02">
+      <description>
+        <p>zchat is now also available for Windows. Nothing changes on Linux.</p>
+      </description>
+    </release>
     <release version="0.2.21" date="2027-01-02">
       <description>
         <p>A mention in the open channel while the window was in the background no longer stays marked in the buffer list when you come back to the window.</p>
