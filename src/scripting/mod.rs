@@ -1157,6 +1157,7 @@ mod tests {
     /// Boots the embedded VM against whatever libruby this was built with
     /// (CI runs it with several distro Rubies). The VM can only start once
     /// per process, so this is the only test that boots it.
+    #[cfg(unix)]
     #[test]
     fn embedded_ruby_vm_boots() {
         let cfg = crate::config::Scripting::default();

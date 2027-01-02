@@ -43,7 +43,7 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --lib --bin zchat -- -D warnings
       - name: Test
-        run: cargo test --locked --lib --bin zchat
+        run: cargo test --locked --no-fail-fast --lib --bin zchat
 
   installer:
     name: Windows installer
@@ -85,6 +85,19 @@ jobs:
 
   # A fresh machine: no MSYS2 or Ruby on PATH and no OpenSSH client, so the
   # installer has to get them.
+  # TEMPORARY: how long Windows itself takes to add OpenSSH.
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - shell: powershell
+        run: |
+          Get-WindowsCapability -Online -Name 'OpenSSH.Client*' | Remove-WindowsCapability -Online
+          Set-Service wuauserv -StartupType Manual
+          Measure-Command { Get-WindowsCapability -Online -Name 'OpenSSH.Client*' | Out-Default } | Format-List TotalSeconds
+          Measure-Command { Get-WindowsCapability -Online -Name 'OpenSSH.Client*' | Add-WindowsCapability -Online | Out-Default } | Format-List TotalSeconds
+          Test-Path C:\Windows\System32\OpenSSH\ssh.exe
+
   installed:
     name: Windows installed
     needs: installer
@@ -104,7 +117,7 @@ jobs:
           Get-Service wuauserv | Format-List Status, StartType
           Set-Service wuauserv -StartupType Manual
       - name: Install, run, uninstall
-        timeout-minutes: 15
+        timeout-minutes: 35
         shell: pwsh
         run: |
           $python = (Get-Command python).Source

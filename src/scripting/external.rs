@@ -499,7 +499,8 @@ mod tests {
         let home = dirs::home_dir().unwrap();
         assert_eq!(
             expand_cmd("~/.rbenv/versions/3.2.4/bin/ruby"),
-            format!("{}/.rbenv/versions/3.2.4/bin/ruby", home.display())
+            home.join(".rbenv/versions/3.2.4/bin/ruby")
+                .to_string_lossy()
         );
     }
 }

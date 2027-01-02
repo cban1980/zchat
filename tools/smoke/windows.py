@@ -138,9 +138,20 @@ def wizard(setup: Path, out: Path):
 
 
 def install(setup: Path, out: Path):
-    r = subprocess.run([str(setup), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/PREREQS=ruby,ssh",
-                        f"/LOG={out / 'install.log'}"], timeout=600)
-    check(r.returncode == 0, f"installer exits with 0 (got {r.returncode})")
+    start = time.time()
+    p = subprocess.Popen([str(setup), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/PREREQS=ruby,ssh",
+                          f"/LOG={out / 'install.log'}"])
+    try:
+        code = p.wait(timeout=1500)  # Windows can take many minutes to add OpenSSH
+    except subprocess.TimeoutExpired:
+        shot(out, "install-stuck")
+        subprocess.run([POWERSHELL, "-NoProfile", "-Command",
+                        "Get-CimInstance Win32_Process | Sort-Object CreationDate | Select-Object -Last 25 | "
+                        "Format-List ProcessId, ParentProcessId, CreationDate, CommandLine; "
+                        "Get-Content C:\\Windows\\Logs\\DISM\\dism.log -Tail 40"], timeout=60)
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+        raise Failed("the installer did not finish") from None
+    check(code == 0, f"installer exits with 0 (got {code}) after {time.time() - start:.0f} s")
     check((APP / "bin" / "zchat.exe").is_file(), f"zchat is in {APP}")
     rubies = list(Path("C:/").glob("Ruby3*/bin/ruby.exe"))
     check(rubies, f"the installer got Ruby: {rubies}")
