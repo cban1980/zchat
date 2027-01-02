@@ -32,13 +32,6 @@ SSH = Path(r"C:\Windows\System32\OpenSSH\ssh.exe")
 
 
 POWERSHELL = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
-CONTROL_BALLOON = """Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-$n = New-Object System.Windows.Forms.NotifyIcon
-$n.Icon = [System.Drawing.SystemIcons]::Information; $n.Visible = $true
-$n.ShowBalloonTip(5000, 'Control', 'Not from zchat', 'Info')
-$end = (Get-Date).AddSeconds(8)
-while ((Get-Date) -lt $end) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 50 }
-$n.Dispose()"""
 
 
 class Failed(Exception):
@@ -217,35 +210,9 @@ def drive(out: Path, sb: Path):
         check(len(alpha.registered_clients()) == 1, "still one connection")
         check(until(lambda: cmd("rb:" + HL_TEST) == "[true, 0]"), "coming back clears the mark")
 
-        # By eye: a balloon, and what this desktop does with anyone's balloon.
-        subprocess.run([POWERSHELL, "-NoProfile", "-Command",
-                        "Get-Service Wpn* | Set-Service -StartupType Automatic; Get-Service Wpn* | Start-Service; "
-                        "Get-Service Wpn* | Format-Table Name, Status, StartType; "
-                        "Get-ItemProperty HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications, "
-                        "HKCU:\\Software\\Policies\\Microsoft\\Windows\\Explorer, "
-                        "HKLM:\\Software\\Policies\\Microsoft\\Windows\\Explorer -ErrorAction SilentlyContinue"],
-                       timeout=60)
-        # The runners have "do not disturb" on; its button has the focus when
-        # the notification center opens.
-        key(0x5B, ord("N"))
-        time.sleep(3)
-        key(0x20)
-        time.sleep(1)
-        shot(out, "do-not-disturb")
-        key(0x1B)
-        time.sleep(1)
-        cmd("rb:Zchat.notify('Balloon title', 'from a script åäö'); :ok", 0)
-        shot(out, "balloon-1")
-        time.sleep(2)
-        shot(out, "balloon-2")
-        subprocess.Popen([POWERSHELL, "-NoProfile", "-Command", CONTROL_BALLOON], creationflags=0x08000000)
-        time.sleep(4)
-        shot(out, "balloon-control")
-        key(0x5B, ord("N"))
-        time.sleep(3)
-        shot(out, "notification-center")
-        key(0x1B)
-        time.sleep(1)
+        # The runners' desktop shows nobody's balloons: only that Windows takes it
+        # (checked in the log below).
+        cmd("rb:Zchat.notify('Balloon title', 'from a script åäö'); :ok", 1)
 
         cmd("/prefs notifications", 1.5)
         shot(out, "preferences")
@@ -282,6 +249,7 @@ def drive(out: Path, sb: Path):
     bad = [line for line in text.splitlines() if WARN_RX.search(line)]
     print("\n".join(["stderr warnings:", *bad[:40]]) if bad else "ok    no warnings on stderr")
     check(not any("panicked" in line or "CRITICAL" in line for line in bad), "no panics or criticals")
+    check("could not show a notification" not in text, "Windows took the notification")
 
 
 def save_password(target: str, password: str):
