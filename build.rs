@@ -3,6 +3,8 @@
 //! `zchat-core version` identify the exact build. `ZCHAT_GIT_HASH` overrides
 //! the commit; without either, `packaging/git-hash` gives it in source
 //! archives made by `git archive` or GitHub (export-subst, .gitattributes).
+//!
+//! For Windows it also links the icon and version into zchat.exe.
 
 use std::process::Command;
 
@@ -23,7 +25,41 @@ fn archived_hash() -> Option<String> {
     (h.len() >= 7 && h.bytes().all(|b| b.is_ascii_hexdigit())).then(|| h[..7].to_string())
 }
 
+/// Compile packaging/windows/zchat.rc with MinGW's `windres` into zchat.exe.
+fn windows_resources() {
+    println!("cargo:rerun-if-changed=packaging/windows/zchat.rc");
+    println!("cargo:rerun-if-changed=packaging/windows/zchat.ico");
+    let out = std::env::var("OUT_DIR").expect("set by cargo") + "/zchat.res.o";
+    let version = env!("CARGO_PKG_VERSION");
+    let numbers = version.split('-').next().unwrap_or(version);
+    let ok = Command::new("windres")
+        .arg(format!(
+            "-DZCHAT_VERSION_COMMAS={}",
+            numbers.replace('.', ",")
+        ))
+        .args([
+            "-I",
+            "packaging/windows",
+            "packaging/windows/zchat.rc",
+            "-O",
+            "coff",
+            "-o",
+        ])
+        .arg(&out)
+        .status()
+        .is_ok_and(|s| s.success());
+    if ok {
+        println!("cargo:rustc-link-arg-bin=zchat={out}");
+    } else {
+        println!("cargo:warning=windres failed: zchat.exe gets no icon");
+    }
+}
+
 fn main() {
+    let set = |v: &str| std::env::var_os(v).is_some();
+    if set("CARGO_CFG_WINDOWS") && set("CARGO_FEATURE_GUI") {
+        windows_resources();
+    }
     println!("cargo:rerun-if-env-changed=ZCHAT_GIT_HASH");
     let hash = std::env::var("ZCHAT_GIT_HASH")
         .ok()

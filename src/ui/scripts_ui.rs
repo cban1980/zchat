@@ -392,7 +392,7 @@ fn ruby_group(state: &Shared, engine: &Engine) -> adw::PreferencesGroup {
         .title("Ruby command (external backend)")
         .text(&cfg.ruby)
         .show_apply_button(true)
-        .visible(cfg.backend == "external")
+        .visible(cfg.backend == "external" || cfg!(windows))
         .build();
     ruby.set_tooltip_text(Some(
         "e.g. ruby, ~/.rbenv/versions/3.2.4/bin/ruby, mise exec ruby@3.3 -- ruby",
@@ -415,6 +415,8 @@ fn ruby_group(state: &Shared, engine: &Engine) -> adw::PreferencesGroup {
             apply_config(&state, &engine, cfg);
         });
     }
+    // The Windows client only has the external backend.
+    backend.set_visible(cfg!(unix));
     g.add(&backend);
     g.add(&ruby);
 

@@ -15,6 +15,7 @@
 
 mod backend;
 mod bus;
+#[cfg(unix)]
 mod embedded;
 mod examples;
 mod external;
@@ -479,8 +480,7 @@ type Stamp = (std::time::SystemTime, u64, u32);
 
 fn stamp(path: &Path) -> Option<Stamp> {
     let m = std::fs::metadata(path).ok()?;
-    let mode = std::os::unix::fs::PermissionsExt::mode(&m.permissions());
-    Some((m.modified().ok()?, m.len(), mode))
+    Some((m.modified().ok()?, m.len(), zchat::platform::mode(&m)))
 }
 
 /// What [`ScriptEngine::sync_dir`] did to a script.
@@ -510,6 +510,7 @@ pub fn script_name(path: &Path) -> String {
 
 /// Refuse to run code others could have written: the script and its
 /// directory must be owned by us (or root) and not group/world-writable.
+#[cfg(unix)]
 fn check_trusted(path: &Path) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt;
     extern "C" {
@@ -534,6 +535,12 @@ fn check_trusted(path: &Path) -> Result<(), String> {
             ));
         }
     }
+    Ok(())
+}
+
+/// The scripts folder is in the user's profile, which others can't write to.
+#[cfg(windows)]
+fn check_trusted(_: &Path) -> Result<(), String> {
     Ok(())
 }
 
@@ -569,11 +576,16 @@ impl ScriptEngine {
                 .display()
                 .to_string()
         });
+        #[cfg(unix)]
         let backend: Rc<dyn ScriptBackend> = if cfg.backend == "external" {
             external::External::start(&cfg.ruby, PRELUDE)?
         } else {
             Rc::new(embedded::Embedded::new(PRELUDE)?)
         };
+        // No Ruby is linked into the Windows client.
+        #[cfg(windows)]
+        let backend: Rc<dyn ScriptBackend> = external::External::start(&cfg.ruby, PRELUDE)
+            .map_err(|e| format!("{e}. Scripts need Ruby: install it from https://rubyinstaller.org and restart zchat"))?;
         BACKEND.with(|b| *b.borrow_mut() = Some(backend.clone()));
         Ok(ScriptEngine {
             backend,

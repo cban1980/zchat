@@ -1,0 +1,218 @@
+; Inno Setup script for the Windows client. Make target/windows/zchat first
+; (packaging/windows/bundle.sh), then: iscc /DAppVersion=1.2.3 zchat.iss
+;
+; Installs for the current user without admin rights. GTK and everything else
+; zchat links is included; two separate programs it can use are offered when
+; missing:
+;   Ruby            runs scripts (downloaded from rubyinstaller.org's GitHub)
+;   OpenSSH Client  connects to a bouncer (an optional Windows feature)
+; A silent install leaves them out unless asked: /PREREQS=ruby,ssh
+
+#ifndef AppVersion
+  #error Pass /DAppVersion=<version>
+#endif
+; Ruby without the development kit. Bump version and checksum together.
+#define RubyVersion "3.4.13-1"
+#define RubySha256 "506d66c30cd27b704de8587ff7e8e42ba67cb630caa97369d4a187383ac6a008"
+#define RubyFile "rubyinstaller-" + RubyVersion + "-x64.exe"
+#define RubyUrl "https://github.com/oneclick/rubyinstaller2/releases/download/RubyInstaller-" + RubyVersion + "/" + RubyFile
+
+[Setup]
+AppId={{6E0B7E41-2C1D-4F7B-9C55-1B7C3F0A2E11}
+AppName=zchat
+AppVersion={#AppVersion}
+AppPublisher=cban1980
+AppPublisherURL=https://github.com/cban1980/zchat
+DefaultDirName={autopf}\zchat
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0.17763
+LicenseFile=..\..\LICENSE
+OutputDir=..\..\target\windows
+OutputBaseFilename=zchat-{#AppVersion}-windows-x64-setup
+SetupIconFile=zchat.ico
+UninstallDisplayIcon={app}\bin\zchat.exe
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+ChangesEnvironment=yes
+
+[InstallDelete]
+; An update must not leave libraries of the previous version behind.
+Type: filesandordirs; Name: "{app}\bin"
+Type: filesandordirs; Name: "{app}\lib"
+Type: filesandordirs; Name: "{app}\share"
+
+[Files]
+Source: "..\..\target\windows\zchat\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
+
+[Icons]
+Name: "{autoprograms}\zchat"; Filename: "{app}\bin\zchat.exe"; AppUserModelID: "io.github.cban1980.zchat"
+Name: "{autodesktop}\zchat"; Filename: "{app}\bin\zchat.exe"; AppUserModelID: "io.github.cban1980.zchat"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\bin\zchat.exe"; Description: "{cm:LaunchProgram,zchat}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+var
+  PrereqPage: TInputOptionWizardPage;
+  DownloadPage: TDownloadWizardPage;
+  { Positions on the page, or -1 when already installed. }
+  RubyItem, SshItem: Integer;
+  RubyDownloaded: Boolean;
+
+{ Ruby 3 or newer, on PATH or where RubyInstaller puts it; zchat looks in the
+  same places (src/windows/platform.rs). }
+function HasRuby: Boolean;
+var
+  F: TFindRec;
+  Root: String;
+begin
+  Result := FileSearch('ruby.exe', GetEnv('PATH')) <> '';
+  Root := ExpandConstant('{sd}\');
+  if not Result and FindFirst(Root + 'Ruby*', F) then
+  try
+    repeat
+      if (Length(F.Name) > 4) and (F.Name[5] >= '3') and (F.Name[5] <= '9') and
+         FileExists(Root + F.Name + '\bin\ruby.exe') then
+        Result := True;
+    until Result or not FindNext(F);
+  finally
+    FindClose(F);
+  end;
+end;
+
+function HasSsh: Boolean;
+begin
+  Result := (FileSearch('ssh.exe', GetEnv('PATH')) <> '') or
+    FileExists(ExpandConstant('{sysnative}\OpenSSH\ssh.exe'));
+end;
+
+{ Silent installs choose with /PREREQS=ruby,ssh. }
+function AskedFor(const Name: String): Boolean;
+begin
+  Result := Pos(',' + Name + ',', ',' + Lowercase(ExpandConstant('{param:prereqs|}')) + ',') > 0;
+end;
+
+procedure InitializeWizard;
+begin
+  PrereqPage := CreateInputOptionPage(wpSelectTasks, 'Additional Software',
+    'zchat can use programs that are not installed on this computer.',
+    'Setup can install these for you now. zchat works without them, and you can also install them later.',
+    False, False);
+  RubyItem := -1;
+  SshItem := -1;
+  if not HasRuby then begin
+    RubyItem := PrereqPage.Add('Ruby {#RubyVersion}: needed to run zchat scripts (22 MB download)');
+    PrereqPage.Values[RubyItem] := (not WizardSilent) or AskedFor('ruby');
+  end;
+  if not HasSsh then begin
+    SshItem := PrereqPage.Add('OpenSSH Client: needed to connect to a zchat bouncer (Windows asks for permission)');
+    PrereqPage.Values[SshItem] := (not WizardSilent) or AskedFor('ssh');
+  end;
+  DownloadPage := CreateDownloadPage(SetupMessage(msgWizardPreparing),
+    SetupMessage(msgPreparingDesc), nil);
+end;
+
+function Wanted(Item: Integer): Boolean;
+begin
+  Result := (Item >= 0) and PrereqPage.Values[Item];
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = PrereqPage.ID) and (RubyItem < 0) and (SshItem < 0);
+end;
+
+function UpdateReadyMemo(Space, NewLine, MemoUserInfo, MemoDirInfo, MemoTypeInfo,
+  MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
+var
+  Extra: String;
+begin
+  Extra := '';
+  if Wanted(RubyItem) then
+    Extra := Extra + NewLine + Space + 'Ruby {#RubyVersion}';
+  if Wanted(SshItem) then
+    Extra := Extra + NewLine + Space + 'OpenSSH Client';
+  Result := MemoDirInfo;
+  if MemoTasksInfo <> '' then
+    Result := Result + NewLine + NewLine + MemoTasksInfo;
+  if Extra <> '' then
+    Result := Result + NewLine + NewLine + 'Additional software:' + Extra;
+end;
+
+{ A failed extra never stops the installation of zchat. }
+procedure Failed(const What, Why, Later: String);
+begin
+  Log(What + ' failed: ' + Why);
+  SuppressibleMsgBox(What + ' could not be installed: ' + Why + #13#10#13#10 +
+    'zchat is installed all the same. ' + Later, mbInformation, MB_OK, IDOK);
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if (CurPageID <> wpReady) or not Wanted(RubyItem) or RubyDownloaded then
+    Exit;
+  DownloadPage.Clear;
+  { The checksum is verified: a different file is refused. }
+  DownloadPage.Add('{#RubyUrl}', '{#RubyFile}', '{#RubySha256}');
+  DownloadPage.Show;
+  try
+    try
+      DownloadPage.Download;
+      RubyDownloaded := True;
+    except
+      Failed('Ruby', GetExceptionMessage, 'You can get Ruby from rubyinstaller.org.');
+    end;
+  finally
+    DownloadPage.Hide;
+  end;
+end;
+
+procedure InstallRuby;
+var
+  Code: Integer;
+  Later: String;
+begin
+  Later := 'You can get Ruby from rubyinstaller.org.';
+  WizardForm.StatusLabel.Caption := 'Installing Ruby...';
+  if not Exec(ExpandConstant('{tmp}\{#RubyFile}'),
+      '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /TASKS="modpath"',
+      '', SW_SHOW, ewWaitUntilTerminated, Code) then
+    Failed('Ruby', SysErrorMessage(Code), Later)
+  else if Code <> 0 then
+    Failed('Ruby', 'its installer ended with code ' + IntToStr(Code), Later);
+end;
+
+procedure InstallSsh;
+var
+  Code: Integer;
+  Later: String;
+begin
+  Later := 'You can add "OpenSSH Client" under Optional features in Windows Settings.';
+  WizardForm.StatusLabel.Caption := 'Installing the OpenSSH Client...';
+  { Needs admin rights: Windows asks for them. }
+  if not ShellExec('runas', ExpandConstant('{sysnative}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -NonInteractive -Command "$ErrorActionPreference = ''Stop''; ' +
+      'Get-WindowsCapability -Online -Name ''OpenSSH.Client*'' | Add-WindowsCapability -Online"',
+      '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    Failed('The OpenSSH Client', SysErrorMessage(Code), Later)
+  else if (Code <> 0) or not HasSsh then
+    Failed('The OpenSSH Client', 'Windows did not add the feature', Later);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep <> ssPostInstall then
+    Exit;
+  if RubyDownloaded and Wanted(RubyItem) then
+    InstallRuby;
+  if Wanted(SshItem) then
+    InstallSsh;
+end;

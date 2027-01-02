@@ -23,7 +23,7 @@
 use std::cell::{Cell, RefCell};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::rc::{Rc, Weak};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -32,6 +32,7 @@ use gtk::glib;
 use serde_json::{json, Value as Json};
 
 use super::backend::ScriptBackend;
+use zchat::platform;
 
 const HOST_RB: &str = include_str!("../../data/script_host.rb");
 /// A call that timed out may finish late; after this long it counts as hung.
@@ -83,14 +84,8 @@ fn expand_cmd(cmd: &str) -> String {
 
 /// A private (0700) directory for the host script.
 fn runtime_dir() -> Result<PathBuf, String> {
-    let d = glib::user_runtime_dir().join("zchat");
-    let err = |e: std::io::Error| format!("{}: {e}", d.display());
-    let mut b = std::fs::DirBuilder::new();
-    b.recursive(true);
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-    b.mode(0o700);
-    b.create(&d).map_err(err)?;
-    std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).map_err(err)?;
+    let d = platform::runtime_base(glib::user_runtime_dir()).join("zchat");
+    platform::create_private_dir(&d).map_err(|e| format!("{}: {e}", d.display()))?;
     Ok(d)
 }
 
@@ -99,9 +94,8 @@ fn write_private(path: &std::path::Path, body: &str) -> Result<(), String> {
     let _ = std::fs::remove_file(path);
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create_new(true);
-    use std::os::unix::fs::OpenOptionsExt;
-    o.mode(0o600);
-    o.open(path)
+    platform::private_options(&mut o)
+        .open(path)
         .and_then(|mut f| f.write_all(body.as_bytes()))
         .map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -149,11 +143,7 @@ impl External {
         let prelude = dir.join("prelude.rb");
         write_private(&host, HOST_RB)?;
         write_private(&prelude, &self.prelude)?;
-        let mut child = Command::new("sh")
-            .arg("-c")
-            // `env` so the command may start with VAR=value assignments.
-            .arg(format!("exec env {} \"$@\"", self.cmd))
-            .arg("zchat-ruby")
+        let mut child = platform::ruby_command(&self.cmd)?
             .arg(&host)
             .arg(&prelude)
             .stdin(Stdio::piped())

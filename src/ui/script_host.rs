@@ -191,6 +191,11 @@ fn run(state: &Shared, action: HostAction) {
         }
         HostAction::Notify { title, body } => {
             let st = state.borrow();
+            #[cfg(windows)]
+            if let Some(tray) = &st.tray {
+                tray.notify(&title, &crate::format::strip(&body), None);
+                return;
+            }
             let n = gio::Notification::new(&title);
             n.set_body(Some(&crate::format::strip(&body)));
             n.set_icon(&gio::ThemedIcon::new("io.github.cban1980.zchat"));

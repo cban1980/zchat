@@ -1092,7 +1092,12 @@ impl Default for Scripting {
             autoload: true,
             watch: true,
             disabled: Vec::new(),
-            backend: "embedded".into(),
+            backend: if cfg!(windows) {
+                "external"
+            } else {
+                "embedded"
+            }
+            .into(),
             ruby: "ruby".into(),
         }
     }
@@ -1406,8 +1411,14 @@ impl CoreLink {
 }
 
 /// "Monospace" is fontconfig's alias for the system's monospace font.
+#[cfg(not(windows))]
 fn default_chat_font() -> &'static str {
     "Monospace 11"
+}
+
+#[cfg(windows)]
+fn default_chat_font() -> &'static str {
+    "Consolas 11"
 }
 
 /// Quote for a POSIX shell.

@@ -14,7 +14,7 @@ default-run = "zchat"
 default = ["gui"]
 # The desktop client. Without it only the headless `zchat-core` bouncer
 # builds (no GTK/Ruby needed — it can be a static musl binary).
-gui = ["dep:gtk", "dep:adw", "dep:magnus", "dep:ksni"]
+gui = ["dep:gtk", "dep:adw", "dep:magnus", "dep:ksni", "dep:windows-sys"]
 
 [lib]
 name = "zchat"
@@ -48,9 +48,6 @@ pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 encoding_rs = "0.8"
 async-channel = "2"
 
-# Ruby scripting (embedded MRI)
-magnus = { version = "0.9", features = ["embed"], optional = true }
-
 # Misc
 anyhow = "1"
 log = "0.4"
@@ -63,10 +60,26 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 # OS randomness for the askpass token and SCRAM nonces (already used by ring).
 getrandom = "0.2"
 
+[target.'cfg(unix)'.dependencies]
+# Ruby scripting (embedded MRI; on Windows scripts run in a separate ruby)
+magnus = { version = "0.9", features = ["embed"], optional = true }
 # Tray (StatusNotifierItem over D-Bus, pure Rust).
 ksni = { version = "0.3", features = ["blocking"], optional = true }
 # geteuid() for the core socket's peer check.
 libc = "0.2"
+
+# The Windows client (src/windows/): tray, sounds, saved passwords.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", optional = true, features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Media_Audio",
+  "Win32_Security_Credentials",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Threading",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
 
 [profile.release]
 lto = "thin"

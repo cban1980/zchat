@@ -69,8 +69,11 @@ impl ChatLogger {
     fn path_for(&self, network: &str, buffer: &str) -> PathBuf {
         self.cfg
             .dir()
-            .join(sanitize(network))
-            .join(format!("{}.log", sanitize(buffer)))
+            .join(crate::platform::file_name(sanitize(network)))
+            .join(crate::platform::file_name(format!(
+                "{}.log",
+                sanitize(buffer)
+            )))
     }
 
     fn write_line(&mut self, path: &Path, ts: &str, line: &str) -> io::Result<()> {

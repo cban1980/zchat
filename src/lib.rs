@@ -10,9 +10,13 @@ pub mod event;
 pub mod format;
 pub mod interface;
 pub mod irc;
+#[cfg(all(windows, feature = "gui"))]
+#[path = "windows/keyring.rs"]
+mod keyring;
 pub mod links;
 pub mod logging;
 pub mod oper;
+#[cfg_attr(windows, path = "windows/platform.rs")]
 pub mod platform;
 #[cfg(feature = "gui")]
 pub mod preview;

@@ -1,0 +1,110 @@
+name: Windows
+
+# The Windows client: tests, the installer, and the installed program driven
+# on a clean runner. Also called by release.yml, with the bouncer cores.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      cores:
+        description: Include the cores of the calling run's cores-tarball artifact
+        type: boolean
+        default: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Windows tests
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: git
+          pacboy: rust:p gcc:p gtk4:p libadwaita:p pkgconf:p
+      - name: Clippy
+        run: cargo clippy --locked --lib --bin zchat -- -D warnings
+      - name: Test
+        run: cargo test --locked --lib --bin zchat
+
+  installer:
+    name: Windows installer
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: git tar
+          pacboy: rust:p gcc:p gtk4:p libadwaita:p pkgconf:p ntldd:p librsvg:p
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: inputs.cores
+        with:
+          name: cores-tarball
+          path: cores-tarball
+      - name: Unpack the cores
+        if: inputs.cores
+        run: |
+          mkdir -p target/cores
+          tar -xzf cores-tarball/*.tar.gz -C target/cores --strip-components=1 --wildcards '*/zchat-core-*'
+      - name: Build and bundle
+        run: packaging/windows/bundle.sh
+      - name: Installer
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DAppVersion=$ver" packaging\windows\zchat.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist-windows
+          path: target/windows/zchat-*-setup.exe
+          if-no-files-found: error
+
+  # A fresh machine: no MSYS2 on PATH, and Ruby hidden, so the installer has
+  # to get it.
+  installed:
+    name: Windows installed
+    needs: installer
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: dist-windows
+          path: dist
+      - name: Install, run, uninstall
+        shell: pwsh
+        run: |
+          $python = (Get-Command python).Source
+          & $python -m pip install --quiet pillow
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\OpenSSH"
+          & $python tools\smoke\windows.py (Get-Item dist\*-setup.exe).FullName --out smoke-out
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: windows-smoke
+          path: smoke-out

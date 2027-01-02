@@ -46,6 +46,16 @@ pub(in crate::ui) fn notify(
     if !wanted || (focused && !st.config.interface.notify_when_focused) {
         return;
     }
+    #[cfg(windows)]
+    if let Some(tray) = &st.tray {
+        let body = if st.config.interface.notify_show_text {
+            format::strip(body)
+        } else {
+            String::new()
+        };
+        tray.notify(&format::strip(title), &body, Some(bkey(buffer.0, buffer.1)));
+        return;
+    }
     // Plain text: some notification daemons render body markup, and the
     // text comes from other IRC users.
     let n = gio::Notification::new(&crate::ui::esc(&format::strip(title)));
@@ -117,6 +127,11 @@ pub(in crate::ui) fn start_tray(state: &Shared, engine: &Engine) {
                     connect_network(&state, &name, false);
                 }
                 TrayAction::MarkAllRead => mark_all_read(&state),
+                #[cfg(windows)]
+                TrayAction::OpenBuffer(k) => {
+                    window.present();
+                    switch_to_key(&state, &k);
+                }
             }
             update_tray(&state);
         }

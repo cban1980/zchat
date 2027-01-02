@@ -1,7 +1,7 @@
 name: Release
 
-# On a v* tag: build the Arch, Debian and Fedora/openSUSE packages and the
-# static bouncer cores for every server arch, checksum them and attach them to a GitHub Release.
+# On a v* tag: build the Arch, Debian and Fedora/openSUSE packages, the
+# Windows installer (windows.yml) and the static bouncer cores for every server arch, checksum them and attach them to a GitHub Release.
 # workflow_dispatch builds everything without releasing.
 #
 # Adding a platform: add a job that uploads its files as an artifact named
@@ -239,9 +239,16 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # The Windows installer (with the cores), tested on a clean machine.
+  windows:
+    needs: cores-dist
+    uses: ./.github/workflows/windows.yml
+    with:
+      cores: true
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [cores-dist, arch, deb, rpm]
+    needs: [cores-dist, arch, deb, rpm, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write

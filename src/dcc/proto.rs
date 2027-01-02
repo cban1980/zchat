@@ -270,7 +270,7 @@ pub fn clean_name(name: &str) -> String {
     while s.len() > 200 {
         s.pop();
     }
-    s
+    crate::platform::file_name(s)
 }
 
 /// Is `a` an address a DCC offer may make us connect to? Not unspecified,
