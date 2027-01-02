@@ -225,6 +225,12 @@ def drive(out: Path, sb: Path):
         subprocess.Popen([POWERSHELL, "-NoProfile", "-Command", CONTROL_BALLOON], creationflags=0x08000000)
         time.sleep(4)
         shot(out, "balloon-control")
+        # With "do not disturb" on, they only go to the notification center.
+        key(0x5B, ord("N"))
+        time.sleep(3)
+        shot(out, "notification-center")
+        key(0x1B)
+        time.sleep(1)
 
         cmd("/prefs notifications", 1.5)
         shot(out, "preferences")
@@ -305,9 +311,12 @@ def bouncer(out: Path, sb: Path):
     key_ = asyncssh.generate_private_key("ssh-ed25519")
     loop = asyncio.new_event_loop()
     threading.Thread(target=loop.run_forever, daemon=True).start()
-    server = asyncio.run_coroutine_threadsafe(
-        asyncssh.create_server(Server, "127.0.0.1", 0, server_host_keys=[key_], process_factory=session),
-        loop).result(20)
+
+    async def listen():
+        return await asyncssh.create_server(Server, "127.0.0.1", 0, server_host_keys=[key_],
+                                            process_factory=session)
+
+    server = asyncio.run_coroutine_threadsafe(listen(), loop).result(20)
     port = server.sockets[0].getsockname()[1]
     known = Path.home() / ".ssh" / "known_hosts"
     known.parent.mkdir(exist_ok=True)

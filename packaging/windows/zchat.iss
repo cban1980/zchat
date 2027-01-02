@@ -112,7 +112,7 @@ begin
     PrereqPage.Values[RubyItem] := (not WizardSilent) or AskedFor('ruby');
   end;
   if not HasSsh then begin
-    SshItem := PrereqPage.Add('OpenSSH Client: needed to connect to a zchat bouncer (Windows asks for permission)');
+    SshItem := PrereqPage.Add('OpenSSH Client: needed to connect to a zchat bouncer (asks for permission; can take 15 minutes)');
     PrereqPage.Values[SshItem] := (not WizardSilent) or AskedFor('ssh');
   end;
   DownloadPage := CreateDownloadPage(SetupMessage(msgWizardPreparing),
@@ -204,7 +204,7 @@ var
   Why: AnsiString;
 begin
   Later := 'You can add "OpenSSH Client" under Optional features in Windows Settings.';
-  WizardForm.StatusLabel.Caption := 'Installing the OpenSSH Client...';
+  WizardForm.StatusLabel.Caption := 'Windows is adding the OpenSSH Client. This can take 15 minutes...';
   ErrorFile := ExpandConstant('{tmp}\openssh-error.txt');
   Script := '$ErrorActionPreference = ''Stop''; try { ' +
     'Get-WindowsCapability -Online -Name ''OpenSSH.Client*'' | Add-WindowsCapability -Online ' +
@@ -216,6 +216,7 @@ begin
     '$ps = Join-Path $env:SystemRoot ''Sysnative\WindowsPowerShell\v1.0\powershell.exe''; ' +
     'if (Test-Path $ps) { & $ps -NoProfile -NonInteractive -Command $s; exit $LASTEXITCODE } ' +
     'else { Invoke-Expression $s }';
+  WizardForm.ProgressGauge.Style := npbstMarquee;
   { Needs admin rights: Windows asks for them. }
   if not ShellExec('runas', ExpandConstant('{win}\System32\WindowsPowerShell\v1.0\powershell.exe'),
       '-NoProfile -NonInteractive -Command "' + Script + '"',
@@ -229,6 +230,7 @@ begin
       Reason := 'Windows did not add the feature (code ' + IntToStr(Code) + ')';
     Failed('The OpenSSH Client', Reason, Later);
   end;
+  WizardForm.ProgressGauge.Style := npbstNormal;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
