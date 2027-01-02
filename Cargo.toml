@@ -43,7 +43,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 rustls-native-certs = "0.8"
 sha2 = "0.10"
 # SASL SCRAM-SHA-256 (RustCrypto, same digest generation as sha2).
-hmac = "0.12"
+hmac = "0.13"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 encoding_rs = "0.8"
 async-channel = "2"
