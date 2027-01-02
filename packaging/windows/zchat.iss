@@ -59,6 +59,62 @@ Name: "{autodesktop}\zchat"; Filename: "{app}\bin\zchat.exe"; AppUserModelID: "i
 Filename: "{app}\bin\zchat.exe"; Description: "{cm:LaunchProgram,zchat}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+{ Whether Exe runs from our folder; ends it when Stop is set. }
+function Running(const Exe: String; Stop: Boolean): Boolean;
+var
+  Locator, Service, Found, Item: Variant;
+  Path: String;
+  I: Integer;
+begin
+  Result := False;
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Service := Locator.ConnectServer('.', 'root\CIMV2');
+    Found := Service.ExecQuery('SELECT * FROM Win32_Process WHERE Name = "' + Exe + '"');
+    for I := 0 to Found.Count - 1 do begin
+      Item := Found.ItemIndex(I);
+      if not VarIsNull(Item.ExecutablePath) then begin
+        Path := Item.ExecutablePath;
+        if CompareText(Path, ExpandConstant('{app}\bin\') + Exe) = 0 then begin
+          Result := True;
+          if Stop then
+            Item.Terminate;
+        end;
+      end;
+    end;
+  except
+    Log('Could not look for ' + Exe + ': ' + GetExceptionMessage);
+  end;
+end;
+
+{ Files of running programs can't be replaced or deleted. Has the user close
+  zchat; False when they won't (or in a silent run). }
+function ZchatClosed: Boolean;
+begin
+  Result := True;
+  while Running('zchat.exe', False) do
+    if SuppressibleMsgBox('zchat is running. Close it (Quit in its tray menu), then click OK.',
+        mbError, MB_OKCANCEL, IDCANCEL) <> IDOK then begin
+      Result := False;
+      Exit;
+    end;
+  { GLib's message bus, which stays for a while after zchat. }
+  if Running('gdbus.exe', True) then
+    Sleep(1000);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if not ZchatClosed then
+    Result := 'zchat is still running.';
+end;
+
+function InitializeUninstall: Boolean;
+begin
+  Result := ZchatClosed;
+end;
+
 var
   PrereqPage: TInputOptionWizardPage;
   DownloadPage: TDownloadWizardPage;

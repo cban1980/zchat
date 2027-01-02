@@ -17,7 +17,9 @@ GTK, libadwaita and the other libraries are included. If one of these is missing
 | Ruby | [Scripts](scripting.md) | RubyInstaller is downloaded from its GitHub releases, checked against a fixed checksum, and installed for your user |
 | OpenSSH Client | The [bouncer](bouncer-setup.md) | The optional Windows feature is turned on; Windows asks for administrator rights, and can take 15 minutes to add it |
 
-zchat works without them, and you can install them later. Silent installs skip them unless told otherwise: `/VERYSILENT /PREREQS=ruby,ssh`.
+To update, close zchat and run the newer installer; your settings are kept, also when you uninstall.
+
+zchat works without Ruby and OpenSSH, and you can install them later. Silent installs skip them unless told otherwise: `/VERYSILENT /PREREQS=ruby,ssh`.
 
 ## What is different from Linux
 

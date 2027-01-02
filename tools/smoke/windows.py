@@ -218,6 +218,13 @@ def drive(out: Path, sb: Path):
         check(until(lambda: cmd("rb:" + HL_TEST) == "[true, 0]"), "coming back clears the mark")
 
         # By eye: a balloon, and what this desktop does with anyone's balloon.
+        subprocess.run([POWERSHELL, "-NoProfile", "-Command",
+                        "Get-Service Wpn* | Set-Service -StartupType Automatic; Get-Service Wpn* | Start-Service; "
+                        "Get-Service Wpn* | Format-Table Name, Status, StartType; "
+                        "Get-ItemProperty HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications, "
+                        "HKCU:\\Software\\Policies\\Microsoft\\Windows\\Explorer, "
+                        "HKLM:\\Software\\Policies\\Microsoft\\Windows\\Explorer -ErrorAction SilentlyContinue"],
+                       timeout=60)
         # The runners have "do not disturb" on; its button has the focus when
         # the notification center opens.
         key(0x5B, ord("N"))
@@ -291,7 +298,7 @@ def save_password(target: str, password: str):
     check(ctypes.windll.advapi32.CredWriteW(ctypes.byref(c), 0), "a password is in the Credential Manager")
 
 
-def bouncer(out: Path, sb: Path):
+def bouncer(setup: Path, out: Path, sb: Path):
     """Bouncer mode: zchat starts ssh.exe, which asks zchat for the password."""
     import asyncio
     import threading
@@ -339,6 +346,11 @@ def bouncer(out: Path, sb: Path):
         try:
             until(lambda: seen["hello"], 40)
             shot(out, "bouncer")
+            code = update(setup, out)
+            check(code != 0 and p.poll() is None, f"an update doesn't touch a running zchat (exit {code})")
+            remove(out)
+            time.sleep(5)
+            check((APP / "bin" / "zchat.exe").is_file() and p.poll() is None, "nor does an uninstall")
         finally:
             p.kill()
             p.wait()
@@ -356,10 +368,21 @@ def app_processes():
                           capture_output=True, text=True, timeout=60).stdout.strip()
 
 
-def uninstall(out: Path):
-    print("running before the uninstall:", app_processes() or "nothing")
+def update(setup: Path, out: Path) -> int:
+    return subprocess.run([str(setup), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+                           f"/LOG={out / 'update.log'}"], timeout=300).returncode
+
+
+def remove(out: Path):
     subprocess.run([str(APP / "unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", f"/LOG={out / 'uninstall.log'}"],
                    timeout=120)
+
+
+def uninstall(out: Path):
+    subprocess.Popen([str(APP / "bin" / "gdbus.exe"), "_win32_run_session_bus"], creationflags=0x08000000)
+    time.sleep(1)
+    print("running before the uninstall:", app_processes() or "nothing")
+    remove(out)
     gone = until(lambda: not (APP / "bin").exists(), 30)
     if not gone:
         print("left behind:", *[str(f.relative_to(APP)) for f in APP.rglob("*")][:40], sep="\n  ")
@@ -383,7 +406,10 @@ def main():
         wizard(a.setup.resolve(), out)
         install(a.setup.resolve(), out)
         drive(out, sb)
-        bouncer(out, sb)
+        bouncer(a.setup.resolve(), out, sb)
+        print("still running:", app_processes() or "nothing")
+        code = update(a.setup.resolve(), out)
+        check(code == 0, f"an update right after closing zchat works (exit {code})")
         uninstall(out)
     except Failed as e:
         print(json.dumps({"status": "fail", "why": str(e)}))
