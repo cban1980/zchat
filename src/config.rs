@@ -1092,7 +1092,12 @@ impl Default for Scripting {
             autoload: true,
             watch: true,
             disabled: Vec::new(),
-            backend: "embedded".into(),
+            backend: if cfg!(windows) {
+                "external"
+            } else {
+                "embedded"
+            }
+            .into(),
             ruby: "ruby".into(),
         }
     }
@@ -1406,8 +1411,14 @@ impl CoreLink {
 }
 
 /// "Monospace" is fontconfig's alias for the system's monospace font.
+#[cfg(not(windows))]
 fn default_chat_font() -> &'static str {
     "Monospace 11"
+}
+
+#[cfg(windows)]
+fn default_chat_font() -> &'static str {
+    "Consolas 11"
 }
 
 /// Quote for a POSIX shell.
@@ -1476,7 +1487,8 @@ pub struct Identd {
 impl Default for Identd {
     fn default() -> Self {
         Self {
-            enabled: true,
+            // Listening makes Windows' firewall ask at the first start.
+            enabled: !cfg!(windows),
             port: 113,
         }
     }
@@ -2000,7 +2012,7 @@ mod tests {
         // A config from before the built-in identd has no [identd] table.
         let c: Config = toml::from_str("[identity]\nnick = \"x\"\n").unwrap();
         assert_eq!(c.identd, Identd::default());
-        assert!(c.identd.enabled && c.identd.port == 113);
+        assert!(c.identd.enabled == !cfg!(windows) && c.identd.port == 113);
         let c: Config = toml::from_str("[identd]\nenabled = false\n").unwrap();
         assert!(!c.identd.enabled && c.identd.port == 113);
     }

@@ -349,8 +349,20 @@ pub(super) fn is_highlight(
         .any(|r| crate::ui::snotices::regex_is_match(r, &plain))
 }
 
+/// Play the notification sound (if enabled): `sound_file` (a .wav), else the
+/// system's notification sound.
+#[cfg(windows)]
+pub(super) fn play_sound(i: &Interface) {
+    if i.sound {
+        let file = i.sound_file.trim();
+        let file = (!file.is_empty()).then(|| crate::util::expand_tilde(file));
+        zchat::platform::play_sound(file.as_deref());
+    }
+}
+
 /// Play the notification sound (if enabled): `sound_file` via
 /// `pw-play`/`paplay`, else the desktop's message sound via `canberra-gtk-play`.
+#[cfg(unix)]
 pub(super) fn play_sound(i: &Interface) {
     if !i.sound {
         return;

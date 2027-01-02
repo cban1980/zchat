@@ -69,8 +69,11 @@ impl ChatLogger {
     fn path_for(&self, network: &str, buffer: &str) -> PathBuf {
         self.cfg
             .dir()
-            .join(sanitize(network))
-            .join(format!("{}.log", sanitize(buffer)))
+            .join(crate::platform::file_name(sanitize(network)))
+            .join(crate::platform::file_name(format!(
+                "{}.log",
+                sanitize(buffer)
+            )))
     }
 
     fn write_line(&mut self, path: &Path, ts: &str, line: &str) -> io::Result<()> {
@@ -173,6 +176,7 @@ mod tests {
         assert_eq!(sanitize(".."), "._");
     }
 
+    #[cfg(unix)]
     #[test]
     fn logs_are_private() {
         use std::os::unix::fs::PermissionsExt;

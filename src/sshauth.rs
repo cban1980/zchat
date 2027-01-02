@@ -17,7 +17,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::{UnixListener as AskListener, UnixStream as AskStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -27,7 +26,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{Config, CoreAuth, CoreLink};
-use crate::platform;
+use crate::platform::{self, AskListener, AskStream};
 use crate::util::expand_tilde;
 
 // ---------------------------------------------------------------------------
@@ -275,11 +274,7 @@ pub fn start_server(program: PathBuf, handler: Handler) -> std::io::Result<()> {
 }
 
 fn bind_askpass() -> std::io::Result<(AskListener, PathBuf)> {
-    let socket = runtime_dir()?.join(format!("askpass-{}.sock", std::process::id()));
-    let _ = std::fs::remove_file(&socket);
-    let listener = AskListener::bind(&socket)?;
-    platform::set_private_path(&socket)?;
-    Ok((listener, socket))
+    platform::bind_askpass(&runtime_dir()?)
 }
 
 fn connect_askpass(socket: &str) -> std::io::Result<AskStream> {
@@ -381,7 +376,14 @@ pub fn askpass_main(prompt: &str) -> i32 {
 // ---------------------------------------------------------------------------
 
 fn ssh() -> Command {
-    Command::new("ssh")
+    tool("ssh")
+}
+
+/// A command-line program of OpenSSH.
+fn tool(name: &str) -> Command {
+    let mut c = Command::new(name);
+    platform::no_console(&mut c);
+    c
 }
 
 /// An `ssh` command for `remote_cmd` on the core host. With an askpass
@@ -645,6 +647,20 @@ impl Session {
     /// terminal. Fails with ssh's explained error.
     pub fn open(link: &CoreLink, tty: bool) -> Result<Session, String> {
         link.validate()?;
+        // Windows' OpenSSH has no ControlMaster: log in once to check, then
+        // every command logs in again (a typed password is remembered).
+        if cfg!(windows) {
+            let o = run(command(link, "true", None, tty), None);
+            if !o.ok {
+                return Err(o.reason(link.port));
+            }
+            return Ok(Session {
+                link: link.clone(),
+                master: Mutex::new(None),
+                path: PathBuf::new(),
+                tty,
+            });
+        }
         let dir = runtime_dir().map_err(|e| format!("runtime dir: {e}"))?;
         let path = dir.join(format!(
             "ssh-{}-{}",
@@ -729,6 +745,9 @@ impl Session {
 
     /// Whether the master connection is still up.
     pub fn alive(&self) -> bool {
+        if self.path.as_os_str().is_empty() {
+            return true; // no master connection (Windows)
+        }
         let mut m = self.master.lock().unwrap();
         match m.as_mut().map(|c| c.try_wait()) {
             Some(Ok(None)) => true,
@@ -810,7 +829,7 @@ pub fn agent_keys() -> Vec<String> {
     }
     let o = run(
         {
-            let mut c = Command::new("ssh-add");
+            let mut c = tool("ssh-add");
             c.arg("-l");
             c
         },
@@ -841,7 +860,7 @@ pub fn generate_key(path: &Path) -> Result<(), String> {
     } else {
         format!("zchat@{host}")
     };
-    let mut c = Command::new("ssh-keygen");
+    let mut c = tool("ssh-keygen");
     c.args(["-q", "-t", "ed25519", "-N", "", "-C", &comment, "-f"])
         .arg(path);
     let o = run(c, None);
@@ -858,7 +877,7 @@ pub fn public_key(private: &Path) -> Result<String, String> {
     let text = match std::fs::read_to_string(&pubfile) {
         Ok(t) => t,
         Err(_) => {
-            let mut c = Command::new("ssh-keygen");
+            let mut c = tool("ssh-keygen");
             c.arg("-y").arg("-f").arg(private);
             let o = run(c, None);
             if !o.ok {
@@ -921,12 +940,19 @@ pub fn key_path(identity_file: &str) -> PathBuf {
 // Keyring (Secret Service via secret-tool)
 // ---------------------------------------------------------------------------
 
+#[cfg(windows)]
+pub use crate::keyring::available as keyring_available;
+#[cfg(windows)]
+use crate::keyring::{lookup as keyring_lookup, store as keyring_store};
+
 /// Whether `secret-tool` is installed.
+#[cfg(unix)]
 pub fn keyring_available() -> bool {
     std::env::var_os("PATH")
         .is_some_and(|paths| std::env::split_paths(&paths).any(|d| d.join("secret-tool").is_file()))
 }
 
+#[cfg(unix)]
 fn secret_tool(args: &[&str], stdin: Option<&[u8]>) -> Output {
     let mut c = Command::new("secret-tool");
     c.args(args);
@@ -934,6 +960,7 @@ fn secret_tool(args: &[&str], stdin: Option<&[u8]>) -> Output {
 }
 
 /// The saved password for `target`, if any.
+#[cfg(unix)]
 fn keyring_lookup(target: &str) -> Option<String> {
     if !keyring_available() {
         return None;
@@ -947,6 +974,7 @@ fn keyring_lookup(target: &str) -> Option<String> {
 }
 
 /// Save the password for `target` (it goes to secret-tool's stdin).
+#[cfg(unix)]
 fn keyring_store(target: &str, password: &str) -> Result<(), String> {
     let label = format!("zchat: SSH password for {target}");
     let o = secret_tool(
@@ -969,6 +997,14 @@ fn keyring_store(target: &str, password: &str) -> Result<(), String> {
 }
 
 /// Delete the saved password for `target`.
+#[cfg(windows)]
+pub fn keyring_clear(target: &str) -> bool {
+    forget_password(target);
+    crate::keyring::clear(target)
+}
+
+/// Delete the saved password for `target`.
+#[cfg(unix)]
 pub fn keyring_clear(target: &str) -> bool {
     forget_password(target);
     keyring_available()
@@ -1092,8 +1128,7 @@ mod tests {
         // A server + the helper's client side, in-process.
         let dir = std::env::temp_dir().join(format!("zchat-ap-test-{}", random_hex(4)));
         std::fs::create_dir_all(&dir).unwrap();
-        let sock = dir.join("s");
-        let listener = AskListener::bind(&sock).unwrap();
+        let (listener, sock) = platform::bind_askpass(&dir).unwrap();
         let handler: Handler = Box::new(|r: &Request| {
             (r.kind == PromptKind::HostKey).then(|| Reply {
                 text: "yes".into(),
@@ -1107,7 +1142,7 @@ mod tests {
             serve_one(c, "tok", &handler);
         });
         let ask = |token: &str| {
-            let mut c = AskStream::connect(&sock).unwrap();
+            let mut c = connect_askpass(sock.to_str().unwrap()).unwrap();
             let r = Request {
                 token: token.into(),
                 id: "x".into(),
@@ -1146,6 +1181,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn generates_a_private_key() {
         use std::os::unix::fs::PermissionsExt;

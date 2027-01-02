@@ -24,7 +24,9 @@ On Arch you can also build a package from `packaging/arch/PKGBUILD` (`makepkg -s
 
 ## Platforms
 
-zchat is a Linux program. Releases are built and tested for Arch, Debian 13 and Fedora 45 / openSUSE Tumbleweed (x86_64); other distributions with GTK ≥ 4.12, libadwaita ≥ 1.6 and Ruby ≥ 3.0 can build it from source. The bouncer core is a static Linux binary for seven server architectures (see [Supported server architectures](bouncer-setup.md#supported-server-architectures)); on a server that isn't Linux, build `zchat-core` there and the setup assistant uses it.
+zchat is developed on Linux. Releases are built and tested for Arch, Debian 13 and Fedora 45 / openSUSE Tumbleweed (x86_64); other distributions with GTK ≥ 4.12, libadwaita ≥ 1.6 and Ruby ≥ 3.0 can build it from source. The bouncer core is a static Linux binary for seven server architectures (see [Supported server architectures](bouncer-setup.md#supported-server-architectures)); on a server that isn't Linux, build `zchat-core` there and the setup assistant uses it.
+
+The client, but not the bouncer, also builds for Windows: see [zchat on Windows](windows.md).
 
 ## Checks and tests
 

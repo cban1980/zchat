@@ -1,10 +1,14 @@
 //! Unix file modes and processes in one place: private files and
 //! directories (owner-only 0700/0600), detached processes.
+//!
+//! `src/windows/platform.rs` is the same module for Windows.
 
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-use std::path::Path;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// Create `p` (and parents) readable by the owner only.
 pub fn create_private_dir(p: &Path) -> io::Result<()> {
@@ -44,6 +48,54 @@ pub fn readable_by_others(meta: &std::fs::Metadata) -> bool {
 pub fn detach(c: &mut std::process::Command) -> &mut std::process::Command {
     use std::os::unix::process::CommandExt;
     c.process_group(0)
+}
+
+/// Permission bits of a file.
+pub fn mode(meta: &std::fs::Metadata) -> u32 {
+    meta.permissions().mode()
+}
+
+/// Nothing to do: only Windows opens console windows.
+pub fn no_console(c: &mut Command) -> &mut Command {
+    c
+}
+
+/// Where short-lived private files go: GLib's runtime dir.
+pub fn runtime_base(glib_dir: PathBuf) -> PathBuf {
+    glib_dir
+}
+
+/// Replace this process with a new `exe`; returns only if that failed.
+pub fn restart(exe: &Path) -> io::Error {
+    use std::os::unix::process::CommandExt;
+    Command::new(exe).exec()
+}
+
+/// Any name without a slash is fine (Windows has reserved ones).
+pub fn file_name(name: String) -> String {
+    name
+}
+
+/// The askpass channel (see `sshauth`).
+pub type AskListener = UnixListener;
+pub type AskStream = UnixStream;
+
+pub fn bind_askpass(dir: &Path) -> io::Result<(AskListener, PathBuf)> {
+    let socket = dir.join(format!("askpass-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&socket);
+    let listener = UnixListener::bind(&socket)?;
+    set_private_path(&socket)?;
+    Ok((listener, socket))
+}
+
+/// The command that runs scripts in the external backend, through a shell.
+pub fn ruby_command(cmd: &str) -> Result<Command, String> {
+    let mut c = Command::new("sh");
+    c.arg("-c")
+        // `env` so the command may start with VAR=value assignments.
+        .arg(format!("exec env {cmd} \"$@\""))
+        .arg("zchat-ruby");
+    Ok(c)
 }
 
 /// Name of the logged-in user.

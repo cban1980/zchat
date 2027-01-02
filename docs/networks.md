@@ -39,7 +39,7 @@ These are servers that let in clients from Sweden. Several IRCnet servers refuse
 
 ## Ident server
 
-zchat has a built-in ident server (RFC 1413), on by default (`[identd] enabled`, `port`). IRC servers ask it which user owns the connection, and show you as `user` instead of `~user`; some IRCnet servers refuse clients without ident. It answers only for zchat's own IRC connections (not those through a proxy), and only to the server at the other end; every other query gets `NO-USER`. In bouncer mode the bouncer answers instead, with the same settings in its own config.
+zchat has a built-in ident server (RFC 1413), on by default except on Windows (`[identd] enabled`, `port`). IRC servers ask it which user owns the connection, and show you as `user` instead of `~user`; some IRCnet servers refuse clients without ident. It answers only for zchat's own IRC connections (not those through a proxy), and only to the server at the other end; every other query gets `NO-USER`. In bouncer mode the bouncer answers instead, with the same settings in its own config.
 
 Port 113 needs permission on Linux. When zchat can't open it, it says so in the status buffer and goes on without ident. Two ways to allow it:
 

@@ -13,6 +13,7 @@ use gtk::{gdk, gio, glib};
 
 use super::commands::Ctx;
 use super::window::{Engine, Shared};
+use zchat::platform;
 
 /// How long a pasted picture's file is kept for the scripts.
 const PASTED_FOR: Duration = Duration::from_secs(600);
@@ -155,17 +156,13 @@ pub(super) fn wire_paste(state: &Shared, engine: &Engine) {
 
 /// Write a pasted picture where only this user can read it.
 fn save(picture: &gdk::Texture) -> Result<PathBuf, String> {
-    let dir = glib::user_runtime_dir().join("zchat-pasted");
+    let dir = platform::runtime_base(glib::user_runtime_dir()).join("zchat-pasted");
     save_in(&dir, &picture.save_to_png_bytes()).map_err(|e| e.to_string())
 }
 
 fn save_in(dir: &Path, png: &[u8]) -> std::io::Result<PathBuf> {
     use std::io::Write;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)?;
+    platform::create_private_dir(dir)?;
     // Left by a zchat that was closed before its time was up.
     for old in std::fs::read_dir(dir)?.flatten() {
         let age = old
@@ -178,10 +175,7 @@ fn save_in(dir: &Path, png: &[u8]) -> std::io::Result<PathBuf> {
     }
     let ms = glib::real_time() / 1000;
     let path = dir.join(format!("pasted-{ms}.png"));
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
+    platform::private_options(std::fs::OpenOptions::new().write(true).create_new(true))
         .open(&path)?
         .write_all(png)?;
     Ok(path)
@@ -191,7 +185,6 @@ fn save_in(dir: &Path, png: &[u8]) -> std::io::Result<PathBuf> {
 mod tests {
     #[test]
     fn pasted_pictures_are_private_and_old_ones_removed() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("zchat-paste-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let old = std::fs::File::create(dir.join("pasted-1.png")).unwrap();
@@ -199,7 +192,11 @@ mod tests {
             .unwrap();
         let path = super::save_in(&dir, b"png").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"png");
-        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        #[cfg(unix)]
+        assert_eq!(
+            super::platform::mode(&path.metadata().unwrap()) & 0o777,
+            0o600
+        );
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }

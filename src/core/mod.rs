@@ -13,10 +13,14 @@
 //! * [`link`]   — the client side, used by the GUI in place of the local IRC core.
 //! * [`state`]  — per-network state the core tracks for (re)attaching clients.
 
+// The daemon runs on Unix only; a Windows client reaches it over SSH.
+#[cfg(unix)]
 pub mod ipc;
 #[cfg(feature = "gui")]
 pub mod link;
 pub mod proto;
+#[cfg(unix)]
 pub mod server;
+#[cfg(unix)]
 pub mod service;
 pub mod state;

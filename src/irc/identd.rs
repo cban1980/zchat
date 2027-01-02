@@ -149,6 +149,16 @@ pub async fn serve(port: u16) -> Result<(), String> {
         Err(e) => return Err(bind_hint(port, &e)),
     };
     log::info!("identd listening on port {port}");
+    // An IPv6 socket doesn't take IPv4 connections on Windows.
+    #[cfg(windows)]
+    if listener.local_addr().is_ok_and(|a| a.is_ipv6()) {
+        match TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, port)).await {
+            Ok(v4) => {
+                tokio::spawn(serve_on(v4, MAX_CONCURRENT));
+            }
+            Err(e) => log::warn!("{}", bind_hint(port, &e)),
+        }
+    }
     serve_on(listener, MAX_CONCURRENT).await
 }
 

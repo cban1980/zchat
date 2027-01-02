@@ -4,10 +4,21 @@
 //! The tray runs on its own thread; clicks are delivered to the GTK side as
 //! [`TrayAction`]s through an `async_channel`.
 
+#[cfg(unix)]
 use ksni::blocking::TrayMethods;
+#[cfg(unix)]
 use ksni::menu::{MenuItem, StandardItem, SubMenu};
+#[cfg(unix)]
 use std::sync::mpsc;
 
+/// The Windows icon; the rest of this file's tray is the Unix one.
+#[cfg(windows)]
+#[path = "windows/tray.rs"]
+mod windows;
+#[cfg(windows)]
+pub use windows::{remove_icon, TrayHandle};
+
+#[cfg(unix)]
 const ICON_NAME: &str = "io.github.cban1980.zchat";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +34,9 @@ pub enum TrayAction {
     /// Connect to the named network.
     Connect(String),
     MarkAllRead,
+    /// A notification about this buffer was clicked.
+    #[cfg(windows)]
+    OpenBuffer(String),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -51,17 +65,20 @@ impl TrayState {
     }
 }
 
+#[cfg(unix)]
 struct ZTray {
     state: TrayState,
     tx: async_channel::Sender<TrayAction>,
 }
 
+#[cfg(unix)]
 impl ZTray {
     fn send(&self, a: TrayAction) {
         let _ = self.tx.send_blocking(a);
     }
 }
 
+#[cfg(unix)]
 impl ksni::Tray for ZTray {
     fn id(&self) -> String {
         "zchat".into()
@@ -175,11 +192,13 @@ impl ksni::Tray for ZTray {
 }
 
 /// Cheap-to-clone handle for pushing state to the tray thread.
+#[cfg(unix)]
 #[derive(Clone)]
 pub struct TrayHandle {
     tx: mpsc::Sender<TrayState>,
 }
 
+#[cfg(unix)]
 impl TrayHandle {
     /// Spawn the tray service on its own thread. Returns `None` (and logs) if
     /// no StatusNotifierWatcher/host is available. Never panics.

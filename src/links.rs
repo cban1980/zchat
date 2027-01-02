@@ -112,8 +112,14 @@ pub fn spotify_uri(url: &str) -> String {
     }
 }
 
+/// Does a backslash before `rest` stand for itself?
+fn literal_backslash(rest: &std::str::Chars) -> bool {
+    cfg!(windows) && !rest.as_str().starts_with(['"', '\''])
+}
+
 /// Split a command line into words: whitespace separates, '…' and "…"
-/// quote, a backslash escapes the next character (not inside '…').
+/// quote, a backslash escapes the next character (not inside '…'). On
+/// Windows a backslash only escapes a quote, so paths need no doubling.
 pub fn split_words(s: &str) -> Result<Vec<String>, String> {
     let mut words = Vec::new();
     let mut cur = String::new();
@@ -136,7 +142,7 @@ pub fn split_words(s: &str) -> Result<Vec<String>, String> {
                 loop {
                     match chars.next() {
                         Some('"') => break,
-                        Some('\\') => match chars.next() {
+                        Some('\\') if !literal_backslash(&chars) => match chars.next() {
                             Some(ch) => cur.push(ch),
                             None => return Err("unclosed \" quote".into()),
                         },
@@ -145,7 +151,7 @@ pub fn split_words(s: &str) -> Result<Vec<String>, String> {
                     }
                 }
             }
-            '\\' => {
+            '\\' if !literal_backslash(&chars) => {
                 in_word = true;
                 if let Some(ch) = chars.next() {
                     cur.push(ch);

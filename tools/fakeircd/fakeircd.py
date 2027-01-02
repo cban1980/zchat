@@ -1135,7 +1135,7 @@ class FakeIrcd:
         self._log_lock = threading.Lock()
         self._stop = threading.Event()
         self._thread = None
-        self._wake_r, self._wake_w = os.pipe()
+        self._wake_r, self._wake_w = socket.socketpair()
 
     def add_network(self, name, listen, **kw) -> Network:
         net = Network(self, name, listen, **kw)
@@ -1171,7 +1171,7 @@ class FakeIrcd:
 
     def stop(self):
         self._stop.set()
-        os.write(self._wake_w, b"x")
+        self._wake_w.send(b"x")
         if self._thread:
             self._thread.join(5)
         for net in self.networks.values():
@@ -1213,7 +1213,7 @@ class FakeIrcd:
                 continue
             for r in ready:
                 if r == self._wake_r:
-                    os.read(self._wake_r, 64)
+                    self._wake_r.recv(64)
                     continue
                 if r in lmap:
                     net, tls = lmap[r]
