@@ -259,6 +259,19 @@ fn wire_window_state(state: &Shared) {
             update_tray(&s);
         }
     });
+    let weak = Rc::downgrade(state);
+    window.connect_is_active_notify(move |w| {
+        if !w.is_active() {
+            return;
+        }
+        // From idle: the signal can come while the state is borrowed.
+        let weak = weak.clone();
+        glib::idle_add_local_once(move || {
+            if let Some(s) = weak.upgrade() {
+                mark_current_read(&s);
+            }
+        });
+    });
     let save_size = {
         let weak = Rc::downgrade(state);
         move |w: &adw::ApplicationWindow| {

@@ -98,6 +98,9 @@ PRIVATE_BUS_CONF = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus 
 </busconfig>
 """
 
+# Ruby: is #test the open buffer, and how many highlights does it have?
+HL_TEST = "Zchat.buffers.find { |b| b[:name] == '#test' }.values_at(:current, :highlights)"
+
 # name -> dict(config overrides, steps). A step is (command, screenshot-name | None, settle secs).
 SCENARIOS = {
     "main": {"steps": [
@@ -740,6 +743,18 @@ SCENARIOS = {
                                       {"category": "kill", "action": "highlight"},
                                       {"category": "xline", "action": "buffer", "target": "*lines*"}]},
                        "steps": [("/prefs snotices", "prefs-snotices", 1.2)]},
+    # A mention in the open channel while the main window lacks focus marks it;
+    # coming back to the window (not only switching buffer) clears the mark.
+    # The File Transfers window takes the focus, a second launch gives it back.
+    "mention-refocus": {"steps": [
+        ("/buffer #test", None, 0.5),
+        ("rb:" + HL_TEST, None, 0.2),
+        ("/dcc", None, 1.0),
+        ("inject::carol!c@h PRIVMSG #test :zq: are you there?", None, 0.5),
+        ("rb:" + HL_TEST, "mention-unfocused", 0.2),
+        ("rb:Process.detach(spawn(File.readlink('/proc/self/exe'))); :ok", None, 1.0),
+        ("rb:" + HL_TEST, "mention-refocused", 0.2),
+    ], "expect": ["[true, 0]", "[true, 1]", None, "[true, 0]"]},
     "chanlist": {"steps": [("/list", "channel-list", 1.5)]},
     "help": {"steps": [("/help", "help", 1.0)]},
     "statusfile": {"config": {"behavior": {"tray_icon": True}},
