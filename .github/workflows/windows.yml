@@ -95,7 +95,9 @@ jobs:
         with:
           name: dist-windows
           path: dist
+      # Windows takes up to 15 minutes to add it again: not for every push.
       - name: Remove the OpenSSH client
+        if: github.event_name != 'pull_request'
         shell: pwsh
         run: |
           Get-WindowsCapability -Online -Name 'OpenSSH.Client*' | Remove-WindowsCapability -Online

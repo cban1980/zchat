@@ -112,7 +112,7 @@ begin
     PrereqPage.Values[RubyItem] := (not WizardSilent) or AskedFor('ruby');
   end;
   if not HasSsh then begin
-    SshItem := PrereqPage.Add('OpenSSH Client: needed to connect to a zchat bouncer (asks for permission; can take 15 minutes)');
+    SshItem := PrereqPage.Add('OpenSSH Client: needed for a zchat bouncer (asks for permission; up to 15 minutes)');
     PrereqPage.Values[SshItem] := (not WizardSilent) or AskedFor('ssh');
   end;
   DownloadPage := CreateDownloadPage(SetupMessage(msgWizardPreparing),

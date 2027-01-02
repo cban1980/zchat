@@ -218,6 +218,15 @@ def drive(out: Path, sb: Path):
         check(until(lambda: cmd("rb:" + HL_TEST) == "[true, 0]"), "coming back clears the mark")
 
         # By eye: a balloon, and what this desktop does with anyone's balloon.
+        # The runners have "do not disturb" on; its button has the focus when
+        # the notification center opens.
+        key(0x5B, ord("N"))
+        time.sleep(3)
+        key(0x20)
+        time.sleep(1)
+        shot(out, "do-not-disturb")
+        key(0x1B)
+        time.sleep(1)
         cmd("rb:Zchat.notify('Balloon title', 'from a script åäö'); :ok", 0)
         shot(out, "balloon-1")
         time.sleep(2)
@@ -225,7 +234,6 @@ def drive(out: Path, sb: Path):
         subprocess.Popen([POWERSHELL, "-NoProfile", "-Command", CONTROL_BALLOON], creationflags=0x08000000)
         time.sleep(4)
         shot(out, "balloon-control")
-        # With "do not disturb" on, they only go to the notification center.
         key(0x5B, ord("N"))
         time.sleep(3)
         shot(out, "notification-center")
@@ -340,9 +348,23 @@ def bouncer(out: Path, sb: Path):
     check('"hello"' in "".join(seen["hello"]).lower(), "and zchat's greeting reached it")
 
 
-def uninstall():
-    subprocess.run([str(APP / "unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES"], timeout=120)
-    check(until(lambda: not (APP / "bin").exists(), 30), "uninstalling removes the program")
+def app_processes():
+    """What runs from the program's folder."""
+    return subprocess.run([POWERSHELL, "-NoProfile", "-Command",
+                           f"Get-CimInstance Win32_Process | Where-Object ExecutablePath -Like '{APP}\\*' | "
+                           "ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"],
+                          capture_output=True, text=True, timeout=60).stdout.strip()
+
+
+def uninstall(out: Path):
+    print("running before the uninstall:", app_processes() or "nothing")
+    subprocess.run([str(APP / "unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", f"/LOG={out / 'uninstall.log'}"],
+                   timeout=120)
+    gone = until(lambda: not (APP / "bin").exists(), 30)
+    if not gone:
+        print("left behind:", *[str(f.relative_to(APP)) for f in APP.rglob("*")][:40], sep="\n  ")
+        print("still running:", app_processes() or "nothing")
+    check(gone, "uninstalling removes the program")
     check(CONFIG.is_file(), "and keeps the settings")
 
 
@@ -362,7 +384,7 @@ def main():
         install(a.setup.resolve(), out)
         drive(out, sb)
         bouncer(out, sb)
-        uninstall()
+        uninstall(out)
     except Failed as e:
         print(json.dumps({"status": "fail", "why": str(e)}))
         return 1
