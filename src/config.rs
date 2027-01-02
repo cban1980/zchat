@@ -2012,7 +2012,7 @@ mod tests {
         // A config from before the built-in identd has no [identd] table.
         let c: Config = toml::from_str("[identity]\nnick = \"x\"\n").unwrap();
         assert_eq!(c.identd, Identd::default());
-        assert!(c.identd.enabled && c.identd.port == 113);
+        assert!(c.identd.enabled == !cfg!(windows) && c.identd.port == 113);
         let c: Config = toml::from_str("[identd]\nenabled = false\n").unwrap();
         assert!(!c.identd.enabled && c.identd.port == 113);
     }

@@ -190,23 +190,36 @@ begin
     Failed('Ruby', 'its installer ended with code ' + IntToStr(Code), Later);
 end;
 
+function PsQuote(const S: String): String;
+begin
+  Result := S;
+  StringChangeEx(Result, '''', '''''', True);
+  Result := '''' + Result + '''';
+end;
+
 procedure InstallSsh;
 var
   Code: Integer;
-  Later, ErrorFile, Quoted, Reason: String;
+  Later, ErrorFile, Script, Reason: String;
   Why: AnsiString;
 begin
-  ErrorFile := ExpandConstant('{tmp}\openssh-error.txt');
-  Quoted := ErrorFile;
-  StringChangeEx(Quoted, '''', '''''', True);
   Later := 'You can add "OpenSSH Client" under Optional features in Windows Settings.';
   WizardForm.StatusLabel.Caption := 'Installing the OpenSSH Client...';
+  ErrorFile := ExpandConstant('{tmp}\openssh-error.txt');
+  Script := '$ErrorActionPreference = ''Stop''; try { ' +
+    'Get-WindowsCapability -Online -Name ''OpenSSH.Client*'' | Add-WindowsCapability -Online ' +
+    '} catch { $_.Exception.Message | Out-File -Encoding default -LiteralPath ' + PsQuote(ErrorFile) + '; exit 1 }';
+  { Setup is a 32-bit program, so this may start the 32-bit PowerShell, which
+    can't change Windows features: it then hands over to the 64-bit one, found
+    under Sysnative (a folder only 32-bit programs see). }
+  Script := '$s = ' + PsQuote(Script) + '; ' +
+    '$ps = Join-Path $env:SystemRoot ''Sysnative\WindowsPowerShell\v1.0\powershell.exe''; ' +
+    'if (Test-Path $ps) { & $ps -NoProfile -NonInteractive -Command $s; exit $LASTEXITCODE } ' +
+    'else { Invoke-Expression $s }';
   { Needs admin rights: Windows asks for them. }
-  if not ShellExec('runas', ExpandConstant('{sysnative}\WindowsPowerShell\v1.0\powershell.exe'),
-      '-NoProfile -NonInteractive -Command "$ErrorActionPreference = ''Stop''; try { ' +
-      'Get-WindowsCapability -Online -Name ''OpenSSH.Client*'' | Add-WindowsCapability -Online ' +
-      '} catch { $_.Exception.Message | Out-File -Encoding default -LiteralPath ''' + Quoted + '''; exit 1 }"',
-      '', SW_HIDE, ewWaitUntilTerminated, Code) then
+  if not ShellExec('runas', ExpandConstant('{win}\System32\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -NonInteractive -Command "' + Script + '"',
+      ExpandConstant('{win}'), SW_HIDE, ewWaitUntilTerminated, Code) then
     Failed('The OpenSSH Client', SysErrorMessage(Code), Later)
   else if (Code <> 0) or not HasSsh then begin
     Reason := '';
