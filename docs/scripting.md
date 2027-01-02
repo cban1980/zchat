@@ -130,6 +130,8 @@ trust to terminate.
 
 ## Choosing a Ruby: embedded or external
 
+On Windows only the external backend exists.
+
 | | `scripting.backend = "embedded"` (default) | `scripting.backend = "external"` |
 |---|---|---|
 | Ruby | the libruby zchat was built against | any `ruby` ≥ 3.0 you point it at |

@@ -1003,6 +1003,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn refuses_writable_scripts() {
         use std::os::unix::fs::PermissionsExt;

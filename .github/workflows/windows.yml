@@ -83,8 +83,8 @@ jobs:
           path: target/windows/zchat-*-setup.exe
           if-no-files-found: error
 
-  # A fresh machine: no MSYS2 on PATH, and Ruby hidden, so the installer has
-  # to get it.
+  # A fresh machine: no MSYS2 or Ruby on PATH and no OpenSSH client, so the
+  # installer has to get them.
   installed:
     name: Windows installed
     needs: installer
@@ -95,11 +95,17 @@ jobs:
         with:
           name: dist-windows
           path: dist
+      - name: Remove the OpenSSH client
+        shell: pwsh
+        run: |
+          Get-WindowsCapability -Online -Name 'OpenSSH.Client*' | Remove-WindowsCapability -Online
+          Test-Path "$env:SystemRoot\System32\OpenSSH\ssh.exe"
       - name: Install, run, uninstall
+        timeout-minutes: 15
         shell: pwsh
         run: |
           $python = (Get-Command python).Source
-          & $python -m pip install --quiet pillow
+          & $python -m pip install --quiet pillow asyncssh
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\OpenSSH"
           & $python tools\smoke\windows.py (Get-Item dist\*-setup.exe).FullName --out smoke-out
           exit $LASTEXITCODE

@@ -130,7 +130,9 @@ impl Tray {
                     // An empty text would remove the balloon instead.
                     put(&mut d.szInfo, if body.is_empty() { " " } else { &body });
                     self.balloon = buffer;
-                    self.send(NIM_MODIFY, &d);
+                    if !self.send(NIM_MODIFY, &d) {
+                        log::warn!("tray: could not show a notification");
+                    }
                 }
                 Err(mpsc::TryRecvError::Empty) => return true,
                 Err(mpsc::TryRecvError::Disconnected) => return false,

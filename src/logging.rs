@@ -176,6 +176,7 @@ mod tests {
         assert_eq!(sanitize(".."), "._");
     }
 
+    #[cfg(unix)]
     #[test]
     fn logs_are_private() {
         use std::os::unix::fs::PermissionsExt;

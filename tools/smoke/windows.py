@@ -6,7 +6,7 @@
 Silently installs zchat with its prerequisites, runs it against fakeircd
 (driven by smoke_script.rb, like tools/smoke/smoke.py), and uninstalls it.
 It writes to the real user profile, so it only runs on CI or with
-ZCHAT_SMOKE_THROWAWAY=1. Needs pillow for the screenshots.
+ZCHAT_SMOKE_THROWAWAY=1. Needs pillow (screenshots) and asyncssh (a server to log in to).
 """
 
 from __future__ import annotations
@@ -28,6 +28,17 @@ from smoke import CHANNELS, HL_TEST, SCRIPT, WARN_RX, FakeIrcd, free_port, zchat
 APP = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "zchat"
 CONFIG = Path(os.environ.get("APPDATA", "")) / "zchat" / "config.toml"
 TRAY = "zchat-tray"
+SSH = Path(r"C:\Windows\System32\OpenSSH\ssh.exe")
+
+
+POWERSHELL = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+CONTROL_BALLOON = """Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$n = New-Object System.Windows.Forms.NotifyIcon
+$n.Icon = [System.Drawing.SystemIcons]::Information; $n.Visible = $true
+$n.ShowBalloonTip(5000, 'Control', 'Not from zchat', 'Info')
+$end = (Get-Date).AddSeconds(8)
+while ((Get-Date) -lt $end) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 50 }
+$n.Dispose()"""
 
 
 class Failed(Exception):
@@ -75,6 +86,57 @@ def shot(out: Path, name: str):
     ImageGrab.grab().save(out / f"{name}.png")
 
 
+def window_texts():
+    """The texts of all visible windows and their controls."""
+    user32 = ctypes.windll.user32
+    proto = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    texts = []
+
+    def each(hwnd, _):
+        h = ctypes.c_void_p(hwnd)
+        if user32.IsWindowVisible(h):
+            buf = ctypes.create_unicode_buffer(512)
+            user32.GetWindowTextW(h, buf, 512)
+            texts.append(buf.value)
+            user32.EnumChildWindows(h, cb, None)
+        return True
+
+    cb = proto(each)
+    user32.EnumWindows(cb, None)
+    return texts
+
+
+def key(*codes):
+    """Press keys together, e.g. Alt+A."""
+    for c in codes:
+        ctypes.windll.user32.keybd_event(c, 0, 0, 0)
+    for c in reversed(codes):
+        ctypes.windll.user32.keybd_event(c, 0, 2, 0)
+
+
+def wizard(setup: Path, out: Path):
+    """Walk the visible installer to its question about Ruby and OpenSSH, then cancel."""
+    p = subprocess.Popen([str(setup), "/CURRENTUSER"])
+    try:
+        check(until(lambda: "License Agreement" in window_texts(), 30), "the installer shows the license")
+        time.sleep(1)
+        key(0x12, ord("A"))  # Alt+A: accept
+        page = "Additional Software"
+        for _ in range(5):
+            if page in window_texts():
+                break
+            key(0x0D)
+            time.sleep(1.5)
+        shot(out, "installer-question")
+        check(page in window_texts(), "and asks about additional software")
+        key(0x0D)
+        time.sleep(1.5)
+        shot(out, "installer-ready")
+    finally:
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+        time.sleep(1)
+
+
 def install(setup: Path, out: Path):
     r = subprocess.run([str(setup), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/PREREQS=ruby,ssh",
                         f"/LOG={out / 'install.log'}"], timeout=600)
@@ -82,6 +144,7 @@ def install(setup: Path, out: Path):
     check((APP / "bin" / "zchat.exe").is_file(), f"zchat is in {APP}")
     rubies = list(Path("C:/").glob("Ruby3*/bin/ruby.exe"))
     check(rubies, f"the installer got Ruby: {rubies}")
+    check(SSH.is_file(), "the installer added the OpenSSH Client")
 
 
 def drive(out: Path, sb: Path):
@@ -143,6 +206,15 @@ def drive(out: Path, sb: Path):
         check(len(alpha.registered_clients()) == 1, "still one connection")
         check(until(lambda: cmd("rb:" + HL_TEST) == "[true, 0]"), "coming back clears the mark")
 
+        # By eye: a balloon, and what this desktop does with anyone's balloon.
+        cmd("rb:Zchat.notify('Balloon title', 'from a script åäö'); :ok", 0)
+        shot(out, "balloon-1")
+        time.sleep(2)
+        shot(out, "balloon-2")
+        subprocess.Popen([POWERSHELL, "-NoProfile", "-Command", CONTROL_BALLOON], creationflags=0x08000000)
+        time.sleep(4)
+        shot(out, "balloon-control")
+
         cmd("/prefs notifications", 1.5)
         shot(out, "preferences")
         cmd("/scripts", 1.5)
@@ -153,8 +225,12 @@ def drive(out: Path, sb: Path):
         check(until(lambda: list((sb / "logs").rglob("_con.log"))), "a nick named like a device is logged")
         check(list((sb / "logs").rglob("#test.log")), "the channel is logged")
 
-        close_windows(p.pid)
-        check(until(lambda: p.poll() is not None, 20), "closing the window ends zchat")
+
+        def closed():
+            close_windows(p.pid)  # an open dialog closes first
+            time.sleep(0.5)
+            return p.poll() is not None
+        check(until(closed, 20), "closing the window ends zchat")
         check(p.returncode == 0, f"with exit code 0 (got {p.returncode})")
         check(not find_window(TRAY), "and takes its tray icon along")
     except AssertionError as e:
@@ -176,6 +252,74 @@ def drive(out: Path, sb: Path):
     check(not any("panicked" in line or "CRITICAL" in line for line in bad), "no panics or criticals")
 
 
+def save_password(target: str, password: str):
+    """Put it where zchat's "save password" does (src/windows/keyring.rs)."""
+    class Credential(ctypes.Structure):
+        _fields_ = [("Flags", ctypes.c_ulong), ("Type", ctypes.c_ulong), ("TargetName", ctypes.c_wchar_p),
+                    ("Comment", ctypes.c_wchar_p), ("LastWritten", ctypes.c_ulonglong),
+                    ("BlobSize", ctypes.c_ulong), ("Blob", ctypes.c_char_p), ("Persist", ctypes.c_ulong),
+                    ("AttributeCount", ctypes.c_ulong), ("Attributes", ctypes.c_void_p),
+                    ("TargetAlias", ctypes.c_wchar_p), ("UserName", ctypes.c_wchar_p)]
+    blob = password.encode()
+    c = Credential(Type=1, TargetName=f"zchat-core:{target}", BlobSize=len(blob), Blob=blob, Persist=1,
+                   UserName=target)
+    check(ctypes.windll.advapi32.CredWriteW(ctypes.byref(c), 0), "a password is in the Credential Manager")
+
+
+def bouncer(out: Path, sb: Path):
+    """Bouncer mode: zchat starts ssh.exe, which asks zchat for the password."""
+    import asyncio
+    import threading
+
+    import asyncssh
+    password = "pä ss\"word"
+    seen = {"passwords": [], "commands": [], "hello": []}
+
+    class Server(asyncssh.SSHServer):
+        def begin_auth(self, username):
+            return True
+
+        def password_auth_supported(self):
+            return True
+
+        def validate_password(self, username, pw):
+            seen["passwords"].append((username, pw))
+            return pw == password
+
+    async def session(process):
+        seen["commands"].append(process.command)
+        seen["hello"].append(await process.stdin.readline())
+        process.exit(0)
+
+    key_ = asyncssh.generate_private_key("ssh-ed25519")
+    loop = asyncio.new_event_loop()
+    threading.Thread(target=loop.run_forever, daemon=True).start()
+    server = asyncio.run_coroutine_threadsafe(
+        asyncssh.create_server(Server, "127.0.0.1", 0, server_host_keys=[key_], process_factory=session),
+        loop).result(20)
+    port = server.sockets[0].getsockname()[1]
+    known = Path.home() / ".ssh" / "known_hosts"
+    known.parent.mkdir(exist_ok=True)
+    with known.open("a", encoding="ascii") as f:
+        f.write(f"[127.0.0.1]:{port} {key_.export_public_key().decode().strip()}\n")
+    save_password(f"me@127.0.0.1:{port}", password)
+    over = {"core": {"enabled": True, "host": "127.0.0.1", "port": port, "user": "me", "auth": "password",
+                     "save_password": True}}
+    CONFIG.write_text(zchat_config(sb, 1, 1, "127.0.0.1", over, 0), encoding="utf-8")
+    with open(out / "bouncer.stderr.log", "wb") as err:
+        p = subprocess.Popen([str(APP / "bin" / "zchat.exe")], stdin=subprocess.DEVNULL, stdout=err, stderr=err)
+        try:
+            until(lambda: seen["hello"], 40)
+            shot(out, "bouncer")
+        finally:
+            p.kill()
+            p.wait()
+    print(seen)
+    check(seen["passwords"][:1] == [("me", password)], "ssh got the saved password through zchat")
+    check(seen["commands"] and "zchat-core" in seen["commands"][0], "and ran the core's attach command")
+    check('"hello"' in "".join(seen["hello"]).lower(), "and zchat's greeting reached it")
+
+
 def uninstall():
     subprocess.run([str(APP / "unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES"], timeout=120)
     check(until(lambda: not (APP / "bin").exists(), 30), "uninstalling removes the program")
@@ -194,8 +338,10 @@ def main():
     out = a.out.resolve()
     sb = Path(tempfile.mkdtemp(prefix="zchat-smoke-"))
     try:
+        wizard(a.setup.resolve(), out)
         install(a.setup.resolve(), out)
         drive(out, sb)
+        bouncer(out, sb)
         uninstall()
     except Failed as e:
         print(json.dumps({"status": "fail", "why": str(e)}))

@@ -122,10 +122,21 @@ Add a `<release>` entry to the metainfo for every release.
 publishing): static cores for all seven server architectures (x86_64, aarch64,
 armv7, riscv64, ppc64le, loongarch64, s390x; run in qemu where possible), the
 cores tarball the packages bundle, the Arch, Debian, Fedora and openSUSE
-packages, `SHA256SUMS`, and a GitHub Release with all of them. To add a
+packages, the Windows installer (`windows.yml`), `SHA256SUMS`, and a GitHub
+Release with all of them. To add a
 platform, add a job uploading an artifact named `dist-<name>` and list it in
 the `release` job's `needs`. Dependabot (`.github/dependabot.yml`) proposes
 weekly updates of the pinned actions and of the Cargo dependencies.
+
+## Windows
+
+`packaging/windows/` has the bundle script, the Inno Setup installer and the
+program's icon; [docs/windows.md](../docs/windows.md) tells how to build them.
+It needs Windows, so `tools/release/build.sh` can't make it: take the
+`dist-windows` artifact of the Release workflow.
+
+The installer downloads a fixed RubyInstaller version when Ruby is missing.
+To update it, change `RubyVersion` and `RubySha256` in `zchat.iss` together.
 
 ## Local release builds (without GitHub Actions)
 
