@@ -1487,7 +1487,8 @@ pub struct Identd {
 impl Default for Identd {
     fn default() -> Self {
         Self {
-            enabled: true,
+            // Listening makes Windows' firewall ask at the first start.
+            enabled: !cfg!(windows),
             port: 113,
         }
     }

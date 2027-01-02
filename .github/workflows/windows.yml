@@ -99,7 +99,10 @@ jobs:
         shell: pwsh
         run: |
           Get-WindowsCapability -Online -Name 'OpenSSH.Client*' | Remove-WindowsCapability -Online
-          Test-Path "$env:SystemRoot\System32\OpenSSH\ssh.exe"
+          # Optional features come from Windows Update, which the runner
+          # images turn off.
+          Get-Service wuauserv | Format-List Status, StartType
+          Set-Service wuauserv -StartupType Manual
       - name: Install, run, uninstall
         timeout-minutes: 15
         shell: pwsh

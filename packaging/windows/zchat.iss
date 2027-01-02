@@ -193,18 +193,29 @@ end;
 procedure InstallSsh;
 var
   Code: Integer;
-  Later: String;
+  Later, ErrorFile, Quoted, Reason: String;
+  Why: AnsiString;
 begin
+  ErrorFile := ExpandConstant('{tmp}\openssh-error.txt');
+  Quoted := ErrorFile;
+  StringChangeEx(Quoted, '''', '''''', True);
   Later := 'You can add "OpenSSH Client" under Optional features in Windows Settings.';
   WizardForm.StatusLabel.Caption := 'Installing the OpenSSH Client...';
   { Needs admin rights: Windows asks for them. }
   if not ShellExec('runas', ExpandConstant('{sysnative}\WindowsPowerShell\v1.0\powershell.exe'),
-      '-NoProfile -NonInteractive -Command "$ErrorActionPreference = ''Stop''; ' +
-      'Get-WindowsCapability -Online -Name ''OpenSSH.Client*'' | Add-WindowsCapability -Online"',
+      '-NoProfile -NonInteractive -Command "$ErrorActionPreference = ''Stop''; try { ' +
+      'Get-WindowsCapability -Online -Name ''OpenSSH.Client*'' | Add-WindowsCapability -Online ' +
+      '} catch { $_.Exception.Message | Out-File -Encoding default -LiteralPath ''' + Quoted + '''; exit 1 }"',
       '', SW_HIDE, ewWaitUntilTerminated, Code) then
     Failed('The OpenSSH Client', SysErrorMessage(Code), Later)
-  else if (Code <> 0) or not HasSsh then
-    Failed('The OpenSSH Client', 'Windows did not add the feature', Later);
+  else if (Code <> 0) or not HasSsh then begin
+    Reason := '';
+    if LoadStringFromFile(ErrorFile, Why) then
+      Reason := Trim(String(Why));
+    if Reason = '' then
+      Reason := 'Windows did not add the feature (code ' + IntToStr(Code) + ')';
+    Failed('The OpenSSH Client', Reason, Later);
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

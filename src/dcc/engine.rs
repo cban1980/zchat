@@ -707,6 +707,10 @@ mod tests {
         tokio::spawn(async move {
             let (mut s, _) = l.accept().await.unwrap();
             let _ = s.write_all(b"half").await;
+            // Take the acknowledgements: closing with unread data resets
+            // the connection.
+            let _ = s.shutdown().await;
+            let _ = s.read_to_end(&mut Vec::new()).await;
         });
         ctx.send(Cmd::Connect {
             id: 1,

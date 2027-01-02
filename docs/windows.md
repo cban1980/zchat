@@ -28,6 +28,7 @@ zchat works without them, and you can install them later. Silent installs skip t
 - **Saved SSH passwords** are kept in the Windows Credential Manager.
 - **Bouncer setup** logs in once per step, because Windows' OpenSSH can't share a connection. A typed password is remembered while zchat runs, but one-time codes are asked for each time.
 - **Link handlers**: a backslash is an ordinary character, so `"C:\Program Files\mpv\mpv.exe" {url}` works as written.
+- **Ident server**: off by default, because Windows' firewall asks about programs that listen. Turn it on in Preferences (`identd.enabled`) if a server wants it.
 - There is no status file for desktop bars.
 
 ## Building
