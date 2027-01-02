@@ -234,7 +234,10 @@ pub(in crate::ui) fn core_replay_done(state: &Shared) {
         }
         // Re-attached: stay where we are (scroll position, draft); only
         // the member list may have changed.
-        _ if state.borrow().cur().is_some() => refresh_users(state),
+        _ if state.borrow().cur().is_some() => {
+            refresh_users(state);
+            mark_current_read(state);
+        }
         _ => {
             let key = state.borrow().current.clone();
             switch_to_key(state, &key);

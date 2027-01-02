@@ -572,6 +572,30 @@ pub(in crate::ui) fn refresh_theme(state: &Shared) {
     crate::ui::layout::update_status(state);
 }
 
+/// The open buffer is being read if the window has focus: clear the activity
+/// (a mention) that it got while the window was in the background.
+pub(in crate::ui) fn mark_current_read(state: &Shared) {
+    {
+        let mut st = state.borrow_mut();
+        if !(st.w.window.is_active() && st.w.window.is_visible()) {
+            return;
+        }
+        let k = st.current.clone();
+        let Some(b) = st.buffers.get_mut(&k) else {
+            return;
+        };
+        if b.unread == 0 && b.highlights == 0 && b.low == 0 {
+            return;
+        }
+        b.unread = 0;
+        b.highlights = 0;
+        b.low = 0;
+        update_badge(b);
+    }
+    crate::ui::layout::schedule(state);
+    update_tray(state);
+}
+
 /// Clear every buffer's activity (unread, highlights, low).
 pub(in crate::ui) fn mark_all_read(state: &Shared) {
     {
